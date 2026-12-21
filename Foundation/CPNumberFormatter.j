@@ -65,6 +65,7 @@ var NumberRegex = new RegExp('(-)?(\\d*)(\\.(\\d*))?');
     CPString                        _currencyCode @accessors(property=currencyCode);
     CPString                        _currencySymbol @accessors(property=currencySymbol);
     BOOL                            _generatesDecimalNumbers @accessors(property=generatesDecimalNumbers);
+    BOOL                            _partialStringValidationEnabled @accessors(getter=isPartialStringValidationEnabled, setter=setPartialStringValidationEnabled:);
 
     // Note that we do not implement the 10.0 style number formatter, but the 10.4+ formatter. Therefore
     // we don't expose this through a `roundingBehavior` property.
@@ -80,6 +81,7 @@ var NumberRegex = new RegExp('(-)?(\\d*)(\\.(\\d*))?');
         _maximumFractionDigits = 0;
         _groupingSeparator = @",";
         _generatesDecimalNumbers = YES;
+        _partialStringValidationEnabled = NO;
         _minimum = nil;
         _maximum = nil;
 
@@ -292,6 +294,74 @@ var NumberRegex = new RegExp('(-)?(\\d*)(\\.(\\d*))?');
     _numberHandler = nil;
 }
 
+// MARK: Partial string validation
+
+/*!
+    Returns YES if aPartialString, the text being edited, can be part of a
+    number in the receiver's style. Every partial string is valid unless
+    partialStringValidationEnabled is YES. A refused string has no
+    replacement, so the field keeps the text it had before the change.
+
+    2026-12-21: Apple documents partialStringValidationEnabled, NO by
+    default, but not the rule a number formatter applies. Here a partial
+    string may hold, in order: a minus sign when the minimum is negative or
+    unset; the currency symbol in the currency style; digits, with the
+    grouping separator among them except without a style; a decimal point
+    and at most maximumFractionDigits digits, any number without a style;
+    a percent sign in the percent style. The range is not checked: a value
+    is typed one digit at a time, so a partial value out of range can still
+    become one in range. The scientific and spelled-out styles are not
+    validated partially.
+*/
+- (BOOL)isPartialStringValid:(CPString)aPartialString newEditingString:(CPStringRef)aNewString errorDescription:(CPStringRef)anError
+{
+    if (aNewString)
+        @deref(aNewString) = nil;
+
+    if (anError)
+        @deref(anError) = nil;
+
+    if (!_partialStringValidationEnabled || !aPartialString)
+        return YES;
+
+    var pattern = [self _partialStringPattern];
+
+    if (!pattern || pattern.test(aPartialString))
+        return YES;
+
+    if (anError)
+        @deref(anError) = @"Value is not a number";
+
+    return NO;
+}
+
+/*
+    Returns the regular expression that a partial string must match, or nil
+    for a style that is not validated partially.
+*/
+- (JSObject)_partialStringPattern
+{
+    if (_numberStyle === CPNumberFormatterScientificStyle || _numberStyle === CPNumberFormatterSpellOutStyle)
+        return nil;
+
+    /*
+        A new formatter has no style set at all, which -stringFromNumber:
+        treats as CPNumberFormatterNoStyle; so does this pattern.
+    */
+    var escape = function(aString)
+        {
+            return aString.replace(/[.*+?^${}()|[\]\\\/-]/g, "\\$&");
+        },
+        hasStyle = !!_numberStyle,
+        minus = (_minimum === nil || _minimum === undefined || _minimum < 0) ? "-?" : "",
+        currency = _numberStyle === CPNumberFormatterCurrencyStyle ? "(?:" + escape(_currencySymbol || _currencyCode || "") + ")?" : "",
+        digit = (hasStyle && _groupingSeparator) ? "(?:[0-9]|" + escape(_groupingSeparator) + ")" : "[0-9]",
+        fraction = !hasStyle ? "(?:\\.[0-9]*)?" : (_maximumFractionDigits > 0 ? "(?:\\.[0-9]{0," + _maximumFractionDigits + "})?" : ""),
+        percent = _numberStyle === CPNumberFormatterPercentStyle ? "%?" : "";
+
+    return new RegExp("^" + minus + currency + digit + "*" + fraction + percent + "$");
+}
+
 // MARK: Private
 
 - (void)_updateNumberHandlerIfNecessary
@@ -316,7 +386,8 @@ var CPNumberFormatterStyleKey                   = @"CPNumberFormatterStyleKey",
     CPNumberFormatterGroupingSeparatorKey       = @"CPNumberFormatterGroupingSeparatorKey",
     CPNumberFormatterCurrencyCodeKey            = @"CPNumberFormatterCurrencyCodeKey",
     CPNumberFormatterCurrencySymbolKey          = @"CPNumberFormatterCurrencySymbolKey",
-    CPNumberFormatterGeneratesDecimalNumbers    = @"CPNumberFormatterGeneratesDecimalNumbers";
+    CPNumberFormatterGeneratesDecimalNumbers    = @"CPNumberFormatterGeneratesDecimalNumbers",
+    CPNumberFormatterPartialStringValidationEnabledKey = @"CPNumberFormatterPartialStringValidationEnabledKey";
 
 @implementation CPNumberFormatter (CPCoding)
 
@@ -334,6 +405,7 @@ var CPNumberFormatterStyleKey                   = @"CPNumberFormatterStyleKey",
         _currencyCode = [aCoder decodeObjectForKey:CPNumberFormatterCurrencyCodeKey];
         _currencySymbol = [aCoder decodeObjectForKey:CPNumberFormatterCurrencySymbolKey];
         _generatesDecimalNumbers = [aCoder decodeBoolForKey:CPNumberFormatterGeneratesDecimalNumbers];
+        _partialStringValidationEnabled = [aCoder decodeBoolForKey:CPNumberFormatterPartialStringValidationEnabledKey];
 
         // We decode _minimum and _maximum as object here because otherwise, nil values are not preserved
         // causing a min and max always set to 0 after an decoding.
@@ -358,6 +430,7 @@ var CPNumberFormatterStyleKey                   = @"CPNumberFormatterStyleKey",
     [aCoder encodeObject:_currencyCode forKey:CPNumberFormatterCurrencyCodeKey];
     [aCoder encodeObject:_currencySymbol forKey:CPNumberFormatterCurrencySymbolKey];
     [aCoder encodeBool:_generatesDecimalNumbers forKey:CPNumberFormatterGeneratesDecimalNumbers];
+    [aCoder encodeBool:_partialStringValidationEnabled forKey:CPNumberFormatterPartialStringValidationEnabledKey];
 }
 
 @end

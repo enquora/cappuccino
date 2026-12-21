@@ -282,4 +282,142 @@
     [self assertNull:[decoded maximum]];
 }
 
+// MARK: - Partial string validation
+
+/*
+    Returns YES if formatter accepts aPartialString as part of a number, and
+    checks that a refusal offers no replacement and gives a reason.
+*/
+- (BOOL)formatter:(CPNumberFormatter)aFormatter acceptsPartialString:(CPString)aPartialString
+{
+    var newString = @"untouched",
+        error = nil,
+        valid = [aFormatter isPartialStringValid:aPartialString newEditingString:@ref(newString) errorDescription:@ref(error)];
+
+    [self assertNull:newString message:@"no replacement for \"" + aPartialString + "\""];
+
+    if (!valid)
+        [self assertTrue:!!error message:@"a reason for refusing \"" + aPartialString + "\""];
+
+    return valid;
+}
+
+- (CPNumberFormatter)decimalFormatterFrom:(int)aMinimum to:(int)aMaximum
+{
+    var formatter = [CPNumberFormatter new];
+
+    [formatter setNumberStyle:CPNumberFormatterDecimalStyle];
+    [formatter setMinimum:aMinimum];
+    [formatter setMaximum:aMaximum];
+    [formatter setPartialStringValidationEnabled:YES];
+
+    return formatter;
+}
+
+- (void)testPartialStringValidationIsOffByDefault
+{
+    var formatter = [CPNumberFormatter new];
+
+    [formatter setNumberStyle:CPNumberFormatterDecimalStyle];
+
+    [self assertFalse:[formatter isPartialStringValidationEnabled]];
+    [self assertTrue:[self formatter:formatter acceptsPartialString:@"4a"]];
+}
+
+- (void)testThePartsOfANumberAreAccepted
+{
+    var formatter = [self decimalFormatterFrom:0 to:100];
+
+    [@"", @"4", @"42", @"42.", @"42.5", @"42.500", @"1,000", @".5"].forEach(function(aString)
+    {
+        [self assertTrue:[self formatter:formatter acceptsPartialString:aString] message:@"\"" + aString + "\""];
+    });
+}
+
+- (void)testCharactersANumberCannotContainAreRefused
+{
+    var formatter = [self decimalFormatterFrom:0 to:100];
+
+    [@"4a", @"a", @"4.2.1", @"4 2", @"4e2"].forEach(function(aString)
+    {
+        [self assertFalse:[self formatter:formatter acceptsPartialString:aString] message:@"\"" + aString + "\""];
+    });
+}
+
+- (void)testAMinusSignNeedsANegativeOrNoMinimum
+{
+    [self assertFalse:[self formatter:[self decimalFormatterFrom:0 to:100] acceptsPartialString:@"-"]];
+    [self assertTrue:[self formatter:[self decimalFormatterFrom:-10 to:100] acceptsPartialString:@"-4"]];
+    [self assertTrue:[self formatter:[self decimalFormatterFrom:nil to:nil] acceptsPartialString:@"-"]];
+    [self assertFalse:[self formatter:[self decimalFormatterFrom:nil to:nil] acceptsPartialString:@"4-"]];
+}
+
+- (void)testFractionDigitsAreLimitedToTheMaximum
+{
+    var formatter = [self decimalFormatterFrom:0 to:100];
+
+    [formatter setMaximumFractionDigits:3];
+
+    [self assertTrue:[self formatter:formatter acceptsPartialString:@"1.234"]];
+    [self assertFalse:[self formatter:formatter acceptsPartialString:@"1.2345"]];
+
+    [formatter setMaximumFractionDigits:0];
+
+    [self assertTrue:[self formatter:formatter acceptsPartialString:@"1"]];
+    [self assertFalse:[self formatter:formatter acceptsPartialString:@"1."]];
+}
+
+- (void)testWithoutAStyleAnyFractionAndNoGroupingIsAccepted
+{
+    var formatter = [CPNumberFormatter new];
+
+    [formatter setPartialStringValidationEnabled:YES];
+
+    [self assertTrue:[self formatter:formatter acceptsPartialString:@"1.23456"]];
+    [self assertFalse:[self formatter:formatter acceptsPartialString:@"1,000"]];
+}
+
+- (void)testCurrencyAndPercentSymbolsAreAccepted
+{
+    var formatter = [CPNumberFormatter new];
+
+    [formatter setNumberStyle:CPNumberFormatterCurrencyStyle];
+    [formatter setPartialStringValidationEnabled:YES];
+
+    [self assertTrue:[self formatter:formatter acceptsPartialString:@"$"]];
+    [self assertTrue:[self formatter:formatter acceptsPartialString:@"$12.50"]];
+    [self assertTrue:[self formatter:formatter acceptsPartialString:@"-$3"]];
+    [self assertFalse:[self formatter:formatter acceptsPartialString:@"$-3"]];
+
+    [formatter setNumberStyle:CPNumberFormatterPercentStyle];
+
+    [self assertTrue:[self formatter:formatter acceptsPartialString:@"50%"]];
+    [self assertFalse:[self formatter:formatter acceptsPartialString:@"5%0"]];
+}
+
+- (void)testScientificAndSpelledOutStylesAreNotValidatedPartially
+{
+    var formatter = [CPNumberFormatter new];
+
+    [formatter setPartialStringValidationEnabled:YES];
+    [formatter setNumberStyle:CPNumberFormatterScientificStyle];
+
+    [self assertTrue:[self formatter:formatter acceptsPartialString:@"1e5"]];
+
+    [formatter setNumberStyle:CPNumberFormatterSpellOutStyle];
+
+    [self assertTrue:[self formatter:formatter acceptsPartialString:@"forty-two"]];
+}
+
+- (void)testPartialStringValidationIsArchived
+{
+    var formatter = [CPNumberFormatter new];
+
+    [formatter setPartialStringValidationEnabled:YES];
+
+    var decoded = [CPKeyedUnarchiver unarchiveObjectWithData:[CPKeyedArchiver archivedDataWithRootObject:formatter]];
+
+    [self assertTrue:[decoded isPartialStringValidationEnabled]];
+}
+
 @end

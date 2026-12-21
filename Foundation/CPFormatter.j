@@ -122,7 +122,14 @@
 */
 - (BOOL)isPartialStringValid:(CPString)aPartialString newEditingString:(CPStringRef)aNewString errorDescription:(CPStringRef)anError
 {
-    @deref(aPartialString) = nil;
+    /*
+        2026-12-21: Problem: the default threw on a plain string, and on a
+        reference cleared the caller's partial string. Cause: it wrote nil
+        through aPartialString, which is the string, not through aNewString,
+        the reference for a replacement.
+    */
+    if (aNewString)
+        @deref(aNewString) = nil;
 
     if (anError)
         @deref(anError) = nil;
@@ -151,8 +158,12 @@
 */
 - (BOOL)isPartialStringValid:(CPStringRef)aPartialStringRef proposedSelectedRange:(CPRangeRef)aProposedSelectedRangeRef originalString:(CPString)originalString originalSelectedRange:(CPRange)originalSelectedRange errorDescription:(CPStringRef)anError
 {
+    /*
+        2026-12-21: The compatibility method is given the partial string, as
+        its contract states. It was given the reference to it.
+    */
     var newString = nil,
-        valid = [self isPartialStringValid:aPartialStringRef newEditingString:@ref(newString) errorDescription:anError];
+        valid = [self isPartialStringValid:@deref(aPartialStringRef) newEditingString:@ref(newString) errorDescription:anError];
 
     if (!valid)
     {
