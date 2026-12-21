@@ -39,6 +39,7 @@
 @import "CPView.j"
 @import "CPWorkspace.j"
 @import "CPWindow_Constants.j"
+@import "_CPFieldEditor.j"
 @import "_CPBorderlessBridgeWindowView.j"
 @import "_CPBorderlessWindowView.j"
 @import "_CPDocModalWindowView.j"
@@ -72,6 +73,7 @@
 - (CGRect)windowWillUseStandardFrame:(CPWindow)aWindow defaultFrame:(CGRect)aNewFrame;
 - (CGSize)windowWillResize:(CPWindow)sender toSize:(CGSize)aSize;
 - (CPUndoManager)windowWillReturnUndoManager:(CPWindow)window;
+- (CPText)windowWillReturnFieldEditor:(CPWindow)sender toObject:(id)anObject;
 - (void)windowDidBecomeKey:(CPNotification)aNotification;
 - (void)windowDidBecomeMain:(CPNotification)aNotification;
 - (void)windowDidDeminiaturize:(CPNotification)notification;
@@ -92,7 +94,8 @@ var CPWindowDelegate_windowShouldClose_             = 1 << 1,
     CPWindowDelegate_windowWillClose_               = 1 << 3,
     CPWindowDelegate_windowWillResize_toSize_       = 1 << 4,
     CPWindowDelegate_windowShouldZoom_toFrame_      = 1 << 5,
-    CPWindowDelegate_windowWillUseStandardFrame_defaultFrame_ = 1 << 6;
+    CPWindowDelegate_windowWillUseStandardFrame_defaultFrame_ = 1 << 6,
+    CPWindowDelegate_windowWillReturnFieldEditor_toObject_ = 1 << 7;
 
 
 /*
@@ -241,6 +244,7 @@ var CPWindowActionMessageKeys = [
     CPToolbar                           _toolbar;
     CPResponder                         _firstResponder;
     CPResponder                         _initialFirstResponder;
+    CPText                              _fieldEditor;
     BOOL                                _hasBecomeKeyWindow;
     id <CPWindowDelegate>               _delegate;
     unsigned                            _implementedDelegateMethods;
@@ -1730,6 +1734,9 @@ CPTexturedBackgroundWindowMask
     if ([_delegate respondsToSelector:@selector(windowWillUseStandardFrame:defaultFrame:)])
         _implementedDelegateMethods |= CPWindowDelegate_windowWillUseStandardFrame_defaultFrame_;
 
+    if ([_delegate respondsToSelector:@selector(windowWillReturnFieldEditor:toObject:)])
+        _implementedDelegateMethods |= CPWindowDelegate_windowWillReturnFieldEditor_toObject_;
+
     if ([_delegate respondsToSelector:@selector(windowDidResignKey:)])
         [defaultCenter
             addObserver:_delegate
@@ -1919,6 +1926,74 @@ CPTexturedBackgroundWindowMask
 - (CPResponder)firstResponder
 {
     return _firstResponder;
+}
+
+/*!
+    Returns the field editor that anObject, a control or a cell, edits its
+    text with. The delegate's windowWillReturnFieldEditor:toObject: is asked
+    first; if it returns nil, the window's own field editor is returned.
+    The window has one field editor, which every object shares; it is made
+    on the first request with createFlag YES.
+
+    @param createFlag YES to make the window's field editor if it has none
+    @param anObject the object that will edit with the field editor
+    @return the field editor, or nil if there is none and createFlag is NO
+*/
+- (CPText)fieldEditor:(BOOL)createFlag forObject:(id)anObject
+{
+    if (_implementedDelegateMethods & CPWindowDelegate_windowWillReturnFieldEditor_toObject_)
+    {
+        var editor = [_delegate windowWillReturnFieldEditor:self toObject:anObject];
+
+        if (editor)
+            return editor;
+    }
+
+    if (!_fieldEditor && createFlag)
+        _fieldEditor = [[_CPFieldEditor alloc] initWithFrame:CGRectMakeZero()];
+
+    return _fieldEditor;
+}
+
+/*!
+    Forces the field editor of anObject to end editing. If the field editor
+    is the first responder, the window becomes the first responder, even
+    if the field editor would refuse to resign; the field editor's delegate
+    receives textDidEndEditing:. The field editor then leaves the view
+    hierarchy, loses its delegate and is emptied, ready for its next use.
+
+    2026-12-21: The forced end posts CPTextDidEndEditingNotification with
+    the movement CPOtherTextMovement, as a field editor that resigns does,
+    so that the delegate reads every end of editing the same way. The
+    notification is posted before the editor is emptied, so the delegate
+    can take the text. GNUstep's NSWindow shows the order: the window takes
+    first responder status, then the notification, then the clean-up.
+
+    @param anObject the object whose field editor ends editing; nil for the
+    window's own field editor
+*/
+- (void)endEditingFor:(id)anObject
+{
+    var editor = [self fieldEditor:NO forObject:anObject];
+
+    if (!editor || _firstResponder !== editor)
+        return;
+
+    var center = [CPNotificationCenter defaultCenter];
+
+    _firstResponder = self;
+
+    [center postNotificationName:_CPWindowDidChangeFirstResponderNotification object:self];
+    [center postNotificationName:CPTextDidEndEditingNotification
+                          object:editor
+                        userInfo:[CPDictionary dictionaryWithObject:CPOtherTextMovement forKey:@"CPTextMovement"]];
+
+    [editor removeFromSuperview];
+
+    if ([editor respondsToSelector:@selector(setDelegate:)])
+        [editor setDelegate:nil];
+
+    [editor setString:@""];
 }
 
 - (BOOL)acceptsMouseMovedEvents

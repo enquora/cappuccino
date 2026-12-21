@@ -26,10 +26,9 @@
 
 /*
     2026-12-08: Field editing. The cell implements the NSCell editing
-    contract against the field editor it is given. Cappuccino has no window
-    field editor yet: CPWindow has no fieldEditor:forObject:, and
-    CPTextField edits through its own DOM input element. The window field
-    editor comes when CPTextField moves to cells (decided 2026-12-08).
+    contract against the field editor it is given. CPTextField still edits
+    through its own DOM input element; it moves to the window's field editor
+    (-[CPWindow fieldEditor:forObject:]) when it moves to its cell.
 
     CPText does not have most of the attribute API of NSText (delegate,
     text and background colours, drawsBackground, alignment,
@@ -222,12 +221,14 @@ function _CPCellSendIfImplemented(anObject, aSelector, anArgument)
 
     /*
         2026-12-08: In AppKit, the window gives every cell the same field
-        editor, so a cell never edits with two editors at once. Cappuccino
-        has no window field editor yet, so the cell ends a session with
-        another editor before it starts this one; otherwise the first
-        editor would stay in its view. A session with the same editor is
-        taken over: the editor moves, and gets the text and attributes
-        again. A view that the editor leaves draws the title again.
+        editor, so a cell never edits with two editors at once. A window
+        delegate (windowWillReturnFieldEditor:toObject:) or a cell
+        (-fieldEditorForView:) can supply another editor, so the cell ends a
+        session with another editor before it starts this one; otherwise
+        the first editor would stay in its view. A session with the same
+        editor is taken over: the editor moves, and gets the text and
+        attributes again. A view that the editor leaves draws the title
+        again.
     */
     if (_fieldEditor && _fieldEditor !== textObject)
         [self endEditing:_fieldEditor];
