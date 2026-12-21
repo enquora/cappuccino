@@ -354,6 +354,63 @@
     [self assert:[CPWindowWillMiniaturizeNotification, CPWindowDidMiniaturizeNotification, CPWindowDidDeminiaturizeNotification] equals:names];
 }
 
+// MARK: - First responder
+
+- (void)testAResponderIsTheFirstResponderWhileItBecomesIt
+{
+    var responder = [[CPWindowTestPassingResponderView alloc] initWithFrame:CGRectMake(0.0, 0.0, 10.0, 10.0)];
+
+    [[[self window] contentView] addSubview:responder];
+
+    [self assertTrue:[[self window] makeFirstResponder:responder]];
+    [self assert:responder same:[responder firstResponderWhileBecoming]];
+    [self assert:responder same:[[self window] firstResponder]];
+}
+
+- (void)testAResponderCanPassFirstResponderOnWhileBecomingIt
+{
+    var former = [[CPWindowTestPassingResponderView alloc] initWithFrame:CGRectMake(0.0, 0.0, 10.0, 10.0)],
+        responder = [[CPWindowTestPassingResponderView alloc] initWithFrame:CGRectMake(0.0, 0.0, 10.0, 10.0)],
+        target = [[CPWindowTestPassingResponderView alloc] initWithFrame:CGRectMake(0.0, 0.0, 10.0, 10.0)];
+
+    [[[self window] contentView] addSubview:former];
+    [[[self window] contentView] addSubview:responder];
+    [[[self window] contentView] addSubview:target];
+    [[self window] makeFirstResponder:former];
+    [responder setPassTo:target];
+
+    [self assertTrue:[[self window] makeFirstResponder:responder]];
+    [self assertTrue:[responder passedOn]];
+    [self assert:target same:[[self window] firstResponder]];
+    [self assert:1 equals:[former resignCount] message:@"the former first responder resigns once"];
+    [self assert:1 equals:[responder resignCount] message:@"the responder resigns when it passes the status on"];
+}
+
+- (void)testARefusalMakesTheWindowTheFirstResponder
+{
+    var responder = [[CPWindowTestPassingResponderView alloc] initWithFrame:CGRectMake(0.0, 0.0, 10.0, 10.0)];
+
+    [[[self window] contentView] addSubview:responder];
+    [responder setBecomeResult:NO];
+
+    [self assertFalse:[[self window] makeFirstResponder:responder]];
+    [self assert:[self window] same:[[self window] firstResponder]];
+}
+
+- (void)testARefusalAfterPassingOnKeepsTheResponderPassedTo
+{
+    var responder = [[CPWindowTestPassingResponderView alloc] initWithFrame:CGRectMake(0.0, 0.0, 10.0, 10.0)],
+        target = [[CPWindowTestPassingResponderView alloc] initWithFrame:CGRectMake(0.0, 0.0, 10.0, 10.0)];
+
+    [[[self window] contentView] addSubview:responder];
+    [[[self window] contentView] addSubview:target];
+    [responder setPassTo:target];
+    [responder setBecomeResult:NO];
+
+    [self assertFalse:[[self window] makeFirstResponder:responder]];
+    [self assert:target same:[[self window] firstResponder]];
+}
+
 - (void)testRestoringAMinimizedWindowRestoresItsFirstResponder
 {
     var window = [self visibleWindowWithStyleMask:CPTitledWindowMask | CPMiniaturizableWindowMask],
@@ -880,6 +937,59 @@
 - (BOOL)acceptsFirstResponder
 {
     return YES;
+}
+
+@end
+
+/*
+    A view that accepts first responder status, counts how often it resigns
+    it, and, when it is given a responder to pass to, makes that responder
+    the first responder while it becomes first responder, as a text field
+    passes the status to its field editor. It records the window's first
+    responder at that moment and answers becomeFirstResponder as told.
+*/
+@implementation CPWindowTestPassingResponderView : CPView
+{
+    CPResponder     _passTo @accessors(setter=setPassTo:);
+    BOOL            _becomeResult @accessors(setter=setBecomeResult:);
+    CPResponder     _firstResponderWhileBecoming @accessors(readonly, property=firstResponderWhileBecoming);
+    BOOL            _passedOn @accessors(readonly, property=passedOn);
+    int             _resignCount @accessors(readonly, property=resignCount);
+}
+
+- (id)initWithFrame:(CGRect)aFrame
+{
+    self = [super initWithFrame:aFrame];
+
+    if (self)
+    {
+        _becomeResult = YES;
+        _resignCount = 0;
+    }
+
+    return self;
+}
+
+- (BOOL)acceptsFirstResponder
+{
+    return YES;
+}
+
+- (BOOL)becomeFirstResponder
+{
+    _firstResponderWhileBecoming = [[self window] firstResponder];
+
+    if (_passTo)
+        _passedOn = [[self window] makeFirstResponder:_passTo];
+
+    return _becomeResult;
+}
+
+- (BOOL)resignFirstResponder
+{
+    _resignCount++;
+
+    return [super resignFirstResponder];
 }
 
 @end

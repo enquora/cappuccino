@@ -1897,6 +1897,16 @@ CPTexturedBackgroundWindowMask
     to resign its first responder status. If it resigns, it will ask
     \c aResponder accept first responder, then finally tell it to become first responder.
     @return \c YES if the attempt was successful. \c NO otherwise.
+
+    2026-12-21: The window records \c aResponder as its first responder
+    before it sends becomeFirstResponder, as GNUstep's NSWindow does. A
+    responder can then pass the status on while it becomes first responder,
+    as a text field passes it to its field editor in canonical AppKit: the
+    nested makeFirstResponder: asks the responder, not the former first
+    responder, to resign. Before, the former first responder was asked to
+    resign twice, and the window then recorded the responder over the one
+    it passed the status to. A responder that refuses makes the window the
+    first responder, unless it passed the status on first.
 */
 - (BOOL)makeFirstResponder:(CPResponder)aResponder
 {
@@ -1906,7 +1916,7 @@ CPTexturedBackgroundWindowMask
     if (![_firstResponder resignFirstResponder])
         return NO;
 
-    if (!aResponder || ![aResponder acceptsFirstResponder] || ![aResponder becomeFirstResponder])
+    if (!aResponder || ![aResponder acceptsFirstResponder])
     {
         _firstResponder = self;
 
@@ -1914,6 +1924,14 @@ CPTexturedBackgroundWindowMask
     }
 
     _firstResponder = aResponder;
+
+    if (![aResponder becomeFirstResponder])
+    {
+        if (_firstResponder === aResponder)
+            _firstResponder = self;
+
+        return NO;
+    }
 
     [[CPNotificationCenter defaultCenter] postNotificationName:_CPWindowDidChangeFirstResponderNotification object:self];
 
