@@ -30,6 +30,7 @@
 @import <AppKit/AppKit.j>
 
 @class _CPFieldEditorTestDelegate
+@class _CPFieldEditorTestResponder
 
 @implementation _CPFieldEditorTest : OJTestCase
 {
@@ -179,6 +180,33 @@
     [self assert:[@"textShouldBeginEditing:"] equals:[delegate messages]];
 }
 
+- (void)testTheDelegateIsAskedAboutEachChange
+{
+    [editor setString:@"12"];
+    [editor setSelectedRange:CPMakeRange(1, 1)];
+    [editor insertText:@"3"];
+
+    [self assertTrue:CPEqualRanges(CPMakeRange(1, 1), [delegate lastChangeRange])];
+    [self assert:@"3" equals:[delegate lastReplacementString]];
+
+    [editor deleteBackward:nil];
+
+    [self assertTrue:CPEqualRanges(CPMakeRange(1, 1), [delegate lastChangeRange])];
+    [self assert:@"" equals:[delegate lastReplacementString]];
+}
+
+- (void)testTheDelegateCanRefuseAChange
+{
+    [delegate setRefusedReplacement:@"a"];
+    [editor setString:@"12"];
+    [editor setSelectedRange:CPMakeRange(2, 0)];
+    [editor insertText:@"a"];
+
+    [self assert:@"12" equals:[editor string]];
+    [self assertTrue:CPEqualRanges(CPMakeRange(2, 0), [editor selectedRange])];
+    [self assert:[@"textShouldBeginEditing:"] equals:[delegate messages] message:@"a refused change does not begin editing"];
+}
+
 - (void)testAFieldEditorThatIsNotEditableDoesNotChange
 {
     [editor setString:@"Fixed"];
@@ -325,12 +353,30 @@
     [self assert:theWindow same:[theWindow firstResponder]];
 }
 
-- (void)testResigningWithoutAnEditOnlyAsks
+- (void)testResigningWithoutAnEditEndsEditing
 {
     [theWindow makeFirstResponder:editor];
     [theWindow makeFirstResponder:nil];
 
-    [self assert:[@"textShouldEndEditing:"] equals:[delegate messages]];
+    [self assert:[@"textShouldEndEditing:", @"textDidEndEditing:"] equals:[delegate messages]];
+    [self assert:CPOtherTextMovement equals:[delegate lastTextMovement]];
+}
+
+- (void)testTheFieldEditorTakesTheTabKey
+{
+    [self assertTrue:[editor _wantsTabKey]];
+}
+
+- (void)testAKeyPressDoesNotReachTheNextResponder
+{
+    var nextResponder = [_CPFieldEditorTestResponder new];
+
+    [editor setNextResponder:nextResponder];
+    [editor keyDown:[CPEvent keyEventWithType:CPKeyDown location:CGPointMakeZero() modifierFlags:0 timestamp:0 windowNumber:0 context:nil characters:@"a" charactersIgnoringModifiers:@"a" isARepeat:NO keyCode:65]];
+    [editor keyUp:[CPEvent keyEventWithType:CPKeyUp location:CGPointMakeZero() modifierFlags:0 timestamp:0 windowNumber:0 context:nil characters:@"a" charactersIgnoringModifiers:@"a" isARepeat:NO keyCode:65]];
+
+    [self assertFalse:[nextResponder receivedKey]];
+    [self assert:@"a" equals:[editor string] message:@"without a DOM the key is typed into the editor's text"];
 }
 
 - (void)testTheDelegateCanRefuseResigning
@@ -397,6 +443,273 @@
     [self assert:CPTabTextMovement equals:[delegate lastTextMovement]];
 }
 
+// MARK: - Pasteboard
+
+- (void)testCopyPutsTheSelectionOnThePasteboard
+{
+    [editor setString:@"abcdef"];
+    [editor setSelectedRange:CPMakeRange(1, 3)];
+    [editor copy:nil];
+
+    [self assert:@"bcd" equals:[[CPPasteboard generalPasteboard] stringForType:CPStringPboardType]];
+    [self assert:@"abcdef" equals:[editor string]];
+}
+
+- (void)testCutRemovesTheSelection
+{
+    [editor setString:@"abcdef"];
+    [editor setSelectedRange:CPMakeRange(1, 3)];
+    [editor cut:nil];
+
+    [self assert:@"bcd" equals:[[CPPasteboard generalPasteboard] stringForType:CPStringPboardType]];
+    [self assert:@"aef" equals:[editor string]];
+    [self assert:@"textDidChange:" equals:[[delegate messages] lastObject]];
+}
+
+- (void)testPasteReplacesTheSelectionIfTheDelegateAgrees
+{
+    [self putOnPasteboard:@"xyz"];
+    [editor setString:@"abc"];
+    [editor setSelectedRange:CPMakeRange(1, 1)];
+    [editor paste:nil];
+
+    [self assert:@"axyzc" equals:[editor string]];
+    [self assertTrue:CPEqualRanges(CPMakeRange(4, 0), [editor selectedRange])];
+
+    [delegate setRefusedReplacement:@"xyz"];
+    [editor paste:nil];
+
+    [self assert:@"axyzc" equals:[editor string] message:@"the delegate refused the paste"];
+}
+
+- (void)testAPasteIntoOneLineLosesItsLineBreaks
+{
+    [self putOnPasteboard:@"one\r\ntwo\nthree"];
+    [editor paste:nil];
+
+    [self assert:@"onetwothree" equals:[editor string]];
+
+    [editor setString:@""];
+    [editor _setWrapsLines:YES];
+    [editor paste:nil];
+
+    [self assert:@"one\r\ntwo\nthree" equals:[editor string] message:@"a field of several lines keeps them"];
+}
+
+- (void)putOnPasteboard:(CPString)aString
+{
+    var pasteboard = [CPPasteboard generalPasteboard];
+
+    [pasteboard declareTypes:[CPStringPboardType] owner:nil];
+    [pasteboard setString:aString forType:CPStringPboardType];
+}
+
+// MARK: - Keys from the browser
+
+/*
+    Stands in for the browser's input element, holding the browser's focus.
+*/
+- (JSObject)installInputElement
+{
+    var range = [editor selectedRange],
+        element = {
+            nodeName: "INPUT",
+            value: [editor string],
+            selectionStart: range.location,
+            selectionEnd: CPMaxRange(range),
+            style: {},
+            parentNode: null,
+            ownerDocument: { activeElement: null },
+            blur: function() {},
+            setSelectionRange: function(start, end) { this.selectionStart = start; this.selectionEnd = end; }
+        };
+
+    editor._DOMInputElement = element;
+    editor._isInputFocused = YES;
+
+    return element;
+}
+
+/*
+    Sends the editor a key press that came from the browser, and returns YES
+    if the press goes on to the input element.
+*/
+- (BOOL)pressReachesInputElement:(CPString)aCharacter flags:(unsigned)flags
+{
+    var event = [CPEvent keyEventWithType:CPKeyDown location:CGPointMakeZero() modifierFlags:flags timestamp:0 windowNumber:0 context:nil characters:aCharacter charactersIgnoringModifiers:aCharacter isARepeat:NO keyCode:0];
+
+    event._DOMEvent = {};
+    [[theWindow platformWindow] _propagateCurrentDOMEvent:NO];
+    [editor keyDown:event];
+
+    return [[theWindow platformWindow] _willPropagateCurrentDOMEvent];
+}
+
+- (void)testTheBrowserTypesAndDeletesItself
+{
+    [editor setString:@"abc"];
+    [editor setSelectedRange:CPMakeRange(3, 0)];
+    [self installInputElement];
+
+    [self assertTrue:[self pressReachesInputElement:@"d" flags:0]];
+    [self assertTrue:[self pressReachesInputElement:CPDeleteCharacter flags:0]];
+    [self assert:@"abc" equals:[editor string] message:@"the editor must not make the change as well"];
+
+    editor._DOMInputElement = nil;
+    editor._isInputFocused = NO;
+}
+
+- (void)testKeysThatEndEditingDoNotReachTheInputElement
+{
+    var keys = [
+            [CPCarriageReturnCharacter, 0, CPReturnTextMovement],
+            [CPTabCharacter, 0, CPTabTextMovement],
+            [CPTabCharacter, CPShiftKeyMask, CPBacktabTextMovement]
+        ];
+
+    [self installInputElement];
+
+    for (var i = 0; i < keys.length; i++)
+    {
+        [self assertFalse:[self pressReachesInputElement:keys[i][0] flags:keys[i][1]]];
+        [self assert:keys[i][2] equals:[delegate lastTextMovement]];
+    }
+
+    editor._DOMInputElement = nil;
+    editor._isInputFocused = NO;
+}
+
+- (void)testAKeyThatTheDelegateHandlesDoesNotReachTheInputElement
+{
+    [self installInputElement];
+    [delegate setHandledCommand:@selector(moveDown:)];
+
+    [self assertFalse:[self pressReachesInputElement:CPDownArrowFunctionKey flags:0]];
+
+    [delegate setHandledCommand:nil];
+
+    [self assertTrue:[self pressReachesInputElement:CPDownArrowFunctionKey flags:0]];
+
+    editor._DOMInputElement = nil;
+    editor._isInputFocused = NO;
+}
+
+// MARK: - Losing the browser's focus
+
+- (void)testTheDoneKeyOfAMobileKeyboardEndsEditing
+{
+    var keyWindow = [[CPWindow alloc] initWithContentRect:CGRectMake(0.0, 0.0, 300.0, 100.0) styleMask:CPTitledWindowMask];
+
+    [[keyWindow contentView] addSubview:editor];
+    [keyWindow makeKeyWindow];
+    [keyWindow makeFirstResponder:editor];
+    [self installInputElement];
+    [editor _inputElementDidBlur:{}];
+
+    [self assert:keyWindow same:[keyWindow firstResponder]];
+    [self assert:@"textDidEndEditing:" equals:[[delegate messages] lastObject]];
+
+    editor._DOMInputElement = nil;
+}
+
+- (void)testAnotherApplicationTakingTheFocusDoesNotEndEditing
+{
+    var keyWindow = [[CPWindow alloc] initWithContentRect:CGRectMake(0.0, 0.0, 300.0, 100.0) styleMask:CPTitledWindowMask];
+
+    [[keyWindow contentView] addSubview:editor];
+    [editor setString:@"abcdef"];
+    [keyWindow makeKeyWindow];
+    [keyWindow makeFirstResponder:editor];
+
+    var element = [self installInputElement];
+
+    /* The element stays the active one when the page loses the focus. */
+    element.ownerDocument.activeElement = element;
+    element.selectionStart = 2;
+    element.selectionEnd = 4;
+    [editor _inputElementDidBlur:{}];
+
+    [self assert:editor same:[keyWindow firstResponder]];
+    [self assertFalse:[[delegate messages] containsObject:@"textDidEndEditing:"]];
+    [self assertTrue:CPEqualRanges(CPMakeRange(2, 2), [editor selectedRange]) message:@"the selection is kept for the return"];
+
+    editor._DOMInputElement = nil;
+}
+
+// MARK: - Escape
+
+- (void)testEscapeEndsEditingAndGoesOnToTheNextResponder
+{
+    var nextResponder = [_CPFieldEditorTestResponder new];
+
+    [editor setNextResponder:nextResponder];
+    [editor cancelOperation:nil];
+
+    [self assert:CPCancelTextMovement equals:[delegate lastTextMovement]];
+    [self assertTrue:[nextResponder receivedCancel] message:@"a popover or panel closes on Escape"];
+}
+
+- (void)testTheDelegateIsAskedAboutEscapeFirst
+{
+    var nextResponder = [_CPFieldEditorTestResponder new];
+
+    [editor setNextResponder:nextResponder];
+    [delegate setHandledCommand:@selector(cancelOperation:)];
+    [editor cancelOperation:nil];
+
+    [self assertNull:[delegate lastTextMovement]];
+    [self assertFalse:[nextResponder receivedCancel]];
+}
+
+// MARK: - Menus and the rest of NSText
+
+- (void)testMenuItemsFollowTheSelection
+{
+    var item = [[CPMenuItem alloc] initWithTitle:@"" action:@selector(copy:) keyEquivalent:nil];
+
+    [editor setString:@"abc"];
+    [editor setSelectedRange:CPMakeRange(1, 0)];
+    [self assertFalse:[editor validateUserInterfaceItem:item] message:@"nothing to copy"];
+
+    [editor setSelectedRange:CPMakeRange(1, 1)];
+    [self assertTrue:[editor validateUserInterfaceItem:item]];
+
+    [editor setEditable:NO];
+    [self assertTrue:[editor validateUserInterfaceItem:item]];
+
+    [item setAction:@selector(cut:)];
+    [self assertFalse:[editor validateUserInterfaceItem:item] message:@"text that cannot be edited cannot be cut"];
+}
+
+- (void)testStyleCommandsAreNeitherOfferedNorRaise
+{
+    var actions = [@selector(changeFont:), @selector(copyFont:), @selector(pasteFont:), @selector(underline:)];
+
+    [editor setString:@"abc"];
+
+    for (var i = 0; i < actions.length; i++)
+    {
+        var item = [[CPMenuItem alloc] initWithTitle:@"" action:actions[i] keyEquivalent:nil];
+
+        [self assertFalse:[editor validateUserInterfaceItem:item] message:CPStringFromSelector(actions[i])];
+        [editor performSelector:actions[i] withObject:nil];
+    }
+
+    [self assertFalse:[editor usesFontPanel]];
+    [self assertFalse:[editor isRulerVisible]];
+    [self assert:@"abc" equals:[editor string]];
+}
+
+- (void)testTheFieldEditorIsNoKeyView
+{
+    [self assertFalse:[editor canBecomeKeyView]];
+}
+
+- (void)testATextViewIsNoFieldEditor
+{
+    [self assertFalse:[[[CPTextView alloc] initWithFrame:CGRectMakeZero()] isFieldEditor]];
+}
+
 // MARK: - With a cell
 
 - (void)testACellEditsWithTheFieldEditor
@@ -437,6 +750,9 @@
     BOOL        _shouldBeginEditing @accessors(setter=setShouldBeginEditing:);
     BOOL        _shouldEndEditing @accessors(setter=setShouldEndEditing:);
     SEL         _handledCommand @accessors(setter=setHandledCommand:);
+    CPString    _refusedReplacement @accessors(setter=setRefusedReplacement:);
+    CPRange     _lastChangeRange @accessors(readonly, property=lastChangeRange);
+    CPString    _lastReplacementString @accessors(readonly, property=lastReplacementString);
 }
 
 - (id)init
@@ -491,6 +807,14 @@
     _lastTextMovement = [[aNotification userInfo] objectForKey:@"CPTextMovement"];
 }
 
+- (BOOL)textView:(CPText)aTextObject shouldChangeTextInRange:(CPRange)aRange replacementString:(CPString)aString
+{
+    _lastChangeRange = CPMakeRangeCopy(aRange);
+    _lastReplacementString = aString;
+
+    return aString !== _refusedReplacement;
+}
+
 - (BOOL)textView:(CPText)aTextObject doCommandBySelector:(SEL)aSelector
 {
     if (aSelector !== _handledCommand)
@@ -498,6 +822,32 @@
 
     [_messages addObject:@"textView:doCommandBySelector: " + CPStringFromSelector(aSelector)];
     return YES;
+}
+
+@end
+
+/*
+    A responder that records whether a key event or Escape reached it.
+*/
+@implementation _CPFieldEditorTestResponder : CPResponder
+{
+    BOOL    _receivedKey @accessors(readonly, property=receivedKey);
+    BOOL    _receivedCancel @accessors(readonly, property=receivedCancel);
+}
+
+- (void)cancelOperation:(id)sender
+{
+    _receivedCancel = YES;
+}
+
+- (void)keyDown:(CPEvent)anEvent
+{
+    _receivedKey = YES;
+}
+
+- (void)keyUp:(CPEvent)anEvent
+{
+    _receivedKey = YES;
 }
 
 @end

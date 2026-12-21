@@ -28,6 +28,7 @@
 @import "CPKeyValueBinding.j"
 @import "CPTrackingArea.j"
 
+@class CPCell
 @class CPFont
 
 @global CPApp
@@ -40,7 +41,12 @@
 - (void)controlTextDidEndEditing:(CPNotification)aNotification;
 - (void)controlTextDidFocus:(CPNotification)aNotification;
 - (void)controlTextDidBlur:(CPNotification)aNotification;
+- (BOOL)control:(CPControl)control textShouldBeginEditing:(CPText)fieldEditor;
+- (BOOL)control:(CPControl)control textShouldEndEditing:(CPText)fieldEditor;
 - (BOOL)control:(CPControl)control didFailToFormatString:(CPString)string errorDescription:(CPString)error;
+- (void)control:(CPControl)control didFailToValidatePartialString:(CPString)string errorDescription:(CPString)error;
+- (BOOL)control:(CPControl)control isValidObject:(id)anObject;
+- (BOOL)control:(CPControl)control textView:(CPText)fieldEditor doCommandBySelector:(SEL)aSelector;
 
 @end
 
@@ -207,6 +213,17 @@ var CPControlBlackColor = [CPColor blackColor];
 
     if ([theBinding continuouslyUpdatesValue])
         [theBinding reverseSetValueFor:@"objectValue"];
+}
+
+/*
+    Returns YES if the value binding has the CPContinuouslyUpdatesValueBindingOption.
+*/
+- (BOOL)_valueBindingUpdatesContinuously
+{
+    var binderClass = [[self class] _binderClassForBinding:CPValueBinding],
+        theBinding = [binderClass getBinding:CPValueBinding forObject:self];
+
+    return !!theBinding && !![theBinding continuouslyUpdatesValue];
 }
 
 - (void)_reverseSetBinding
@@ -732,6 +749,76 @@ var CPControlBlackColor = [CPColor blackColor];
 {
     if ([sender respondsToSelector:@selector(stringValue)])
         [self setStringValue:[sender stringValue]];
+}
+
+// MARK: - Editing text
+
+/*
+    Returns the cell that edits the control's text.
+
+    2026-12-21: Canonical AppKit's NSControl keeps a cell, and its editing
+    methods work through it. Cappuccino's CPControl has none of its own;
+    the subclasses that edit through a cell keep one and return it from
+    -cell. A control without a cell does not edit text with a field
+    editor.
+*/
+- (CPCell)_editingCell
+{
+    return [self respondsToSelector:@selector(cell)] ? [self cell] : nil;
+}
+
+/*!
+    Returns the field editor that edits the control's text, or nil if the
+    control is not being edited.
+
+    2026-12-21: The control's cell records the editor of its session, so
+    an editor that the cell or the window's delegate supplies is found as
+    well as the window's own.
+*/
+- (CPText)currentEditor
+{
+    return [[self _editingCell] _fieldEditorInView:self];
+}
+
+/*!
+    Ends the editing of the control's text and discards the text that was
+    not yet taken in as the control's value. The field editor leaves the
+    control without telling its delegate that editing ended.
+
+    2026-12-21: If the field editor is the window's first responder, the
+    window becomes the first responder: an editor that has left the view
+    hierarchy must not keep the keyboard. Apple does not say where first
+    responder status goes.
+
+    @return YES if the control was being edited, NO otherwise
+*/
+- (BOOL)abortEditing
+{
+    var editor = [self currentEditor];
+
+    if (!editor)
+        return NO;
+
+    var window = [self window];
+
+    [[self _editingCell] endEditing:editor];
+
+    if ([window firstResponder] === editor)
+        [window makeFirstResponder:window];
+
+    return YES;
+}
+
+/*!
+    Takes the text of the field editor as the control's value, while the
+    control is being edited. Editing continues.
+*/
+- (void)validateEditing
+{
+    var editor = [self currentEditor];
+
+    if (editor && [editor string] !== [self stringValue])
+        [self setStringValue:[editor string]];
 }
 
 - (void)textDidBeginEditing:(CPNotification)note

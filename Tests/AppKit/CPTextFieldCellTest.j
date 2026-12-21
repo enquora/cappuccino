@@ -443,6 +443,38 @@
     [self assert:@"16px" equals:style.height];
 }
 
+/*
+    The field editor stands where the cell draws its text, and edits several
+    lines only in a field that draws several.
+*/
+- (void)testTheFieldEditorStandsWhereTheTextIsDrawn
+{
+    var themedView = [[_CPTextFieldCellTestView alloc] initWithFrame:CGRectMake(0.0, 0.0, 200.0, 100.0)],
+        cell = [[_CPTextFieldCellTestLineHeightCell alloc] initTextCell:@"Text"],
+        fieldEditor = [[_CPFieldEditor alloc] initWithFrame:CGRectMakeZero()],
+        oneLine = CGRectMake(0.0, 0.0, 100.0, 26.0),
+        severalLines = CGRectMake(0.0, 0.0, 100.0, 60.0);
+
+    [themedView setValue:CPCenterVerticalTextAlignment forThemeAttribute:@"vertical-alignment"];
+    [cell setUsesSingleLineMode:NO];
+    [cell setWraps:YES];
+
+    [cell selectWithFrame:oneLine inView:themedView editor:fieldEditor delegate:nil start:0 length:0];
+
+    var titleRect = [cell titleRectForBounds:oneLine];
+
+    [self assert:16.0 equals:CGRectGetHeight([fieldEditor frame])];
+    [self assert:CGRectGetMidY(titleRect) equals:CGRectGetMidY([fieldEditor frame])];
+    [self assertFalse:!![fieldEditor _wrapsLines]];
+
+    [cell selectWithFrame:severalLines inView:themedView editor:fieldEditor delegate:nil start:0 length:0];
+
+    [self assertTrue:CGRectEqualToRect([cell titleRectForBounds:severalLines], [fieldEditor frame])];
+    [self assertTrue:[fieldEditor _wrapsLines]];
+
+    [cell endEditing:fieldEditor];
+}
+
 - (void)testAPlainBezelLiesAtTheBezelInset
 {
     var themedView = [[_CPTextFieldCellTestView alloc] initWithFrame:CGRectMake(0.0, 0.0, 200.0, 40.0)],

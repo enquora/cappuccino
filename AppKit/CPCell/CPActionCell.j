@@ -137,9 +137,9 @@
     -updateCell: to its control view after a change to its value or to an
     attribute that changes its look, and -validateEditing before a read of
     its value. GNUstep does the same. Current documentation omits these
-    overrides. The messages are sent only if
-    the view responds, because CPControl does not implement them until it
-    migrates to cells.
+    overrides. The messages are sent only if the view responds: CPControl
+    implements -validateEditing but not -updateCell:, and a
+    view that is not a control implements neither.
 */
 - (void)_updateControlView
 {

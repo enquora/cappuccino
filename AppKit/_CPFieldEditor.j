@@ -22,6 +22,12 @@
 
 @import "CPText.j"
 
+@class CPPlatform
+@class CPPlatformString
+
+@global CPApp
+@global _CPPasteboardWriteStringToSystemClipboard
+
 /*
     2026-12-21: The window's field editor, which -[CPWindow fieldEditor:forObject:]
     returns. A cell puts it over its text, gives it its text and attributes,
@@ -38,9 +44,15 @@
     delegate's textView:doCommandBySelector: gets this object, not a
     CPTextView.
 
-    The editor holds its text and selection as its own state. The input
-    element mirrors that state in the browser, so the editing contract
-    holds, and can be tested, without a DOM.
+    The editor holds its text and selection as its own state, so the editing
+    contract holds, and can be tested, without a DOM. In the browser, an
+    input element inside the editor's own element mirrors that state: an
+    <input> for a field of one line, a <textarea> for a field of several
+    lines whose text wraps. The element is created in the editor's own
+    document, so a field in another platform window edits there. While the
+    editor is the first responder of the key window, the element has the
+    browser's focus and takes the typing: keys are let through to it, and
+    its input events bring the text back into the editor's state.
 
     Sources: Apple's NSText, NSTextView and NSWindow documentation; GNUstep's
     NSTextView for the behaviour that Apple's documentation leaves open,
@@ -54,8 +66,8 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
     CPString            _string;
     CPRange             _selectedRange;
     id                  _delegate;
-    BOOL                _isFieldEditor;
     BOOL                _hasBegunEditing;
+    BOOL                _isPerformingCommand;
 
     CPFont              _font;
     CPColor             _textColor;
@@ -65,6 +77,16 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
     BOOL                _importsGraphics;
     BOOL                _allowsUndo;
     CPWritingDirection  _baseWritingDirection;
+    BOOL                _wrapsLines;
+
+    DOMElement          _DOMInputElement;
+    BOOL                _isInputActive;
+    BOOL                _isInputFocused;
+    BOOL                _isDeactivatingInput;
+    BOOL                _isHandlingNativeKeyEvent;
+    BOOL                _isInputChangeApproved;
+    CPString            _stringBeforeComposition;
+    CPRange             _selectedRangeBeforeComposition;
 }
 
 - (id)initWithFrame:(CGRect)aFrame
@@ -75,12 +97,12 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
     {
         _string = @"";
         _selectedRange = CPMakeRange(0, 0);
-        _isFieldEditor = YES;
         _drawsBackground = YES;
         _alignment = CPNaturalTextAlignment;
         _allowsUndo = YES;
         _baseWritingDirection = CPWritingDirectionNatural;
 
+        [self setFieldEditor:YES];
         [self setEditable:YES];
     }
 
@@ -89,18 +111,38 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 
 // MARK: - Field editor
 
-/*!
-    Returns YES: the receiver ends editing on Return, Tab, Backtab and
-    Escape, and its delegate is told the movement.
+/*
+    Sets whether the text wraps over several lines, which the cell decides
+    when it sets the editor up. In the browser the editor then edits in a
+    <textarea> rather than an <input>.
+
+    2026-12-21: An NSTextView field editor takes this from its text
+    container, which the cell configures; Cappuccino's editor has no text
+    container, so the cell tells it directly.
 */
-- (BOOL)isFieldEditor
+- (void)_setWrapsLines:(BOOL)shouldWrap
 {
-    return _isFieldEditor;
+    shouldWrap = !!shouldWrap;
+
+    if (_wrapsLines === shouldWrap)
+        return;
+
+    _wrapsLines = shouldWrap;
+
+    if (!_DOMInputElement)
+        return;
+
+    var wasActive = _isInputActive;
+
+    [self _detachInputElement];
+
+    if (wasActive)
+        [self _activateInputElement];
 }
 
-- (void)setFieldEditor:(BOOL)flag
+- (BOOL)_wrapsLines
 {
-    _isFieldEditor = !!flag;
+    return _wrapsLines;
 }
 
 // MARK: - Text and selection
@@ -124,10 +166,13 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
     _string = _string.substring(0, aRange.location) + (aString || @"") + _string.substring(CPMaxRange(aRange));
 
     [self setSelectedRange:_selectedRange];
+    [self _updateInputElementValue];
 }
 
 - (CPRange)selectedRange
 {
+    [self _takeSelectionFromInputElement];
+
     return CPMakeRangeCopy(_selectedRange);
 }
 
@@ -140,6 +185,8 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
         location = MIN(MAX(aRange.location, 0), length);
 
     _selectedRange = CPMakeRange(location, MIN(MAX(aRange.length, 0), length - location));
+
+    [self _updateInputElementSelection];
 }
 
 - (void)selectAll:(id)sender
@@ -157,6 +204,7 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 - (void)setFont:(CPFont)aFont
 {
     _font = aFont;
+    [self _updateInputElementStyle];
 }
 
 - (CPColor)textColor
@@ -167,6 +215,7 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 - (void)setTextColor:(CPColor)aColor
 {
     _textColor = aColor;
+    [self _updateInputElementStyle];
 }
 
 /*
@@ -185,6 +234,7 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 - (void)setBackgroundColor:(CPColor)aColor
 {
     _textBackgroundColor = aColor;
+    [self _updateInputElementStyle];
 }
 
 - (BOOL)drawsBackground
@@ -195,6 +245,7 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 - (void)setDrawsBackground:(BOOL)flag
 {
     _drawsBackground = !!flag;
+    [self _updateInputElementStyle];
 }
 
 - (CPTextAlignment)alignment
@@ -205,6 +256,7 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 - (void)setAlignment:(CPTextAlignment)anAlignment
 {
     _alignment = anAlignment;
+    [self _updateInputElementStyle];
 }
 
 - (BOOL)importsGraphics
@@ -217,6 +269,12 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
     _importsGraphics = !!flag;
 }
 
+/*
+    2026-12-21: The setting is kept but not applied: the browser's own undo
+    in the input element is always available, as it was in the text field's
+    own input element. CPCell's default is NO, which archived cells hold, so
+    applying it would take undo away from every existing field.
+*/
 - (BOOL)allowsUndo
 {
     return _allowsUndo;
@@ -287,9 +345,17 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 /*!
     Inserts aString in place of the selection, as typing does, and puts
     the insertion point after it.
+
+    2026-12-21: During a key press that the browser's input element
+    receives, the element inserts the character itself and its input event
+    brings the text back; inserting it here as well would insert it twice.
+    The same holds for the deletions below.
 */
 - (void)insertText:(id)aString
 {
+    if (_isHandlingNativeKeyEvent)
+        return;
+
     var string = [aString isKindOfClass:[CPAttributedString class]] ? [aString string] : aString;
 
     [self _replaceCharactersInRange:_selectedRange withTypedString:string || @""];
@@ -300,6 +366,9 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 */
 - (void)deleteBackward:(id)sender
 {
+    if (_isHandlingNativeKeyEvent)
+        return;
+
     var range = CPMakeRangeCopy(_selectedRange);
 
     if (range.length === 0)
@@ -318,6 +387,9 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 */
 - (void)deleteForward:(id)sender
 {
+    if (_isHandlingNativeKeyEvent)
+        return;
+
     var range = CPMakeRangeCopy(_selectedRange);
 
     if (range.length === 0)
@@ -336,6 +408,9 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 */
 - (void)delete:(id)sender
 {
+    if (_isHandlingNativeKeyEvent)
+        return;
+
     if (_selectedRange.length === 0)
         return;
 
@@ -348,7 +423,7 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 */
 - (void)insertNewlineIgnoringFieldEditor:(id)sender
 {
-    [self insertText:CPNewlineCharacter];
+    [self _insertCharacterIgnoringFieldEditor:CPNewlineCharacter];
 }
 
 /*!
@@ -357,44 +432,280 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 */
 - (void)insertTabIgnoringFieldEditor:(id)sender
 {
-    [self insertText:CPTabCharacter];
+    [self _insertCharacterIgnoringFieldEditor:CPTabCharacter];
 }
 
 /*
-    Replaces the characters in aRange with aString as the user's edit: the
-    first change of a session asks the delegate whether editing may begin,
-    and every change posts CPTextDidChangeNotification. A receiver that is
-    not editable does not change.
+    2026-12-21: The character is inserted here, not by the browser: the key
+    that asks for it (Option-Return, Option-Tab) does nothing, or something
+    else, in an input element of its own accord.
+*/
+- (void)_insertCharacterIgnoringFieldEditor:(CPString)aCharacter
+{
+    if (_isHandlingNativeKeyEvent)
+        [self _stopNativeKeyEvent];
+
+    [self _replaceCharactersInRange:[self selectedRange] withTypedString:aCharacter];
+}
+
+/*
+    Replaces the characters in aRange with aString as the user's edit, if
+    the change is allowed, and puts the insertion point after them.
 */
 - (void)_replaceCharactersInRange:(CPRange)aRange withTypedString:(CPString)aString
 {
-    if (![self isEditable] || ![self _beginEditingIfNeeded])
+    if (![self _shouldChangeTextInRange:aRange replacementString:aString])
         return;
 
-    _string = _string.substring(0, aRange.location) + aString + _string.substring(CPMaxRange(aRange));
-    _selectedRange = CPMakeRange(aRange.location + aString.length, 0);
+    [self _setTypedString:_string.substring(0, aRange.location) + aString + _string.substring(CPMaxRange(aRange))
+            selectedRange:CPMakeRange(aRange.location + aString.length, 0)];
+}
+
+/*
+    Returns YES if the user may replace the characters in aRange with
+    aString: the receiver is editable, the delegate agrees to begin editing
+    if it has not begun, and the delegate agrees to this change.
+
+    2026-12-21: NSTextView asks the same questions, in this order, in its
+    shouldChangeTextInRange:replacementString:. A control answers the last
+    one from its formatter, which is how a numeric field refuses a letter.
+    A change that is refused does not begin editing.
+*/
+- (BOOL)_shouldChangeTextInRange:(CPRange)aRange replacementString:(CPString)aString
+{
+    if (![self isEditable] || ![self _mayBeginEditing])
+        return NO;
+
+    if (![_delegate respondsToSelector:@selector(textView:shouldChangeTextInRange:replacementString:)])
+        return YES;
+
+    return [_delegate textView:self shouldChangeTextInRange:aRange replacementString:aString];
+}
+
+/*
+    Makes aString the text and aRange the selection as the user's edit,
+    which begins editing if it has not begun and is posted as a change. The
+    delegate is not asked. The delegate itself uses it when it refuses a
+    change and puts a text of its own in its place.
+*/
+- (void)_setTypedString:(CPString)aString selectedRange:(CPRange)aRange
+{
+    [self _beginEditing];
+
+    _string = aString;
+
+    [self setSelectedRange:aRange];
+    [self _updateInputElementValue];
 
     [[CPNotificationCenter defaultCenter] postNotificationName:CPTextDidChangeNotification object:self];
 }
 
 /*
-    Begins the session's editing, unless it has begun: asks the delegate
-    with textShouldBeginEditing:, and posts CPTextDidBeginEditingNotification
-    if it agrees. Returns NO if the delegate refuses.
+    Returns YES if editing has begun, or the delegate agrees that it may.
 */
-- (BOOL)_beginEditingIfNeeded
+- (BOOL)_mayBeginEditing
 {
-    if (_hasBegunEditing)
+    if (_hasBegunEditing || ![_delegate respondsToSelector:@selector(textShouldBeginEditing:)])
         return YES;
 
-    if ([_delegate respondsToSelector:@selector(textShouldBeginEditing:)] && ![_delegate textShouldBeginEditing:self])
-        return NO;
+    return [_delegate textShouldBeginEditing:self];
+}
+
+/*
+    Begins the session's editing, unless it has begun, and posts
+    CPTextDidBeginEditingNotification.
+*/
+- (void)_beginEditing
+{
+    if (_hasBegunEditing)
+        return;
 
     _hasBegunEditing = YES;
 
     [[CPNotificationCenter defaultCenter] postNotificationName:CPTextDidBeginEditingNotification object:self];
+}
+
+// MARK: - Pasteboard
+
+/*!
+    Puts the selected text on the pasteboard.
+
+    2026-12-21: A key equivalent comes with the browser's own clipboard
+    event, which puts the text on the system clipboard, so the event is let
+    through. A menu item brings no such event, so the text goes to the
+    system clipboard through the asynchronous Clipboard API.
+*/
+- (void)copy:(id)sender
+{
+    var range = [self selectedRange];
+
+    if (range.length < 1)
+        return;
+
+    var string = [_string substringWithRange:range],
+        pasteboard = [CPPasteboard generalPasteboard];
+
+    [pasteboard declareTypes:[CPStringPboardType] owner:nil];
+    [pasteboard setString:string forType:CPStringPboardType];
+
+    if ([CPPlatform isBrowser])
+        [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
+
+    if ([[CPApp currentEvent] type] !== CPKeyDown)
+        _CPPasteboardWriteStringToSystemClipboard(string, "CPTextField");
+}
+
+/*!
+    Puts the selected text on the pasteboard and deletes it.
+*/
+- (void)cut:(id)sender
+{
+    var range = [self selectedRange];
+
+    [self copy:sender];
+
+    if (![self isEditable] || range.length < 1)
+        return;
+
+    if ([[CPApp currentEvent] _platformIsEffectingCutOrPaste])
+        [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
+    else
+        [self _replaceCharactersInRange:range withTypedString:@""];
+}
+
+/*!
+    Inserts the text on the pasteboard in place of the selection. The
+    browser's own paste, from a key equivalent, inserts the text in the
+    input element, and its input event brings it back.
+
+    2026-12-21: An <input> element drops line breaks, so a paste into a
+    field of one line drops them here too; the editor's text and the
+    element's would otherwise differ.
+*/
+- (void)paste:(id)sender
+{
+    if (![self isEditable])
+        return;
+
+    if ([[CPApp currentEvent] _platformIsEffectingCutOrPaste])
+        return [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
+
+    var pasteboard = [CPPasteboard generalPasteboard];
+
+    if (![[pasteboard types] containsObject:CPStringPboardType])
+        return;
+
+    var string = [pasteboard stringForType:CPStringPboardType] || @"";
+
+    if (!_wrapsLines)
+        string = string.replace(/[\r\n]/g, @"");
+
+    [self _replaceCharactersInRange:[self selectedRange] withTypedString:string];
+}
+
+// MARK: - Menus
+
+/*!
+    Returns YES if a menu item's action applies: Copy, Cut and Delete need a
+    selection, and Cut, Paste and Delete editable text. The commands that
+    change the style of text do not apply to a field's plain text.
+*/
+- (BOOL)validateUserInterfaceItem:(id /*<CPValidatedUserInterfaceItem>*/)anItem
+{
+    var action = [anItem action];
+
+    if (action === @selector(changeFont:) || action === @selector(copyFont:) || action === @selector(pasteFont:) || action === @selector(underline:))
+        return NO;
+
+    if (![self isEditable] && (action === @selector(cut:) || action === @selector(paste:) || action === @selector(delete:)))
+        return NO;
+
+    if (action === @selector(copy:) || action === @selector(cut:) || action === @selector(delete:))
+        return [self selectedRange].length > 0;
 
     return YES;
+}
+
+/*
+    2026-12-21: CPText declares the rest of NSText as methods that raise
+    until a subclass implements them. The first responder receives a menu's
+    or the font panel's text commands, and a delegate is given the editor as
+    a CPText, so the editor answers them all: its text is plain, it has no
+    ruler, and its size is the cell's to set.
+*/
+- (void)changeFont:(id)sender
+{
+}
+
+- (void)copyFont:(id)sender
+{
+}
+
+- (void)pasteFont:(id)sender
+{
+}
+
+- (void)underline:(id)sender
+{
+}
+
+- (void)setFont:(CPFont)aFont range:(CPRange)aRange
+{
+    [self setFont:aFont];
+}
+
+- (BOOL)usesFontPanel
+{
+    return NO;
+}
+
+- (void)setUsesFontPanel:(BOOL)flag
+{
+}
+
+- (BOOL)isRulerVisible
+{
+    return NO;
+}
+
+- (BOOL)isHorizontallyResizable
+{
+    return NO;
+}
+
+- (void)setHorizontallyResizable:(BOOL)flag
+{
+}
+
+- (BOOL)isVerticallyResizable
+{
+    return NO;
+}
+
+- (void)setVerticallyResizable:(BOOL)flag
+{
+}
+
+- (CGSize)minSize
+{
+    return CGSizeMakeCopy([self frameSize]);
+}
+
+- (void)setMinSize:(CGSize)aSize
+{
+}
+
+- (CGSize)maxSize
+{
+    return CGSizeMakeCopy([self frameSize]);
+}
+
+- (void)setMaxSize:(CGSize)aSize
+{
+}
+
+- (void)scrollRangeToVisible:(CPRange)aRange
+{
 }
 
 // MARK: - Ending editing
@@ -424,11 +735,22 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 }
 
 /*!
-    Ends editing with the Cancel movement (Escape).
+    Ends editing with the Cancel movement (Escape), and passes Escape on.
+
+    2026-12-21: A popover or a panel closes on Escape, which reaches it up
+    the responder chain, so it must not stop here. The window sends Escape
+    to the first responder as an action, without -doCommandBySelector:, so
+    the delegate is asked about it here.
 */
 - (void)cancelOperation:(id)sender
 {
+    if (!_isPerformingCommand)
+        return [self doCommandBySelector:_cmd];
+
+    var nextResponder = [self nextResponder];
+
     [self _endEditingWithMovement:CPCancelTextMovement];
+    [nextResponder tryToPerform:_cmd with:sender];
 }
 
 /*
@@ -440,10 +762,15 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
     notification carries the movement under "CPTextMovement". An editor
     that is not editable ends without asking, as nothing can need
     validating. Apple documents the notification and its movement; GNUstep's
-    NSTextView (-_illegalMovement:) shows the order: ask, then post.
+    NSTextView (-_illegalMovement:) shows the order: ask, then post. The key
+    that asked for the movement does not reach the input element, which
+    would insert a newline or move the browser's focus.
 */
 - (void)_endEditingWithMovement:(CPTextMovement)aMovement
 {
+    if (_isHandlingNativeKeyEvent)
+        [self _stopNativeKeyEvent];
+
     if (![self _delegateAllowsEndEditing])
         return;
 
@@ -478,24 +805,72 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 }
 
 /*!
-    Resigns first responder status if the delegate agrees, and ends the
-    session's editing if it has begun.
+    Becomes first responder, and in the key window gives its input element
+    the browser's focus.
+*/
+- (BOOL)becomeFirstResponder
+{
+    [super becomeFirstResponder];
 
-    2026-12-21: The delegate is asked whether or not the text was changed,
-    so that a control can refuse a value that its formatter rejects although
-    the user did not change it. CPTextDidEndEditingNotification is posted
-    only if editing began, with the movement CPOtherTextMovement, as GNUstep's
-    NSTextView does.
+    if ([[self window] isKeyWindow])
+        [self _activateInputElement];
+
+    return YES;
+}
+
+/*!
+    Resigns first responder status if the delegate agrees, and ends the
+    session's editing.
+
+    2026-12-21: Apple documents that NSTextDidEndEditingNotification is
+    posted when focus leaves the text object, whether or not the text was
+    changed; the movement is CPOtherTextMovement. The delegate is asked
+    first in either case, so that a control can refuse a value that its
+    formatter rejects although the user did not change it.
 */
 - (BOOL)resignFirstResponder
 {
     if (![self _delegateAllowsEndEditing])
         return NO;
 
-    if (_hasBegunEditing)
-        [self _postDidEndEditingWithMovement:CPOtherTextMovement];
+    [self _deactivateInputElement];
+    [self _postDidEndEditingWithMovement:CPOtherTextMovement];
 
+    return [super resignFirstResponder];
+}
+
+/*
+    The window sends these to its first responder when it gains or loses
+    key status. The text and the selection stay: only the browser's focus
+    leaves the input element and comes back.
+*/
+- (void)becomeKeyWindow
+{
+    if ([[self window] firstResponder] === self)
+        [self _activateInputElement];
+}
+
+- (void)resignKeyWindow
+{
+    [self _deactivateInputElement];
+}
+
+/*!
+    Returns YES: Tab and Shift-Tab end editing in the field editor, and
+    the control moves along the key view loop from itself.
+*/
+- (BOOL)_wantsTabKey
+{
     return YES;
+}
+
+/*!
+    Returns NO: the field editor stands in for the control it edits and is
+    never a key view itself.
+*/
+- (BOOL)canBecomeKeyView
+{
+    return NO;
 }
 
 /*!
@@ -504,15 +879,593 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 
     2026-12-21: A command the receiver does not implement is not passed to
     the next responder. The next responder is the control being edited,
-    which must not take the field editor's commands.
+    which must not take the field editor's commands. A command the delegate
+    handles does not reach the input element either.
 */
 - (void)doCommandBySelector:(SEL)aSelector
 {
     if ([_delegate respondsToSelector:@selector(textView:doCommandBySelector:)] && [_delegate textView:self doCommandBySelector:aSelector])
+    {
+        if (_isHandlingNativeKeyEvent)
+            [self _stopNativeKeyEvent];
+
+        return;
+    }
+
+    if (![self respondsToSelector:aSelector])
         return;
 
-    if ([self respondsToSelector:aSelector])
+    _isPerformingCommand = YES;
+
+    try
+    {
         [self performSelector:aSelector withObject:nil];
+    }
+    finally
+    {
+        _isPerformingCommand = NO;
+    }
+}
+
+// MARK: - Events
+
+/*!
+    Interprets a key press. A press from the browser goes on to the input
+    element, which edits its own text; the commands that the press stands
+    for, such as Return or Tab, are still interpreted here.
+
+    2026-12-21: The platform window stops every key event from reaching
+    the browser unless its receiver lets it through, as the text field did
+    for its own input element.
+*/
+- (void)keyDown:(CPEvent)anEvent
+{
+    _isHandlingNativeKeyEvent = _isInputFocused && !!anEvent._DOMEvent;
+
+    if (_isHandlingNativeKeyEvent)
+        [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
+
+    try
+    {
+        [self interpretKeyEvents:[anEvent]];
+    }
+    finally
+    {
+        _isHandlingNativeKeyEvent = NO;
+    }
+}
+
+/*!
+    Lets a key release from the browser through to the input element. It
+    does not go on to the next responder.
+*/
+- (void)keyUp:(CPEvent)anEvent
+{
+    if (_isInputFocused && anEvent._DOMEvent)
+        [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
+}
+
+/*!
+    A press on the input element places the insertion point or starts a
+    selection, as the browser does it. The press that starts editing, which
+    the cell passes on from the control, places the insertion point under
+    the pointer.
+*/
+- (void)mouseDown:(CPEvent)anEvent
+{
+    if ([self _isNativeEvent:anEvent])
+        return [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
+
+    [self _placeInsertionPointAtEvent:anEvent];
+}
+
+- (void)mouseDragged:(CPEvent)anEvent
+{
+    if ([self _isNativeEvent:anEvent])
+        [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
+}
+
+- (void)mouseUp:(CPEvent)anEvent
+{
+    if ([self _isNativeEvent:anEvent])
+        [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
+}
+
+/*
+    Returns YES if anEvent comes from the browser and is aimed at the input
+    element while it has the focus.
+*/
+- (BOOL)_isNativeEvent:(CPEvent)anEvent
+{
+    var domEvent = anEvent._DOMEvent;
+
+    return _isInputFocused && !!domEvent && domEvent.target === _DOMInputElement;
+}
+
+/*
+    Stops the key press being handled from reaching the input element.
+*/
+- (void)_stopNativeKeyEvent
+{
+    [[[self window] platformWindow] _propagateCurrentDOMEvent:NO];
+}
+
+/*
+    Places the insertion point at the character under the pointer.
+
+    2026-12-21: As the text field placed it in its own input element: the
+    offset of the press in the line of text, allowing for the alignment,
+    measured in the editor's font.
+*/
+- (void)_placeInsertionPointAtEvent:(CPEvent)anEvent
+{
+    if (!CPDOMAvailable || !anEvent || !_font)
+        return;
+
+    var x = [self convertPoint:[anEvent locationInWindow] fromView:nil].x,
+        width = CGRectGetWidth([self bounds]),
+        textWidth = [_string sizeWithFont:_font].width;
+
+    if (_alignment === CPCenterTextAlignment)
+        x -= (width - textWidth) / 2.0;
+    else if (_alignment === CPRightTextAlignment)
+        x -= width - textWidth;
+
+    [self setSelectedRange:CPMakeRange([CPPlatformString charPositionOfString:_string withFont:_font forPoint:CGPointMake(x, 0.0)], 0)];
+}
+
+// MARK: - View hierarchy
+
+/*
+    2026-12-21: The input element leaves the browser's focus before the
+    editor moves, so that removing a focused element from the document
+    does not set off a blur that would end editing (Chrome fires blur
+    during removeChild).
+*/
+- (void)viewWillMoveToSuperview:(CPView)aView
+{
+    if (aView !== [self superview])
+        [self _detachInputElement];
+
+    [super viewWillMoveToSuperview:aView];
+}
+
+- (void)viewDidMoveToSuperview
+{
+    [super viewDidMoveToSuperview];
+
+    var window = [self window];
+
+    if ([self superview] && [window firstResponder] === self && [window isKeyWindow])
+        [self _activateInputElement];
+}
+
+// MARK: - Input element
+
+/*
+    Returns the input element for the receiver's kind of text, creating it
+    in the editor's own document.
+*/
+- (DOMElement)_inputElement
+{
+    var tagName = _wrapsLines ? @"textarea" : @"input";
+
+    if (_DOMInputElement && _DOMInputElement.nodeName.toLowerCase() === tagName)
+        return _DOMInputElement;
+
+    [self _detachInputElement];
+
+    var theDocument = _DOMElement.ownerDocument || document,
+        element = theDocument.createElement(tagName),
+        style = element.style,
+        editor = self;
+
+    if (!_wrapsLines)
+        element.type = @"text";
+
+    element.spellcheck = NO;
+
+    style.position = @"absolute";
+    style.left = @"0px";
+    style.top = @"0px";
+    style.width = @"100%";
+    style.height = @"100%";
+    style.boxSizing = @"border-box";
+    style.border = @"0px";
+    style.padding = @"0px";
+    style.margin = @"0px";
+    style.outline = @"none";
+    style.resize = @"none";
+    style.overflow = @"hidden";
+    style.cursor = @"auto";
+
+    element.addEventListener("beforeinput", function(anEvent) { [editor _inputElementWillChange:anEvent]; }, NO);
+    element.addEventListener("input", function(anEvent) { [editor _inputElementDidChange:anEvent]; }, NO);
+    element.addEventListener("compositionstart", function(anEvent) { [editor _inputElementWillCompose:anEvent]; }, NO);
+    element.addEventListener("compositionend", function(anEvent) { [editor _inputElementDidCompose:anEvent]; }, NO);
+    element.addEventListener("blur", function(anEvent) { [editor _inputElementDidBlur:anEvent]; }, NO);
+
+    _DOMInputElement = element;
+
+    return element;
+}
+
+/*
+    Puts the input element in the editor's element with the editor's text,
+    and gives it the browser's focus with the editor's selection.
+
+    2026-12-21: The focus comes at the end of the current event, as the
+    text field gave it: still within the user's gesture, which a mobile
+    browser requires before it shows its keyboard. focus({ preventScroll })
+    keeps the browser from scrolling the page to the element, which every
+    supported browser honours; the text field scrolled the enclosing scroll
+    view and back around the focus to the same end.
+*/
+- (void)_activateInputElement
+{
+    if (!CPDOMAvailable || ![self superview] || ![self window])
+        return;
+
+    var element = [self _inputElement];
+
+    element.value = _string;
+    [self _updateInputElementStyle];
+
+    if (element.parentNode !== _DOMElement)
+    {
+        [self _removeInputElementFromItsParent];
+        _DOMElement.appendChild(element);
+    }
+
+    _isInputActive = YES;
+
+    var editor = self;
+
+    [[CPRunLoop mainRunLoop] performBlock:function()
+    {
+        if (!editor._isInputActive || element.parentNode !== editor._DOMElement)
+            return;
+
+        element.focus({ preventScroll: YES });
+        editor._isInputFocused = YES;
+        [editor _updateInputElementSelection];
+    } argument:nil order:0 modes:[CPDefaultRunLoopMode]];
+}
+
+/*
+    Takes the browser's focus away from the input element. The element
+    stays, showing the text, until the editor leaves its view.
+*/
+- (void)_deactivateInputElement
+{
+    if (!_DOMInputElement)
+        return;
+
+    [self _takeSelectionFromInputElement];
+
+    _isInputActive = NO;
+    _isInputFocused = NO;
+    _isDeactivatingInput = YES;
+
+    try
+    {
+        _DOMInputElement.blur();
+    }
+    finally
+    {
+        _isDeactivatingInput = NO;
+    }
+}
+
+/*
+    Removes the input element from the document.
+*/
+- (void)_detachInputElement
+{
+    if (!_DOMInputElement)
+        return;
+
+    [self _deactivateInputElement];
+    [self _removeInputElementFromItsParent];
+}
+
+- (void)_removeInputElementFromItsParent
+{
+    if (!_DOMInputElement || !_DOMInputElement.parentNode)
+        return;
+
+    _isDeactivatingInput = YES;
+
+    try
+    {
+        _DOMInputElement.parentNode.removeChild(_DOMInputElement);
+    }
+    catch (anException)
+    {
+        /* A blur handler may already have removed it. */
+    }
+    finally
+    {
+        _isDeactivatingInput = NO;
+    }
+}
+
+/*
+    Styles the input element as the cell draws its text: the font, the text
+    colour resolved in the editor's appearance, the alignment, and the
+    background only where the cell asks for one.
+*/
+- (void)_updateInputElementStyle
+{
+    if (!_DOMInputElement)
+        return;
+
+    var style = _DOMInputElement.style,
+        previousDrawingValues = _CPViewBeginDrawing(self);
+
+    try
+    {
+        style.color = _textColor ? [_textColor cssString] : @"";
+        style.background = (_drawsBackground && _textBackgroundColor) ? [_textBackgroundColor cssString] : @"transparent";
+    }
+    finally
+    {
+        _CPViewEndDrawing(previousDrawingValues);
+    }
+
+    style.font = _font ? [_font cssString] : @"";
+
+    switch (_alignment)
+    {
+        case CPCenterTextAlignment:
+            style.textAlign = @"center";
+            break;
+
+        case CPRightTextAlignment:
+            style.textAlign = @"right";
+            break;
+
+        case CPNaturalTextAlignment:
+            style.textAlign = @"";
+            break;
+
+        default:
+            style.textAlign = @"left";
+    }
+
+    if (_wrapsLines)
+    {
+        style.whiteSpace = @"pre-wrap";
+        style.lineHeight = _font ? ROUND([_font defaultLineHeightForFont]) + @"px" : @"";
+    }
+    else
+    {
+        style.whiteSpace = @"pre";
+        style.lineHeight = ROUND(CGRectGetHeight([self bounds])) + @"px";
+    }
+}
+
+- (void)_updateInputElementValue
+{
+    if (_DOMInputElement && _DOMInputElement.value !== _string)
+        _DOMInputElement.value = _string;
+
+    [self _updateInputElementSelection];
+}
+
+- (void)_updateInputElementSelection
+{
+    if (!_isInputFocused || !_DOMInputElement)
+        return;
+
+    try
+    {
+        _DOMInputElement.setSelectionRange(_selectedRange.location, CPMaxRange(_selectedRange));
+    }
+    catch (anException)
+    {
+        /* An element without a text selection, or one leaving the document. */
+    }
+}
+
+- (void)_takeSelectionFromInputElement
+{
+    if (!_isInputFocused || !_DOMInputElement)
+        return;
+
+    var start = _DOMInputElement.selectionStart,
+        end = _DOMInputElement.selectionEnd;
+
+    if (typeof start === "number" && typeof end === "number")
+        _selectedRange = CPMakeRange(MIN(start, _string.length), MAX(0, MIN(end, _string.length) - MIN(start, _string.length)));
+}
+
+/*
+    The browser is about to change the element's text. A change that is not
+    allowed is cancelled, so that it never shows.
+
+    2026-12-21: Typed text is judged here, because the event says what will
+    be typed and where: in place of the selection. Any other change (a
+    paste, a drop, a deletion, the browser's undo or spelling correction)
+    is judged once it is made, in -_inputElementDidChange:, because its
+    event does not say in every browser which characters it replaces with
+    what. Cancelling is preferred where it is possible: it keeps the
+    browser's undo, which setting the element's text empties. A change
+    made while text is being composed (an input method, a dead key) cannot
+    be cancelled; see -_inputElementDidCompose:.
+*/
+- (void)_inputElementWillChange:(DOMEvent)anEvent
+{
+    _isInputChangeApproved = NO;
+    [self _takeSelectionFromInputElement];
+
+    if (!anEvent.isComposing)
+    {
+        if (anEvent.inputType === "insertText" && typeof anEvent.data === "string")
+        {
+            _isInputChangeApproved = [self _shouldChangeTextInRange:CPMakeRangeCopy(_selectedRange) replacementString:anEvent.data];
+
+            if (!_isInputChangeApproved)
+                anEvent.preventDefault();
+        }
+        else if (![self isEditable] || ![self _mayBeginEditing])
+            anEvent.preventDefault();
+    }
+
+    [[CPRunLoop currentRunLoop] limitDateForMode:CPDefaultRunLoopMode];
+}
+
+/*
+    The browser changed the element's text. A change that was approved
+    before it was made, or that is still being composed, is taken; any
+    other is judged now, and taken back if it is not allowed.
+*/
+- (void)_inputElementDidChange:(DOMEvent)anEvent
+{
+    var isApproved = _isInputChangeApproved || anEvent.isComposing;
+
+    _isInputChangeApproved = NO;
+
+    if (isApproved)
+        [self _takeTextFromInputElement];
+    else
+        [self _judgeChangeOfInputElementFromString:_string selectedRange:_selectedRange];
+
+    [[CPRunLoop currentRunLoop] limitDateForMode:CPDefaultRunLoopMode];
+}
+
+/*
+    The user starts to compose text: the editor remembers the text and the
+    selection to go back to.
+*/
+- (void)_inputElementWillCompose:(DOMEvent)anEvent
+{
+    [self _takeSelectionFromInputElement];
+
+    _stringBeforeComposition = _string;
+    _selectedRangeBeforeComposition = CPMakeRangeCopy(_selectedRange);
+}
+
+/*
+    The composed text is complete, and is judged as one change.
+
+    2026-12-21: While it is composed the text can be something the field
+    would refuse, such as an accent waiting for its letter, so it is judged
+    only now.
+*/
+- (void)_inputElementDidCompose:(DOMEvent)anEvent
+{
+    var string = _stringBeforeComposition,
+        range = _selectedRangeBeforeComposition;
+
+    _stringBeforeComposition = nil;
+    _selectedRangeBeforeComposition = nil;
+
+    if (string !== nil && string !== undefined)
+        [self _judgeChangeOfInputElementFromString:string selectedRange:range];
+
+    [[CPRunLoop currentRunLoop] limitDateForMode:CPDefaultRunLoopMode];
+}
+
+/*
+    Takes the element's text and selection as the editor's, and posts the
+    change.
+*/
+- (void)_takeTextFromInputElement
+{
+    if (_DOMInputElement.value === _string)
+        return;
+
+    [self _beginEditing];
+
+    _string = _DOMInputElement.value;
+    [self _takeSelectionFromInputElement];
+
+    [[CPNotificationCenter defaultCenter] postNotificationName:CPTextDidChangeNotification object:self];
+}
+
+/*
+    Asks whether the change from aString to the element's text is allowed.
+    If it is, the element's text is taken; if not, the element goes back to
+    aString and aRange, or to the text the delegate put in its place.
+*/
+- (void)_judgeChangeOfInputElementFromString:(CPString)aString selectedRange:(CPRange)aRange
+{
+    var value = _DOMInputElement.value,
+        shownString = _string;
+
+    if (value === aString && shownString === aString)
+        return;
+
+    if (value !== aString)
+    {
+        /* The characters that differ: what is left between the common start and the common end. */
+        var start = 0,
+            end = 0,
+            limit = MIN(aString.length, value.length);
+
+        while (start < limit && aString.charAt(start) === value.charAt(start))
+            start++;
+
+        while (end < limit - start && aString.charAt(aString.length - 1 - end) === value.charAt(value.length - 1 - end))
+            end++;
+
+        /* The delegate judges the change against the text it is made in. */
+        _string = aString;
+        _selectedRange = CPMakeRangeCopy(aRange);
+
+        var isAllowed = [self _shouldChangeTextInRange:CPMakeRange(start, aString.length - end - start)
+                                     replacementString:value.substring(start, value.length - end)];
+
+        if (isAllowed)
+        {
+            _string = shownString;
+            [self _takeTextFromInputElement];
+            return;
+        }
+    }
+
+    [self _updateInputElementValue];
+
+    /* Text shown while it was composed was posted, so going back is posted too. */
+    if (_string === aString && shownString !== aString)
+        [[CPNotificationCenter defaultCenter] postNotificationName:CPTextDidChangeNotification object:self];
+}
+
+/*
+    The element lost the browser's focus without the editor taking it
+    away.
+
+    2026-12-21: As for the text field's input element: in the key window,
+    with the editor still first responder, this is the mobile keyboard's
+    Done key, which should end editing; the window becomes first responder.
+    Presses elsewhere in the page do not blur the element, because the
+    platform window cancels their default action.
+
+    When another application or browser tab takes the focus, the element
+    loses it just before the page does. Editing then goes on: the platform
+    window makes the window resign key, and key again on the return, which
+    gives the element back its focus and the selection kept here. The
+    element tells the two apart: it is still the document's active element
+    when the page loses the focus, and no longer when it alone does.
+    document.hasFocus() is not asked, because it can still answer that the
+    page has the focus while the element is losing it.
+*/
+- (void)_inputElementDidBlur:(DOMEvent)anEvent
+{
+    if (_isDeactivatingInput)
+        return;
+
+    [self _takeSelectionFromInputElement];
+    _isInputFocused = NO;
+
+    var window = [self window],
+        pageLostFocus = !!_DOMInputElement && _DOMInputElement.ownerDocument.activeElement === _DOMInputElement;
+
+    if (!pageLostFocus && [window isKeyWindow] && [window firstResponder] === self)
+        [window makeFirstResponder:nil];
+
+    [[CPRunLoop currentRunLoop] limitDateForMode:CPDefaultRunLoopMode];
 }
 
 @end

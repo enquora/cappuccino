@@ -205,9 +205,25 @@
     [[CPNotificationCenter defaultCenter] removeObserver:self name:_CPWindowDidChangeFirstResponderNotification object:aWindow];
 }
 
+/*
+    Returns the view that aResponder stands for: the control a field editor
+    is editing, or aResponder itself.
+
+    2026-12-21: While a text field in the table is edited, the window's
+    field editor is the first responder, as in canonical AppKit, and its
+    delegate is the text field.
+*/
+- (id)_editedViewForResponder:(CPResponder)aResponder
+{
+    if ([aResponder isKindOfClass:[CPText class]] && [aResponder isFieldEditor] && [[aResponder delegate] isKindOfClass:[CPView class]])
+        return [aResponder delegate];
+
+    return aResponder;
+}
+
 - (void)_firstResponderDidChange:(CPNotification)aNotification
 {
-    var responder = [[self window] firstResponder],
+    var responder = [self _editedViewForResponder:[[self window] firstResponder]],
         column,
         row;
 
@@ -235,8 +251,13 @@
     }
 }
 
+/*
+    2026-12-21: The first responder changes twice as an edit starts, to the
+    text field and on to its field editor, so the table is registered once.
+*/
 - (void)_registerForEndEditingNote:(CPView)aTextField
 {
+    [self _unregisterForEndEditingNote:aTextField];
     [[CPNotificationCenter defaultCenter] addObserver:self selector:@selector(_textFieldEditingDidEnd:) name:CPControlTextDidEndEditingNotification object:aTextField];
 }
 

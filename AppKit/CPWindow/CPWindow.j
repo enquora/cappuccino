@@ -4195,6 +4195,14 @@ CPTexturedBackgroundWindowMask
         var view = theSubviews[i],
             subviews = [view subviews];
 
+        /*
+            2026-12-21: The field editor is a subview of the control it edits
+            only while it edits; it is not a key view, so the loop must not
+            run through it and keep a link to a control it has left.
+        */
+        if (view === _fieldEditor)
+            continue;
+
         sortedViews.push(view);
 
         if ([subviews count])
@@ -4227,15 +4235,31 @@ CPTexturedBackgroundWindowMask
     return _autorecalculatesKeyViewLoop;
 }
 
+/*
+    Returns the view from which the window moves along the key view loop: the
+    first responder, or the control that a field editor is editing.
+
+    2026-12-21: A field editor is not in the loop; the control it stands in
+    for is.
+*/
+- (CPResponder)_firstResponderInKeyViewLoop
+{
+    if ([_firstResponder isKindOfClass:[CPText class]] && [_firstResponder isFieldEditor] && [[_firstResponder delegate] isKindOfClass:[CPView class]])
+        return [_firstResponder delegate];
+
+    return _firstResponder;
+}
+
 - (void)selectNextKeyView:(id)sender
 {
     if (_keyViewLoopIsDirty)
         [self _doRecalculateKeyViewLoop];
 
-    var nextValidKeyView = nil;
+    var currentView = [self _firstResponderInKeyViewLoop],
+        nextValidKeyView = nil;
 
-    if ([_firstResponder isKindOfClass:[CPView class]])
-        nextValidKeyView = [_firstResponder nextValidKeyView];
+    if ([currentView isKindOfClass:[CPView class]])
+        nextValidKeyView = [currentView nextValidKeyView];
 
     if (!nextValidKeyView)
     {
@@ -4254,10 +4278,11 @@ CPTexturedBackgroundWindowMask
     if (_keyViewLoopIsDirty)
         [self _doRecalculateKeyViewLoop];
 
-    var previousValidKeyView = nil;
+    var currentView = [self _firstResponderInKeyViewLoop],
+        previousValidKeyView = nil;
 
-    if ([_firstResponder isKindOfClass:[CPView class]])
-        previousValidKeyView = [_firstResponder previousValidKeyView];
+    if ([currentView isKindOfClass:[CPView class]])
+        previousValidKeyView = [currentView previousValidKeyView];
 
     if (!previousValidKeyView)
     {

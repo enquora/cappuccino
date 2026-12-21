@@ -161,11 +161,13 @@
     [tableView selectRowIndexes:[CPIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
     [tableView editColumn:0 row:1 withEvent:nil select:YES];
 
-    // Now some text field should be the first responder.
+    // The window's field editor is the first responder, editing the cell's text field.
     var fieldEditor = [theWindow firstResponder];
-    [self assert:CPTextField equals:[fieldEditor class] message:"table cell editor should be a text field"];
+    [self assertTrue:[fieldEditor isKindOfClass:[CPText class]] && [fieldEditor isFieldEditor] message:"the field editor should be the first responder"];
+    [self assert:CPTextField equals:[[fieldEditor delegate] class] message:"the field editor should edit the cell's text field"];
 
-    [fieldEditor setStringValue:"edited text"];
+    [fieldEditor selectAll:nil];
+    [fieldEditor insertText:"edited text"];
     [theWindow makeFirstResponder:tableView];
 
     [self assert:"edited text" equals:[dataSource tableEntries][1] message:"table cell edit should propagate to model"]

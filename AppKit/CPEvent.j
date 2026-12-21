@@ -30,6 +30,7 @@
 @import "CGGeometry.j"
 @import "CPTrackingArea.j"
 
+@class CPText
 @class CPTextField
 @class CPWindow
 @class CPGraphicsContext
@@ -559,9 +560,20 @@ var _CPEventPeriodicEventPeriod         = 0,
     if (_modifierFlags & (CPCommandKeyMask | CPControlKeyMask))
         return YES;
 
-    // Cocoa allows almost any key as a key equivalent unless the first responder is a
-    // text field (presumably a subclass of NSText.)
-    var firstResponderIsText = [[_window firstResponder] isKindOfClass:[CPTextField class]];
+    /*
+        Cocoa allows almost any key as a key equivalent unless the first responder is text.
+
+        2026-12-21: While a text field is edited, the first responder is the window's field
+        editor, a CPText; a text field that edits by itself is one of its own. The test was for
+        a text field only, so a letter typed into the field editor, or into a text view, could
+        press a button that has it as its key equivalent.
+
+        2026-12-21: The window is asked for with -window, because a key event looks its window
+        up only then. The instance variable was read, so the answer depended on whether
+        something had asked for the window before.
+    */
+    var firstResponder = [[self window] firstResponder],
+        firstResponderIsText = [firstResponder isKindOfClass:[CPText class]] || [firstResponder isKindOfClass:[CPTextField class]];
 
     // Some keys are accepted as key equivalents even if the first responder is a text
     // field.

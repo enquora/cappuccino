@@ -40,6 +40,15 @@
     return [CPSecureTextFieldCell class];
 }
 
+/*
+    2026-12-21: A secure field keeps editing in its own password input
+    element until its cell supplies a secure field editor.
+*/
++ (BOOL)_editsWithFieldEditor
+{
+    return NO;
+}
+
 - (BOOL)isSecure
 {
     return YES;

@@ -87,6 +87,15 @@ var CPComboBoxTextSubview = @"text",
     return "combobox";
 }
 
+/*
+    2026-12-21: A combo box keeps editing in its own input element until it
+    takes its list's arrow keys from the field editor.
+*/
++ (BOOL)_editsWithFieldEditor
+{
+    return NO;
+}
+
 + (CPDictionary)themeAttributes
 {
     return @{

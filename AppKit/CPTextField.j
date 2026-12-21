@@ -297,6 +297,51 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     return YES;
 }
 
+/*
+    Returns YES if the text field edits through its cell and the window's
+    field editor, and NO if it edits in a DOM input element of its own.
+
+    2026-12-21: As in canonical AppKit, an editable text field gives its
+    text to the field editor while it is edited. The subclasses that do not
+    draw through a cell yet keep their own editing, and so do
+    CPSecureTextField and CPComboBox until each moves to the field editor.
+*/
++ (BOOL)_editsWithFieldEditor
+{
+    return [self _drawsWithCell];
+}
+
+/*
+    Returns YES if the field edits through the field editor.
+*/
+- (BOOL)_usesFieldEditor
+{
+    return [[self class] _editsWithFieldEditor];
+}
+
+/*
+    Returns YES if the field's text is edited in the field editor, which
+    then holds the selection and takes the keys and the clipboard commands.
+
+    2026-12-21: Canonical AppKit gives a text field no selection of its own:
+    an application asks its -currentEditor. CPTextField has long had
+    -selectedRange, -copy: and the like, and applications call them, so
+    while the field is edited they act on the editor.
+*/
+- (BOOL)_editsTextInFieldEditor
+{
+    return [self _usesFieldEditor] && [self isEditable];
+}
+
+/*
+    Returns the field editor for the field: the cell's own, or the
+    window's.
+*/
+- (CPText)_fieldEditor
+{
+    return [_cell fieldEditorForView:self] || [[self window] fieldEditor:YES forObject:self];
+}
+
 
 // MARK: -
 // MARK: Control Size
@@ -482,6 +527,8 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 
     if (_cell)
     {
+        /* The session belongs to the cell that started it. */
+        [self _endFieldEditorSessionForcibly];
         [_cell _setTextEditingControlView:nil];
         [self _removeCellDrawingElementsForCell:_cell];
     }
@@ -616,6 +663,9 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     if ([self isEditable] === shouldBeEditable)
         return;
 
+    if (!shouldBeEditable)
+        [self _endFieldEditorSessionForcibly];
+
     [_cell setEditable:shouldBeEditable];
     [self _takeThemeStatesFromCell];
 
@@ -640,6 +690,9 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 */
 - (void)setEnabled:(BOOL)shouldBeEnabled
 {
+    if (!shouldBeEnabled)
+        [self _endFieldEditorSessionForcibly];
+
     [super setEnabled:shouldBeEnabled];
     [_cell setEnabled:shouldBeEnabled];
 
@@ -652,11 +705,15 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 
 /*!
     Sets whether the field's text is selectable by the user. A field that
-    is not selectable is not editable either.
+    is not selectable is not editable either, so if NO, any ongoing edit is
+    ended.
     @param aFlag \c YES makes the text selectable
 */
 - (void)setSelectable:(BOOL)aFlag
 {
+    if (!aFlag)
+        [self _endFieldEditorSessionForcibly];
+
     [_cell setSelectable:aFlag];
     [self _takeThemeStatesFromCell];
 
@@ -826,6 +883,17 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 {
     if (![self isEnabled] || ![super becomeFirstResponder])
         return NO;
+
+    /*
+        2026-12-21: An editable field that edits through the field editor
+        selects its text, which gives the field editor first responder
+        status, as NSTextField does.
+    */
+    if ([self _usesFieldEditor] && [self isEditable])
+    {
+        [self selectText:self];
+        return YES;
+    }
 
     // As long as we are the first responder we need to monitor the key status of our window.
     [self _setObserveWindowKeyNotifications:YES];
@@ -1127,6 +1195,14 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 /*! @ignore */
 - (BOOL)resignFirstResponder
 {
+    /*
+        2026-12-21: A field that edits through the field editor is first
+        responder only while it passes the status on to the editor, which
+        ends the editing itself.
+    */
+    if ([self _usesFieldEditor] && [self isEditable])
+        return [super resignFirstResponder];
+
     if (CPDOMAvailable)
     {
         // We might have been the first responder without actually editing.
@@ -1295,36 +1371,45 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 
         if ([self _setStringValue:aValue isNewValue:NO errorDescription:@ref(error)] === NO)
         {
-            var acceptInvalidValue = NO;
-
-            if (_implementedDelegateMethods & CPTextFieldDelegate_control_didFailToFormatString_errorDescription_)
-            {
-                var currentEvent = [CPApp currentEvent];
-
-                if (currentEvent &&
-                    CPTextFieldLastValidationFailureField === self &&
-                    CPTextFieldLastValidationFailureString === aValue &&
-                    CPTextFieldLastValidationFailureEvent === currentEvent)
-                {
-                    acceptInvalidValue = CPTextFieldLastValidationFailureResult;
-                }
-                else
-                {
-                    acceptInvalidValue = [_delegate control:self didFailToFormatString:aValue errorDescription:error];
-
-                    CPTextFieldLastValidationFailureField = self;
-                    CPTextFieldLastValidationFailureString = aValue;
-                    CPTextFieldLastValidationFailureEvent = currentEvent;
-                    CPTextFieldLastValidationFailureResult = acceptInvalidValue;
-                }
-            }
-
-            if (acceptInvalidValue === NO)
+            if ([self _delegateAcceptsString:aValue thatFailedToFormat:error] === NO)
                 return NO;
         }
     }
 
     return YES;
+}
+
+/*
+    Returns the delegate's answer to control:didFailToFormatString:errorDescription:
+    for aString, which the formatter rejected with anError, or NO if the
+    delegate does not implement it. The delegate is asked once per event
+    for the same string: a press that changes the first responder can ask
+    the field to resign more than once, and the delegate must not be asked
+    twice, for example to show an alert twice.
+*/
+- (BOOL)_delegateAcceptsString:(CPString)aString thatFailedToFormat:(CPString)anError
+{
+    if (!(_implementedDelegateMethods & CPTextFieldDelegate_control_didFailToFormatString_errorDescription_))
+        return NO;
+
+    var currentEvent = [CPApp currentEvent];
+
+    if (currentEvent &&
+        CPTextFieldLastValidationFailureField === self &&
+        CPTextFieldLastValidationFailureString === aString &&
+        CPTextFieldLastValidationFailureEvent === currentEvent)
+    {
+        return CPTextFieldLastValidationFailureResult;
+    }
+
+    var accepts = [_delegate control:self didFailToFormatString:aString errorDescription:anError];
+
+    CPTextFieldLastValidationFailureField = self;
+    CPTextFieldLastValidationFailureString = aString;
+    CPTextFieldLastValidationFailureEvent = currentEvent;
+    CPTextFieldLastValidationFailureResult = accepts;
+
+    return accepts;
 }
 
 /*!
@@ -1359,6 +1444,14 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 {
     if (![self isEnabled])
         return [[self nextResponder] mouseDown:anEvent];
+
+    /*
+        2026-12-21: A press in an editable field that edits through the field
+        editor starts a session, or goes on with the field's own, and
+        places the insertion point under the pointer.
+    */
+    if ([self _usesFieldEditor] && [self isEditable])
+        return [self _editWithFieldEditorForEvent:anEvent];
 
     // Don't track! (ever?)
     if ([self isEditable] && [self isEnabled])
@@ -1532,6 +1625,9 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     if (!([self isEnabled] && [self isEditable]))
         return;
 
+    if ([self _editsTextInFieldEditor])
+        return [[self currentEditor] keyUp:anEvent];
+
     if (CPDOMAvailable)
     {
         var newValue = [self _inputElement].value;
@@ -1551,6 +1647,9 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     // Has to be enabled, and it also has to be editable or selectable.
     if (![self isEnabled] || !([self isEditable] || [self isSelectable]))
         return;
+
+    if ([self _editsTextInFieldEditor])
+        return [[self currentEditor] keyDown:anEvent];
 
     if ([self isEditable] && !_isEditing)
     {
@@ -1592,6 +1691,18 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 {
     if (!([self isEnabled] && [self isEditable]))
         return;
+
+    if ([self _editsTextInFieldEditor])
+    {
+        var editor = [self currentEditor];
+
+        if (editor)
+            [editor insertNewline:sender];
+        else
+            [self sendAction:[self action] to:[self target]];
+
+        return;
+    }
 
     var newValue = [self _inputElement].value;
 
@@ -1640,6 +1751,9 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     if (!([self isEnabled] && [self isEditable]))
         return;
 
+    if ([self _editsTextInFieldEditor])
+        return [[self currentEditor] insertText:aCharacter];
+
     if (!CPDOMAvailable)
         return;
 
@@ -1687,6 +1801,9 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 
 - (void)textDidChange:(CPNotification)note
 {
+    if ([self _isNotificationFromCurrentEditor:note])
+        return [self _fieldEditorDidChange:note];
+
     if ([note object] !== self)
         return;
 
@@ -1714,6 +1831,23 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 */
 - (void)validateEditing
 {
+    /*
+        2026-12-21: While a field editor edits the field, the editor's text
+        is the field's text. The DOM input element below is the field's own
+        way of editing, which a session with the field editor replaces.
+    */
+    var editor = [self currentEditor];
+
+    if (editor)
+    {
+        var string = [editor string];
+
+        if (string !== _stringValue)
+            [self _setStringValue:string];
+
+        return;
+    }
+
     if (!CPDOMAvailable || CPTextFieldInputOwner !== self || ![self hasThemeState:CPThemeStateEditing])
         return;
 
@@ -1725,6 +1859,9 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 
 - (void)textDidBeginEditing:(CPNotification)note
 {
+    if ([self _isNotificationFromCurrentEditor:note])
+        return [self _fieldEditorDidBeginEditing:note];
+
     //this looks to prevent false propagation of notifications for other objects
     if ([note object] != self)
         return;
@@ -1737,6 +1874,9 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 
 - (void)textDidEndEditing:(CPNotification)note
 {
+    if ([self _isNotificationFromCurrentEditor:note])
+        return [self _fieldEditorDidEndEditing:note];
+
     //this looks to prevent false propagation of notifications for other objects
     if ([note object] != self)
         return;
@@ -1745,6 +1885,253 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 
     if (_implementedDelegateMethods & CPTextFieldDelegate_controlTextDidEndEditing_)
         [_delegate controlTextDidEndEditing:note];
+}
+
+// MARK: Field editor delegate
+
+/*
+    The field is the delegate of the window's field editor while the editor
+    edits its text: the editor asks the field whether editing may begin and
+    end, and posts its text notifications to it. The field passes the
+    questions to its own delegate, validates with its formatter, and turns
+    the editor's notifications into the control notifications, whose user
+    info names the field editor ("CPFieldEditor") and, when editing ends,
+    the text movement ("CPTextMovement").
+
+    2026-12-21: Apple documents the delegate methods and notifications;
+    GNUstep's NSTextField shows the order of the checks and of the steps
+    that end editing, followed here except where noted.
+*/
+
+/*
+    Returns YES if aNotification comes from the field editor that is
+    editing the field.
+*/
+- (BOOL)_isNotificationFromCurrentEditor:(CPNotification)aNotification
+{
+    var object = [aNotification object];
+
+    return !!object && object !== self && object === [self currentEditor];
+}
+
+/*!
+    Returns YES if the field editor may begin to change the field's text:
+    the field is editable and its delegate agrees.
+    @param textObject the field editor
+*/
+- (BOOL)textShouldBeginEditing:(CPText)textObject
+{
+    if (![self isEditable])
+        return NO;
+
+    if ([_delegate respondsToSelector:@selector(control:textShouldBeginEditing:)])
+        return [_delegate control:self textShouldBeginEditing:textObject];
+
+    return YES;
+}
+
+/*!
+    Returns YES if editing may end with the field editor's text. A string
+    the formatter rejects ends editing only if the delegate accepts it
+    (control:didFailToFormatString:errorDescription:). The delegate is then
+    asked with control:textShouldEndEditing:, and, with the formatter's
+    object or the text, with control:isValidObject:.
+
+    2026-12-21: control:isValidObject: is not asked about a string the
+    formatter rejected and the delegate accepted, as GNUstep does: there
+    is no object to judge.
+
+    @param textObject the field editor
+*/
+- (BOOL)textShouldEndEditing:(CPText)textObject
+{
+    var string = [textObject string],
+        formatter = [self formatter],
+        object = string,
+        hasObject = YES;
+
+    if (formatter)
+    {
+        var value = nil,
+            error = @"";
+
+        if ([formatter getObjectValue:@ref(value) forString:string errorDescription:@ref(error)])
+            object = value;
+        else if (![self _delegateAcceptsString:string thatFailedToFormat:error])
+            return NO;
+        else
+            hasObject = NO;
+    }
+
+    if ([_delegate respondsToSelector:@selector(control:textShouldEndEditing:)] && ![_delegate control:self textShouldEndEditing:textObject])
+        return NO;
+
+    if (hasObject && [_delegate respondsToSelector:@selector(control:isValidObject:)] && ![_delegate control:self isValidObject:object])
+        return NO;
+
+    return YES;
+}
+
+/*!
+    Returns YES if the field's formatter accepts the text as it would be
+    with aString in place of the characters in aRange. The field editor
+    asks before every change the user makes, so a formatter that validates
+    partial strings keeps characters out as they are typed. When the
+    formatter refuses and gives a text of its own, that text takes the
+    place of the change. The delegate is told of a refusal with
+    control:didFailToValidatePartialString:errorDescription:.
+
+    2026-12-21: Before, nothing in AppKit asked the formatter until editing
+    ended, so a numeric field took letters.
+
+    @param aTextView the field editor
+    @param aRange the characters to be replaced
+    @param aString the characters to put in their place
+*/
+- (BOOL)textView:(CPText)aTextView shouldChangeTextInRange:(CPRange)aRange replacementString:(CPString)aString
+{
+    var formatter = [self formatter];
+
+    if (!formatter)
+        return YES;
+
+    var string = [aTextView string],
+        proposedString = string.substring(0, aRange.location) + aString + string.substring(CPMaxRange(aRange)),
+        partialString = proposedString,
+        selectedRange = CPMakeRange(aRange.location + aString.length, 0),
+        error = nil;
+
+    if ([formatter isPartialStringValid:@ref(partialString) proposedSelectedRange:@ref(selectedRange) originalString:string originalSelectedRange:aRange errorDescription:@ref(error)])
+        return YES;
+
+    /* No text, the proposed text or the text as it was means a plain refusal. */
+    var isReplaced = partialString !== nil && partialString !== undefined && partialString !== proposedString && partialString !== string;
+
+    if (isReplaced)
+    {
+        if ([aTextView respondsToSelector:@selector(_setTypedString:selectedRange:)])
+            [aTextView _setTypedString:partialString selectedRange:selectedRange];
+        else
+        {
+            /* A field editor that the window's delegate supplies. */
+            [aTextView setString:partialString];
+            [aTextView setSelectedRange:selectedRange];
+        }
+    }
+
+    if ([_delegate respondsToSelector:@selector(control:didFailToValidatePartialString:errorDescription:)])
+        [_delegate control:self didFailToValidatePartialString:proposedString errorDescription:error];
+
+    return NO;
+}
+
+/*!
+    Offers a command of the field editor to the delegate, with
+    control:textView:doCommandBySelector:. Returns YES if the delegate
+    handled it, and the field editor then does nothing more.
+*/
+- (BOOL)textView:(CPText)aTextView doCommandBySelector:(SEL)aSelector
+{
+    if ([_delegate respondsToSelector:@selector(control:textView:doCommandBySelector:)])
+        return !![_delegate control:self textView:aTextView doCommandBySelector:aSelector];
+
+    return NO;
+}
+
+- (void)_fieldEditorDidBeginEditing:(CPNotification)aNotification
+{
+    [self _sendControlTextNotificationNamed:CPControlTextDidBeginEditingNotification fieldEditor:[aNotification object] movement:nil];
+}
+
+/*
+    2026-12-21: The editor's text becomes the field's value at each change
+    only for a value binding that updates continuously; otherwise it
+    becomes the value when editing ends, or when the value is read, so
+    that abortEditing can discard it.
+*/
+- (void)_fieldEditorDidChange:(CPNotification)aNotification
+{
+    if ([self _valueBindingUpdatesContinuously])
+    {
+        [self validateEditing];
+        [self _continuouslyReverseSetBinding];
+    }
+
+    [self _sendControlTextNotificationNamed:CPControlTextDidChangeNotification fieldEditor:[aNotification object] movement:nil];
+}
+
+/*
+    Ends the session: takes the editor's text as the value, removes the
+    editor, sets the value binding, tells the delegate and the observers,
+    sends the action, and moves along the key view loop on Tab or Backtab.
+
+    2026-12-21: The cell ends the session before the notification is
+    posted, unlike GNUstep, so that an observer that changes the first
+    responder, as a table view does at the end of an edit, finds the
+    editor without a delegate and is not asked again whether editing may
+    end. Return always sends the action; any other end sends it only if
+    the field sends its action on end editing.
+*/
+- (void)_fieldEditorDidEndEditing:(CPNotification)aNotification
+{
+    var editor = [aNotification object],
+        movement = [[aNotification userInfo] objectForKey:@"CPTextMovement"],
+        window = [self window];
+
+    [self validateEditing];
+    [[self _editingCell] endEditing:editor];
+    [self _fieldEditorSessionDidEnd];
+    [self _reverseSetBinding];
+    [self _sendControlTextNotificationNamed:CPControlTextDidEndEditingNotification fieldEditor:editor movement:movement];
+
+    if (movement === CPReturnTextMovement || [self sendsActionOnEndEditing])
+        [self sendAction:[self action] to:[self target]];
+
+    if (movement === CPTabTextMovement)
+        [window selectKeyViewFollowingView:self];
+    else if (movement === CPBacktabTextMovement)
+        [window selectKeyViewPrecedingView:self];
+
+    /*
+        2026-12-21: After Return the field selects its text again, so that
+        the next keystroke replaces it, as the text field did before the
+        field editor and as macOS does; unless the action, an observer or
+        the delegate gave first responder status to something else. The
+        editor left the field as the session ended, which made the window
+        the first responder (CPView clears a first responder that leaves
+        its window), so the window or the editor means that no one else
+        took the status.
+    */
+    var responder = [window firstResponder];
+
+    if (movement === CPReturnTextMovement && (responder === window || responder === editor) && [self _usesFieldEditor] && [self isEditable] && ![self currentEditor])
+        [self selectText:self];
+}
+
+/*
+    Sends the control notification aName for the field editor to the
+    delegate and posts it. The user info names the field editor, and the
+    text movement when there is one.
+*/
+- (void)_sendControlTextNotificationNamed:(CPString)aName fieldEditor:(CPText)anEditor movement:(id)aMovement
+{
+    var userInfo = [CPMutableDictionary dictionary];
+
+    [userInfo setObject:anEditor forKey:@"CPFieldEditor"];
+
+    if (aMovement !== nil && aMovement !== undefined)
+        [userInfo setObject:aMovement forKey:@"CPTextMovement"];
+
+    var notification = [CPNotification notificationWithName:aName object:self userInfo:userInfo];
+
+    if (aName === CPControlTextDidBeginEditingNotification && (_implementedDelegateMethods & CPTextFieldDelegate_controlTextDidBeginEditing_))
+        [_delegate controlTextDidBeginEditing:notification];
+    else if (aName === CPControlTextDidChangeNotification && (_implementedDelegateMethods & CPTextFieldDelegate_controlTextDidChange_))
+        [_delegate controlTextDidChange:notification];
+    else if (aName === CPControlTextDidEndEditingNotification && (_implementedDelegateMethods & CPTextFieldDelegate_controlTextDidEndEditing_))
+        [_delegate controlTextDidEndEditing:notification];
+
+    [[CPNotificationCenter defaultCenter] postNotification:notification];
 }
 
 /*!
@@ -1811,6 +2198,13 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 
 - (void)_setObjectValue:(id)aValue useFormatter:(BOOL)useFormatter
 {
+    /*
+        2026-12-21: Apple documents that setting a control's value while
+        its cell is being edited aborts the editing first.
+    */
+    if ([self _usesFieldEditor] && [self currentEditor])
+        [self abortEditing];
+
     [super setObjectValue:aValue];
 
     var formatter = [self formatter];
@@ -1971,7 +2365,179 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 */
 - (void)selectText:(id)sender
 {
+    if ([self _usesFieldEditor] && [self isEditable])
+        return [self _editWithFieldEditorForEvent:nil];
+
     [self _selectText:sender immediately:NO];
+}
+
+// MARK: Field editor session
+
+/*
+    Starts editing with the field editor, or goes on with the session that
+    is editing the field. Without an event the whole text is selected; with
+    a press the insertion point goes under the pointer.
+
+    2026-12-21: A session that is going on keeps its text. Starting it again
+    through the cell would take the typing as the value and give the editor
+    the formatter's text for it.
+
+    2026-12-21: A field editor that is editing another control is first
+    asked to resign, which ends that session, as GNUstep's NSTextField
+    does; the editor would otherwise move to this field and leave the other
+    control's cell editing.
+
+    2026-12-21: A disabled field is not edited. An action sent by Return can
+    disable the field, which would otherwise select its text again.
+*/
+- (void)_editWithFieldEditorForEvent:(CPEvent)anEvent
+{
+    if (![self window] || ![self isEnabled])
+        return;
+
+    var window = [self window],
+        editor = [self currentEditor];
+
+    if (editor)
+    {
+        if ([window firstResponder] !== editor)
+            [window makeFirstResponder:editor];
+
+        if (anEvent)
+            [editor mouseDown:anEvent];
+        else
+            [editor selectAll:self];
+
+        return;
+    }
+
+    editor = [self _fieldEditor];
+
+    if (!editor || ([editor superview] && ![editor resignFirstResponder]))
+        return;
+
+    if (anEvent)
+        [_cell editWithFrame:[self bounds] inView:self editor:editor delegate:self event:anEvent];
+    else
+        [_cell selectWithFrame:[self bounds] inView:self editor:editor delegate:self start:0 length:[[_cell _stringForEditing] length]];
+
+    if ([self currentEditor])
+        [self _fieldEditorSessionDidBegin];
+}
+
+/*
+    The field editor started to edit the field: the field shows that it is
+    being edited while its window is key, and reports its focus.
+*/
+- (void)_fieldEditorSessionDidBegin
+{
+    [self _observeWindowKeyForFieldEditor:YES];
+    [self _updateEditingStateForKeyWindow];
+    [self setNeedsLayout];
+    [self textDidFocus:[CPNotification notificationWithName:CPTextFieldDidFocusNotification object:self userInfo:nil]];
+}
+
+/*
+    The session ended: the field no longer shows that it is edited, and
+    reports its blur.
+*/
+- (void)_fieldEditorSessionDidEnd
+{
+    [self _observeWindowKeyForFieldEditor:NO];
+    [self unsetThemeState:CPThemeStateEditing];
+    [self setNeedsLayout];
+    [self textDidBlur:[CPNotification notificationWithName:CPTextFieldDidBlurNotification object:self userInfo:nil]];
+}
+
+/*
+    2026-12-21: As before the field editor, the field shows that it is
+    being edited (the focus ring) only while its window is key: a window
+    that is not key shows no focus ring. The field editor keeps the text
+    and the selection meanwhile.
+*/
+- (void)_updateEditingStateForKeyWindow
+{
+    if ([self currentEditor] && [[self window] isKeyWindow])
+        [self setThemeState:CPThemeStateEditing];
+    else
+        [self unsetThemeState:CPThemeStateEditing];
+}
+
+- (void)_observeWindowKeyForFieldEditor:(BOOL)shouldObserve
+{
+    var center = [CPNotificationCenter defaultCenter],
+        window = [self window];
+
+    [center removeObserver:self name:CPWindowDidBecomeKeyNotification object:window];
+    [center removeObserver:self name:CPWindowDidResignKeyNotification object:window];
+
+    if (!shouldObserve)
+        return;
+
+    [center addObserver:self selector:@selector(_fieldEditorWindowDidChangeKey:) name:CPWindowDidBecomeKeyNotification object:window];
+    [center addObserver:self selector:@selector(_fieldEditorWindowDidChangeKey:) name:CPWindowDidResignKeyNotification object:window];
+}
+
+- (void)_fieldEditorWindowDidChangeKey:(CPNotification)aNotification
+{
+    [self _updateEditingStateForKeyWindow];
+}
+
+/*
+    Ends the session because the field can no longer be edited where it is.
+    The text becomes the value if the field allows editing to end, and is
+    discarded if it does not.
+
+    2026-12-21: Problem: a field with a value it refused, in a tab that was
+    switched away, kept first responder status, and no other field in the
+    window could take it. Cause: a view that leaves its window only asks
+    the window to change its first responder, and the field editor passed
+    on the field's refusal.
+
+    2026-12-21: Problem: a field that was disabled, or stopped being
+    editable or selectable, while it was edited could still be typed in.
+    Cause: the setters ended editing only if the field was the first
+    responder, which is now its field editor.
+*/
+- (void)_endFieldEditorSessionForcibly
+{
+    var editor = [self currentEditor],
+        window = [self window];
+
+    if (!editor)
+        return;
+
+    if ([window firstResponder] === editor)
+        [window makeFirstResponder:nil];
+
+    if ([self currentEditor])
+        [self abortEditing];
+}
+
+/*!
+    Ends editing before the field leaves its window.
+*/
+- (void)viewWillMoveToWindow:(CPWindow)aWindow
+{
+    if (aWindow !== [self window])
+        [self _endFieldEditorSessionForcibly];
+
+    [super viewWillMoveToWindow:aWindow];
+}
+
+/*!
+    Ends editing and discards the text not yet taken in, as CPControl does,
+    and the field no longer shows that it is edited.
+*/
+- (BOOL)abortEditing
+{
+    if (![self currentEditor])
+        return NO;
+
+    [super abortEditing];
+    [self _fieldEditorSessionDidEnd];
+
+    return YES;
 }
 
 - (void)_selectText:(id)sender immediately:(BOOL)immediately
@@ -2015,6 +2581,12 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 
 - (void)copy:(id)sender
 {
+    if ([self _editsTextInFieldEditor])
+    {
+        [self _restoreContextMenuSelectionForSender:sender];
+        return [[self currentEditor] copy:sender];
+    }
+
     // First write to the Cappuccino clipboard.
     var stringToCopy = nil;
 
@@ -2065,6 +2637,12 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     if (![self isEnabled])
         return;
 
+    if ([self _editsTextInFieldEditor])
+    {
+        [self _restoreContextMenuSelectionForSender:sender];
+        return [[self currentEditor] cut:sender];
+    }
+
     [self copy:sender];
 
     if (![self isEditable])
@@ -2089,6 +2667,9 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 {
     if (!([self isEnabled] && [self isEditable]))
         return;
+
+    if ([self _editsTextInFieldEditor])
+        return [[self currentEditor] paste:sender];
 
     if (![[CPApp currentEvent] _platformIsEffectingCutOrPaste])
     {
@@ -2120,6 +2701,13 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 
 - (CPRange)selectedRange
 {
+    if ([self _editsTextInFieldEditor])
+    {
+        var editor = [self currentEditor];
+
+        return editor ? [editor selectedRange] : CPMakeRange(0, 0);
+    }
+
     // TODO Need a way to figure out the selected range if we're not using an input. Need
     // to get whole document selection and somehow see which part is inside of this text field.
     if ([[self window] firstResponder] !== self)
@@ -2159,6 +2747,9 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 
 - (void)setSelectedRange:(CPRange)aRange
 {
+    if ([self _editsTextInFieldEditor])
+        return [[self currentEditor] setSelectedRange:aRange];
+
     if (![[self window] firstResponder] === self)
         return;
 
@@ -2219,6 +2810,9 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     if (!([self isEnabled] && [self isEditable]))
         return;
 
+    if ([self _editsTextInFieldEditor])
+        return [[self currentEditor] deleteBackward:sender];
+
     var selectedRange = [self selectedRange];
 
     if (selectedRange.length === 0)
@@ -2239,6 +2833,9 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     if (!([self isEnabled] && [self isEditable]))
         return;
 
+    if ([self _editsTextInFieldEditor])
+        return [[self currentEditor] delete:sender];
+
     // delete: only works when there's a selection (as opposed to deleteForward: and deleteBackward:).
     var selectedRange = [self selectedRange];
 
@@ -2252,6 +2849,9 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 {
     if (!([self isEnabled] && [self isEditable]))
         return;
+
+    if ([self _editsTextInFieldEditor])
+        return [[self currentEditor] deleteForward:sender];
 
     var selectedRange = [self selectedRange];
 
@@ -2403,6 +3003,18 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     }
 
     [_cell drawWithFrame:[self bounds] inView:self];
+
+    /*
+        2026-12-21: The field editor follows the field's size and theme while
+        it edits: it stands where the cell draws its text.
+    */
+    var editor = [self currentEditor];
+
+    if (editor)
+    {
+        [editor setFrame:[_cell _fieldEditorFrameForBounds:[self bounds] inView:self]];
+        [_cell setUpFieldEditorAttributes:editor];
+    }
 
     if (_isEditing)
         [self _setCSSStyleForInputElement];
@@ -2635,6 +3247,9 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 - (void)viewDidHide
 {
     [super viewDidHide];
+
+    /* A hidden field must not go on taking the keyboard through the field editor. */
+    [self _endFieldEditorSessionForcibly];
 
     if ([[self window] firstResponder] === self)
         [self _resignFirstKeyResponder];

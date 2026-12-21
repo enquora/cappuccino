@@ -11,6 +11,7 @@
 @class _CPCellEditingTestView
 @class _CPCellTestEditor
 @class _CPCellMinimalTestEditor
+@class _CPCellEditingTestUnitFormatter
 
 @implementation CPCellEditingTest : OJTestCase
 {
@@ -102,6 +103,27 @@
     [cell editWithFrame:frame inView:view editor:editor delegate:nil event:nil];
 
     [self assert:view same:[cell controlView]];
+}
+
+- (void)testTheEditorGetsTheFormattersEditingString
+{
+    var cell = [[CPCell alloc] initTextCell:@""];
+
+    [cell setFormatter:[_CPCellEditingTestUnitFormatter new]];
+    [cell setObjectValue:21.5];
+    [cell editWithFrame:frame inView:view editor:editor delegate:nil event:nil];
+
+    [self assert:@"21.5 °C" equals:[cell stringValue] message:@"the cell shows the display string"];
+    [self assert:@"21.5" equals:[editor string] message:@"the editor gets the editing string"];
+}
+
+- (void)testWithoutAFormatterTheEditorGetsTheCellsString
+{
+    var cell = [[CPCell alloc] initTextCell:@"Plain"];
+
+    [cell editWithFrame:frame inView:view editor:editor delegate:nil event:nil];
+
+    [self assert:@"Plain" equals:[editor string]];
 }
 
 // MARK: - Attributes
@@ -529,6 +551,35 @@
     _layoutRequests = (_layoutRequests || 0) + 1;
 
     [super setNeedsLayout];
+}
+
+@end
+
+/*
+    Shows a number in degrees Celsius with its unit, and gives the number
+    alone as the editing string.
+*/
+@implementation _CPCellEditingTestUnitFormatter : CPFormatter
+
+- (CPString)stringForObjectValue:(id)anObject
+{
+    return [anObject isKindOfClass:[CPNumber class]] ? [anObject description] + @" °C" : nil;
+}
+
+- (CPString)editingStringForObjectValue:(id)anObject
+{
+    return [anObject isKindOfClass:[CPNumber class]] ? [anObject description] : nil;
+}
+
+- (BOOL)getObjectValue:(idRef)anObjectRef forString:(CPString)aString errorDescription:(CPStringRef)anErrorRef
+{
+    var number = parseFloat(aString);
+
+    if (isNaN(number))
+        return NO;
+
+    @deref(anObjectRef) = number;
+    return YES;
 }
 
 @end

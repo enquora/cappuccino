@@ -129,6 +129,28 @@ CPKernAttributeName = @"CPKernAttributeName";
     BOOL       _isEditable       @accessors(getter=isEditable, setter=setEditable:);
     BOOL       _isSelectable     @accessors(getter=isSelectable, setter=setSelectable:);
     BOOL       _isRichText       @accessors(getter=isRichText, setter=setRichText:);
+    BOOL       _isFieldEditor;
+}
+
+/*!
+    Returns YES if the receiver is a field editor: it takes Return, Tab,
+    Backtab and Escape as the end of editing, not as text. The default is
+    NO.
+*/
+- (BOOL)isFieldEditor
+{
+    return !!_isFieldEditor;
+}
+
+/*!
+    Sets whether the receiver is a field editor.
+
+    2026-12-21: Only the window's field editor acts on this so far; a text
+    view keeps the setting and edits as before.
+*/
+- (void)setFieldEditor:(BOOL)flag
+{
+    _isFieldEditor = !!flag;
 }
 
 - (void)setSelectable:(BOOL)flag

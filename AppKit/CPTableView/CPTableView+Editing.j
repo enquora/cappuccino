@@ -49,7 +49,7 @@
 
 - (void)_resignEditedView
 {
-    var view = [[self window] firstResponder];
+    var view = [self _editedViewForResponder:[[self window] firstResponder]];
 
     if ([view respondsToSelector:@selector(selectText:)])
         [view selectText:nil];

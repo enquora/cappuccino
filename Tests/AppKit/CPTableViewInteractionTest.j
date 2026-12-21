@@ -637,13 +637,31 @@ var InteractionDragType = @"InteractionDragType";
     [self assert:1 equals:[tableView editedRow]];
 }
 
-- (void)testEditingMakesTheCellTheFirstResponder
+- (void)testEditingGivesTheCellTheFieldEditor
 {
     [self clickRow:1];
     [tableView editColumn:0 row:1 withEvent:nil select:YES];
 
-    [self assertTrue:[[theWindow firstResponder] isKindOfClass:[CPTextField class]]];
-    [self assert:@"One" equals:[[theWindow firstResponder] stringValue]];
+    var fieldEditor = [theWindow firstResponder];
+
+    [self assertTrue:[fieldEditor isKindOfClass:[CPText class]] && [fieldEditor isFieldEditor]];
+    [self assertTrue:[[fieldEditor delegate] isKindOfClass:[CPTextField class]]];
+    [self assert:@"One" equals:[fieldEditor string]];
+}
+
+/*
+    The table asks each new first responder whether it is a field editor; a
+    text view elsewhere in the window is one that is not.
+*/
+- (void)testATextViewInTheSameWindowIsNoEditedCell
+{
+    var textView = [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 50.0, 50.0)];
+
+    [[theWindow contentView] addSubview:textView];
+    [theWindow makeFirstResponder:textView];
+
+    [self assert:textView same:[theWindow firstResponder]];
+    [self assert:CPNotFound equals:[tableView editedRow]];
 }
 
 - (void)testEndingAnEditCommitsTheValue
@@ -651,10 +669,11 @@ var InteractionDragType = @"InteractionDragType";
     [self clickRow:1];
     [tableView editColumn:0 row:1 withEvent:nil select:YES];
 
-    var field = [theWindow firstResponder];
+    var fieldEditor = [theWindow firstResponder];
 
-    [field setStringValue:@"Edited"];
-    [[CPNotificationCenter defaultCenter] postNotificationName:CPControlTextDidEndEditingNotification object:field];
+    [fieldEditor selectAll:nil];
+    [fieldEditor insertText:@"Edited"];
+    [fieldEditor insertNewline:nil];
 
     [self assert:1 equals:[dataSource editedValues].length];
     [self assert:1 equals:[dataSource editedValues][0].row];

@@ -600,7 +600,45 @@ function _CPTextFieldCellPlaceBackground(aBackground, aBezel, isInBezel)
     if ([textObject respondsToSelector:@selector(setDrawsBackground:)])
         [textObject setDrawsBackground:NO];
 
+    if ([textObject respondsToSelector:@selector(_setWrapsLines:)])
+        [textObject _setWrapsLines:[self _wrapsLinesInRect:[textObject frame]]];
+
     return textObject;
+}
+
+/*
+    Returns the field editor's frame: where the cell draws its text, so
+    that the text does not move when editing begins. A single line in a
+    taller field takes the theme's vertical alignment; a field of several
+    lines gives the editor its whole title rectangle.
+*/
+- (CGRect)_fieldEditorFrameForBounds:(CGRect)aRect inView:(CPView)aView
+{
+    return [self _titleTextFrameInRect:[self titleRectForBounds:aRect]
+                                inView:aView
+                                string:[self _stringForEditing]
+                            lineHeight:[self _titleLineHeight]
+                                 wraps:[self _wrapsAcrossLines]];
+}
+
+/*
+    Returns YES if the cell's text wraps across lines: it does not use
+    single-line mode, and its line break mode wraps.
+*/
+- (BOOL)_wrapsAcrossLines
+{
+    return ![self usesSingleLineMode] && [self wraps];
+}
+
+/*
+    Returns YES if the text in aRect is a field of several lines: the cell
+    wraps its text, and aRect holds at least two lines.
+*/
+- (BOOL)_wrapsLinesInRect:(CGRect)aRect
+{
+    var lineHeight = [self _titleLineHeight];
+
+    return [self _wrapsAcrossLines] && lineHeight > 0.0 && CGRectGetHeight(aRect) >= 2.0 * lineHeight;
 }
 
 // MARK: - Geometry

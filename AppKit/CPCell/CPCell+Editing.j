@@ -241,9 +241,9 @@ function _CPCellSendIfImplemented(anObject, aSelector, anArgument)
 
     [self _performWithActiveView:aView function:function()
     {
-        [textObject setFrame:[cell titleRectForBounds:aRect]];
+        [textObject setFrame:[cell _fieldEditorFrameForBounds:aRect inView:aView]];
         [aView addSubview:textObject];
-        [textObject setString:[cell stringValue]];
+        [textObject setString:[cell _stringForEditing]];
         [cell setUpFieldEditorAttributes:textObject];
         _CPCellSendIfImplemented(textObject, @selector(setDelegate:), aDelegate);
     }];
@@ -259,6 +259,51 @@ function _CPCellSendIfImplemented(anObject, aSelector, anArgument)
     [[aView window] makeFirstResponder:textObject];
 
     return YES;
+}
+
+/*
+    Returns the frame of the field editor in aView, for a cell drawn in
+    aRect: its title rectangle. A subclass places the editor where it
+    draws its text.
+*/
+- (CGRect)_fieldEditorFrameForBounds:(CGRect)aRect inView:(CPView)aView
+{
+    return [self titleRectForBounds:aRect];
+}
+
+/*
+    Returns the text that the field editor starts with: the formatter's
+    editing string for the value, or the string the cell shows.
+
+    2026-12-21: The editor was given the string the cell shows. A
+    formatter's editingStringForObjectValue: gives the string to edit,
+    which can differ from the one shown: a value shown with its unit is
+    edited as the number alone. NSFormatter's default editing string is
+    the string shown, so a formatter that does not distinguish them edits
+    what it shows.
+*/
+- (CPString)_stringForEditing
+{
+    var formatter = [self formatter];
+
+    if (formatter && [self hasValidObjectValue])
+    {
+        var string = [formatter editingStringForObjectValue:[self objectValue]];
+
+        if (string !== nil && string !== undefined)
+            return string;
+    }
+
+    return [self stringValue];
+}
+
+/*
+    Returns the field editor that edits the text of the cell in aView, or
+    nil.
+*/
+- (CPText)_fieldEditorInView:(CPView)aView
+{
+    return _editingView === aView ? _fieldEditor : nil;
 }
 
 /*
