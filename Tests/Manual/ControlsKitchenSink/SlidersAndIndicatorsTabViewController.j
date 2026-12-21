@@ -40,9 +40,27 @@
     marks (0 removes the marks, and switching between none and some must keep the sliders
     working), values
     limited to the marks, the marks inside or outside the pair the two sliders form, and
-    continuous actions. Both sliders are bound to one value, so moving either
-    moves the other. The value field shows each action a slider sends: while dragging when
-    continuous, only on press and release when not.
+    continuous actions. The value itself is a property of this controller, tickedValue, and
+    both sliders and the value field are bound to it and to nothing else: a change made in
+    any of the three goes to the property, and the property's change reaches the other two.
+    A slider changes the property with each action it sends: while dragging when continuous,
+    only on press and release when not. The value field changes it when editing ends, with
+    Return, Tab or a press elsewhere. Its number formatter shows the value to three places.
+    It validates partial strings, so a character that no such number contains cannot be
+    typed or pasted; a number outside 0 to 100 can be typed, but editing cannot end with it.
+
+    The controller is the value field's delegate, and says what is wrong in the place under
+    the field where an explanation otherwise stands:
+    -   control:didFailToValidatePartialString:errorDescription: a character was refused.
+    -   controlTextDidChange: the text changed. The message appears as soon as the number is
+        out of range, and goes as soon as it is corrected. The text is read from the field
+        editor, which the notification names.
+    -   control:didFailToFormatString:errorDescription: editing cannot end with this text.
+        The answer NO keeps the field editing.
+    -   control:isValidObject: the text is a number in the range, but values are limited to
+        the tick marks and it is not on one. This is asked only when editing ends, because
+        a 5 may be the start of a 50.
+    -   controlTextDidBlur: editing ended, or was given up because a slider was moved.
 
     As in canonical AppKit, the first mark is at the minimum and the last at the maximum, so
     the marks stand (maximum - minimum) / (marks - 1) apart: 11 marks stand 10 apart, and 10
@@ -50,7 +68,40 @@
     intervals, and the sliders take one more mark: 10 intervals give 11 marks, 10 apart.
     The ends of the range, the number of marks, the spacing and the value to three places
     are shown, so that every setting can be checked by eye.
+
+    The explanation and the messages are labels that wrap. When the window is resized they
+    wrap again, and the space under the field takes the height that the tallest of them needs
+    at the new width, so nothing moves when a message appears. The check boxes below follow
+    that height, and the vertical slider keeps ending level with the last of them. See
+    layoutValueMessages.
 */
+
+/*
+    The space between the rows of the Sliders box and between its check boxes, and half the
+    height of a slider's knob, by which the end of a bar lies inside the slider's end.
+*/
+var SlidersRowGap = 12.0,
+    SlidersCheckBoxPitch = 24.0,
+    SlidersKnobHalf = 8.0;
+
+/*
+    The width of the space under the value field at the window's smallest width, where its
+    texts are tallest. The box is high enough for them.
+*/
+var SlidersNarrowestMessageWidth = 140.0;
+
+/*
+    The width that the warning sign takes at the start of a message.
+*/
+var SlidersErrorSignWidth = 18.0;
+
+/*
+    What stands under the value field: the explanation, and what the field says about a
+    character it refused and about a text that is not yet a number.
+*/
+var SlidersValueExplanation = @"The sliders and this field are bound to one property, so each follows the others.",
+    SlidersCharacterRefused = @"Only digits and a decimal point, with at most three decimal places.",
+    SlidersNumberIncomplete = @"This is not a complete number.";
 
 @implementation SlidersAndIndicatorsTabViewController : KitchenSinkTabViewController
 {
@@ -61,12 +112,20 @@
     CPTextField     _tickCountField;
     CPTextField     _intervalField;
     CPTextField     _valueField;
+    CPTextField     _valueExplanation;
+    CPTextField     _valueErrorSign;
+    CPTextField     _valueErrorLabel;
+    CPTextField     _verticalBottomLabel;
+    CPArray         _tickMarkCheckBoxes;
     double          _tickedValue;
 }
 
 /*
-    The value the two sliders with tick marks share: both are bound to it, so moving one
-    moves the other, and the value field shows the one value they hold.
+    The value that the two sliders with tick marks and the value field show. It is the one
+    source all three are bound to; no control takes its value from another control. The
+    property holds a plain number: the field's formatter makes a CPDecimalNumber, and nil
+    from an empty field, which counts as 0. While values are limited to the tick marks, it
+    holds the value of a mark exactly, where the field shows three places of it.
 */
 - (double)tickedValue
 {
@@ -75,7 +134,10 @@
 
 - (void)setTickedValue:(double)aValue
 {
-    _tickedValue = aValue;
+    _tickedValue = [aValue doubleValue] || 0.0;
+
+    if ([_tickedSlider allowsTickMarkValuesOnly])
+        _tickedValue = [_tickedSlider closestTickMarkValueToValue:_tickedValue];
 }
 
 - (CPString)tabIdentifier
@@ -149,8 +211,6 @@
     [_tickedSlider setNumberOfTickMarks:11];
     [self setTickedValue:50.0];
     [_tickedSlider bind:CPValueBinding toObject:self withKeyPath:@"tickedValue" options:nil];
-    [_tickedSlider setTarget:self];
-    [_tickedSlider setAction:@selector(sliderMoved:)];
     [_tickedSlider setToolTip:@"A horizontal slider with tick marks, from 0 to 100."];
     [_tickedSlider setAutoresizingMask:CPViewWidthSizable];
     [sliderContent addSubview:_tickedSlider];
@@ -159,8 +219,8 @@
         The rows below the slider stand 12 points apart, and the texts of the stepper's row are
         centred on the stepper, so that no row crowds the slider or its neighbours.
     */
-    var rowGap = 12.0,
-        checkBoxPitch = 24.0;
+    var rowGap = SlidersRowGap,
+        checkBoxPitch = SlidersCheckBoxPitch;
 
     currentY += CGRectGetHeight([_tickedSlider frame]) + 2.0;
 
@@ -232,14 +292,70 @@
 
     currentY += CGRectGetHeight([spacingLabel frame]) + 4.0;
 
-    [valueLabel setFrameOrigin:CGPointMake(innerX, currentY)];
-    [sliderContent addSubview:valueLabel];
+    var valueFormatter = [[CPNumberFormatter alloc] init];
+    [valueFormatter setNumberStyle:CPNumberFormatterDecimalStyle];
+    [valueFormatter setMinimumFractionDigits:3];
+    [valueFormatter setMaximumFractionDigits:3];
+    [valueFormatter setMinimum:0];
+    [valueFormatter setMaximum:100];
+    [valueFormatter setGroupingSeparator:@""];
+    [valueFormatter setPartialStringValidationEnabled:YES];
 
-    _valueField = [CPTextField labelWithTitle:@"100.000"];
-    [_valueField setFrameOrigin:CGPointMake(figureX, currentY)];
+    _valueField = [[CPTextField alloc] initWithFrame:CGRectMake(figureX, currentY, 80.0, fieldHeight)];
+    [_valueField setEditable:YES];
+    [_valueField setBezeled:YES];
+    [_valueField setAlignment:CPRightTextAlignment];
+    [_valueField setFormatter:valueFormatter];
+    [_valueField bind:CPValueBinding toObject:self withKeyPath:@"tickedValue" options:nil];
+    [_valueField setDelegate:self];
+    [_valueField setToolTip:@"The value of both sliders."];
     [sliderContent addSubview:_valueField];
 
-    currentY += CGRectGetHeight([valueLabel frame]) + rowGap;
+    [valueLabel setFrameOrigin:CGPointMake(innerX, ROUND(CGRectGetMidY([_valueField frame]) - CGRectGetHeight([valueLabel frame]) / 2.0))];
+    [sliderContent addSubview:valueLabel];
+
+    currentY += fieldHeight + 6.0;
+
+    /*
+        The explanation and the error message share the space under the field; one of them
+        shows at a time. A message is in the colour of any label, so that it reads well in
+        every appearance, and the warning sign beside it is red: red text this small would be
+        too faint on the box.
+    */
+    _valueExplanation = [CPTextField labelWithTitle:SlidersValueExplanation];
+    [_valueExplanation setFont:[CPFont systemFontOfSize:11.0]];
+    [_valueExplanation setTextColor:[CPColor secondaryLabelColor]];
+    [_valueExplanation setLineBreakMode:CPLineBreakByWordWrapping];
+    [_valueExplanation setAutoresizingMask:CPViewWidthSizable];
+    [sliderContent addSubview:_valueExplanation];
+
+    /* The character's text form, not the emoji, so that it takes the text colour */
+    _valueErrorSign = [CPTextField labelWithTitle:@"\u26A0\uFE0E"];
+    [_valueErrorSign setFont:[CPFont boldSystemFontOfSize:12.0]];
+    [_valueErrorSign setTextColor:[CPColor systemRedColor]];
+    [_valueErrorSign sizeToFit];
+    [_valueErrorSign setFrameOrigin:CGPointMake(innerX, currentY)];
+    [_valueErrorSign setHidden:YES];
+    [sliderContent addSubview:_valueErrorSign];
+
+    _valueErrorLabel = [CPTextField labelWithTitle:@""];
+    [_valueErrorLabel setFont:[CPFont systemFontOfSize:11.0]];
+    [_valueErrorLabel setLineBreakMode:CPLineBreakByWordWrapping];
+    [_valueErrorLabel setAutoresizingMask:CPViewWidthSizable];
+    [_valueErrorLabel setHidden:YES];
+    [sliderContent addSubview:_valueErrorLabel];
+
+    /*
+        Measured at the narrowest width, the texts give the height to leave for them in the
+        box; -layoutValueMessages then gives them the height for their actual width.
+    */
+    var tallestMessageHeight = [self heightOfValueMessagesForWidth:SlidersNarrowestMessageWidth],
+        messageWidth = controlWidth - verticalColumnWidth;
+
+    [_valueExplanation setFrame:CGRectMake(innerX, currentY, messageWidth, tallestMessageHeight)];
+    [_valueErrorLabel setFrame:CGRectMake(innerX + SlidersErrorSignWidth, currentY, messageWidth - SlidersErrorSignWidth, tallestMessageHeight)];
+
+    currentY += tallestMessageHeight + rowGap;
 
     var onlyMarks = [CPCheckBox checkBoxWithTitle:@"Values on tick marks only"];
     [onlyMarks setTarget:self];
@@ -265,14 +381,17 @@
     [continuous setFrameOrigin:CGPointMake(innerX, currentY)];
     [sliderContent addSubview:continuous];
 
+    _tickMarkCheckBoxes = [onlyMarks, marksOutside, continuous];
+
     /*
         The vertical slider with tick marks runs from the horizontal slider's row to the last
         check box, so that its marks are as far apart as a person can use, with the ends of its
         range beside it: the minimum at the bottom, as in canonical AppKit.
     */
     var verticalBottom = CGRectGetMaxY([continuous frame]),
-        verticalTopLabel = [CPTextField labelWithTitle:@"100"],
-        verticalBottomLabel = [CPTextField labelWithTitle:@"0"];
+        verticalTopLabel = [CPTextField labelWithTitle:@"100"];
+
+    _verticalBottomLabel = [CPTextField labelWithTitle:@"0"];
 
     _verticalTickedSlider = [[CPSlider alloc] initWithFrame:CGRectMake(verticalX, tickedTopY, 24.0, verticalBottom - tickedTopY)];
     [_verticalTickedSlider setVertical:YES];
@@ -280,25 +399,31 @@
     [_verticalTickedSlider setNumberOfTickMarks:11];
     [_verticalTickedSlider setTickMarkPosition:CPTickMarkPositionLeading];
     [_verticalTickedSlider bind:CPValueBinding toObject:self withKeyPath:@"tickedValue" options:nil];
-    [_verticalTickedSlider setTarget:self];
-    [_verticalTickedSlider setAction:@selector(sliderMoved:)];
     [_verticalTickedSlider setToolTip:@"A vertical slider with tick marks, from 0 to 100."];
     [_verticalTickedSlider setAutoresizingMask:CPViewMinXMargin];
     [sliderContent addSubview:_verticalTickedSlider];
 
-    /* Each end label is centred on the end of the bar, half a knob in from the slider's end */
-    var knobHalf = 8.0;
-
-    [verticalTopLabel setFrameOrigin:CGPointMake(verticalX - 4.0 - CGRectGetWidth([verticalTopLabel frame]), ROUND(tickedTopY + knobHalf - CGRectGetHeight([verticalTopLabel frame]) / 2.0))];
+    /*
+        Each end label is centred on the end of the bar, half a knob in from the slider's end;
+        -layoutValueMessages places the lower one, as the slider's lower end depends on the
+        height of the messages.
+    */
+    [verticalTopLabel setFrameOrigin:CGPointMake(verticalX - 4.0 - CGRectGetWidth([verticalTopLabel frame]), ROUND(tickedTopY + SlidersKnobHalf - CGRectGetHeight([verticalTopLabel frame]) / 2.0))];
     [verticalTopLabel setAutoresizingMask:CPViewMinXMargin];
     [sliderContent addSubview:verticalTopLabel];
 
-    [verticalBottomLabel setFrameOrigin:CGPointMake(verticalX - 4.0 - CGRectGetWidth([verticalBottomLabel frame]), ROUND(verticalBottom - knobHalf - CGRectGetHeight([verticalBottomLabel frame]) / 2.0))];
-    [verticalBottomLabel setAutoresizingMask:CPViewMinXMargin];
-    [sliderContent addSubview:verticalBottomLabel];
+    [_verticalBottomLabel setFrameOrigin:CGPointMake(verticalX - 4.0 - CGRectGetWidth([_verticalBottomLabel frame]), 0.0)];
+    [_verticalBottomLabel setAutoresizingMask:CPViewMinXMargin];
+    [sliderContent addSubview:_verticalBottomLabel];
 
     [self alignVerticalBars];
     [self showTickMarkFigures];
+
+    [[CPNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(valueExplanationFrameDidChange:)
+                                                 name:CPViewFrameDidChangeNotification
+                                               object:_valueExplanation];
+    [self layoutValueMessages];
 
     currentY += CGRectGetHeight([continuous frame]) + rowGap;
 
@@ -395,14 +520,200 @@
 // Tick marks
 // --------------------------------------------------------------------------------
 
-- (void)sliderMoved:(id)sender
+/*
+    Returns the height that the tallest of the texts under the value field needs in aWidth. A
+    label measures them, so that the height is the one a label wraps them to.
+*/
+- (float)heightOfValueMessagesForWidth:(float)aWidth
 {
-    [_valueField setStringValue:[CPString stringWithFormat:@"%.3f", [sender doubleValue]]];
+    var label = [CPTextField labelWithTitle:@""],
+        height = 0.0;
+
+    [label setFont:[_valueErrorLabel font]];
+    [label setLineBreakMode:CPLineBreakByWordWrapping];
+
+    var measure = function(aString, aLabelWidth)
+    {
+        [label setStringValue:aString];
+        [label setFrameSize:CGSizeMake(aLabelWidth, 0.0)];
+        [label sizeToFit];
+
+        height = MAX(height, CGRectGetHeight([label frame]));
+    };
+
+    measure(SlidersValueExplanation, aWidth);
+
+    /* Two marks with three decimal places make the longest message about the tick marks */
+    [SlidersCharacterRefused, SlidersNumberIncomplete, [self messageForTooHighNumber], [self messageForTooLowNumber], [self messageForNearestTickMarks:77.778 and:88.889]].forEach(function(aMessage)
+    {
+        measure(aMessage, aWidth - SlidersErrorSignWidth);
+    });
+
+    return height;
 }
 
 /*
-    Shows the number of intervals, the number of marks, the spacing between marks, and the
-    value. With no marks there is no spacing, and it is left blank.
+    Gives the space under the value field the height that its texts need at its present width,
+    and places what depends on it: the check boxes below, the lower end of the vertical slider
+    level with the last of them, and the label at that end. The explanation posts no frame
+    changes meanwhile, because its frame change is what calls this method.
+*/
+- (void)layoutValueMessages
+{
+    var width = CGRectGetWidth([_valueExplanation frame]),
+        height = [self heightOfValueMessagesForWidth:width];
+
+    [_valueExplanation setPostsFrameChangedNotifications:NO];
+    [_valueExplanation setFrameSize:CGSizeMake(width, height)];
+    [_valueExplanation setPostsFrameChangedNotifications:YES];
+
+    [_valueErrorLabel setFrameSize:CGSizeMake(width - SlidersErrorSignWidth, height)];
+
+    var y = CGRectGetMaxY([_valueExplanation frame]) + SlidersRowGap;
+
+    [_tickMarkCheckBoxes enumerateObjectsUsingBlock:function(aCheckBox)
+    {
+        [aCheckBox setFrameOrigin:CGPointMake(CGRectGetMinX([aCheckBox frame]), y)];
+        y += SlidersCheckBoxPitch;
+    }];
+
+    var sliderFrame = [_verticalTickedSlider frame],
+        bottom = CGRectGetMaxY([[_tickMarkCheckBoxes lastObject] frame]),
+        labelFrame = [_verticalBottomLabel frame];
+
+    [_verticalTickedSlider setFrameSize:CGSizeMake(CGRectGetWidth(sliderFrame), bottom - CGRectGetMinY(sliderFrame))];
+    [_verticalBottomLabel setFrameOrigin:CGPointMake(CGRectGetMinX(labelFrame), ROUND(bottom - SlidersKnobHalf - CGRectGetHeight(labelFrame) / 2.0))];
+}
+
+- (void)valueExplanationFrameDidChange:(CPNotification)aNotification
+{
+    [self layoutValueMessages];
+}
+
+// --------------------------------------------------------------------------------
+// Value field messages
+// --------------------------------------------------------------------------------
+
+/*
+    Shows aMessage under the value field, or the explanation if aMessage is nil.
+*/
+- (void)showValueMessage:(CPString)aMessage
+{
+    [_valueErrorLabel setStringValue:aMessage || @""];
+    [_valueErrorLabel setHidden:!aMessage];
+    [_valueErrorSign setHidden:!aMessage];
+    [_valueExplanation setHidden:!!aMessage];
+}
+
+- (CPString)messageForTooHighNumber
+{
+    return [CPString stringWithFormat:@"The highest value is %@.", [[_valueField formatter] maximum]];
+}
+
+- (CPString)messageForTooLowNumber
+{
+    return [CPString stringWithFormat:@"The lowest value is %@.", [[_valueField formatter] minimum]];
+}
+
+/*
+    Returns the message for a text whose number is outside the formatter's range, or nil. An
+    empty or half-typed number, such as a decimal point alone, is not a mistake yet.
+*/
+- (CPString)messageForRangeOfString:(CPString)aString
+{
+    var formatter = [_valueField formatter],
+        number = [[formatter numberFromString:aString] doubleValue];
+
+    if (number > [formatter maximum])
+        return [self messageForTooHighNumber];
+
+    if (number < [formatter minimum])
+        return [self messageForTooLowNumber];
+
+    return nil;
+}
+
+- (void)control:(CPControl)aControl didFailToValidatePartialString:(CPString)aString errorDescription:(CPString)anError
+{
+    [self showValueMessage:SlidersCharacterRefused];
+}
+
+- (void)controlTextDidChange:(CPNotification)aNotification
+{
+    var fieldEditor = [[aNotification userInfo] objectForKey:@"CPFieldEditor"];
+
+    [self showValueMessage:[self messageForRangeOfString:[fieldEditor string]]];
+}
+
+- (BOOL)control:(CPControl)aControl didFailToFormatString:(CPString)aString errorDescription:(CPString)anError
+{
+    [self showValueMessage:[self messageForRangeOfString:aString] || SlidersNumberIncomplete];
+
+    return NO;
+}
+
+- (CPString)messageForNearestTickMarks:(double)aLowerValue and:(double)anUpperValue
+{
+    var shown = function(aValue)
+    {
+        return String(ROUND(aValue * 1000.0) / 1000.0);
+    };
+
+    return [CPString stringWithFormat:@"That is not a tick mark. The nearest are %@ and %@.", shown(aLowerValue), shown(anUpperValue)];
+}
+
+/*
+    Allows any number unless values are limited to the tick marks; then the number must be
+    that of a mark. The two are compared as the field shows them, because a mark such as
+    11.1111… can be typed only as 11.111.
+*/
+- (BOOL)control:(CPControl)aControl isValidObject:(id)anObject
+{
+    if (![_tickedSlider allowsTickMarkValuesOnly])
+        return YES;
+
+    var formatter = [_valueField formatter],
+        number = [anObject doubleValue] || 0.0,
+        mark = [_tickedSlider closestTickMarkValueToValue:number];
+
+    if ([formatter stringFromNumber:mark] === [formatter stringFromNumber:number])
+        return YES;
+
+    var lower = [_tickedSlider minValue],
+        upper = [_tickedSlider maxValue];
+
+    for (var i = 0, count = [_tickedSlider numberOfTickMarks]; i < count; i++)
+    {
+        var value = [_tickedSlider tickMarkValueAtIndex:i];
+
+        if (value < number)
+            lower = MAX(lower, value);
+        else
+            upper = MIN(upper, value);
+    }
+
+    [self showValueMessage:[self messageForNearestTickMarks:lower and:upper]];
+
+    return NO;
+}
+
+- (void)controlTextDidBlur:(CPNotification)aNotification
+{
+    [self showValueMessage:nil];
+}
+
+/*
+    Sets the shared value again after a change to the tick marks, which moves it to the
+    closest mark while values are limited to the marks.
+*/
+- (void)applyTickMarksToValue
+{
+    [self setTickedValue:[self tickedValue]];
+}
+
+/*
+    Shows the number of intervals, the number of marks and the spacing between marks. With
+    no marks there is no spacing, and it is left blank.
 */
 - (void)showTickMarkFigures
 {
@@ -412,7 +723,6 @@
     [_intervalCountField setStringValue:String(MAX(count - 1, 0))];
     [_tickCountField setStringValue:String(count)];
     [_intervalField setStringValue:count < 2 ? @"" : [CPString stringWithFormat:@"%.3f", range / (count - 1)]];
-    [self sliderMoved:_tickedSlider];
 }
 
 /*
@@ -443,6 +753,7 @@
     [_verticalTickedSlider setNumberOfTickMarks:count];
     [self alignVerticalBars];
     [self showTickMarkFigures];
+    [self applyTickMarksToValue];
 }
 
 - (void)toggleTickMarkValuesOnly:(id)sender
@@ -451,7 +762,7 @@
 
     [_tickedSlider setAllowsTickMarkValuesOnly:valuesOnly];
     [_verticalTickedSlider setAllowsTickMarkValuesOnly:valuesOnly];
-    [self sliderMoved:_tickedSlider];
+    [self applyTickMarksToValue];
 }
 
 /*
