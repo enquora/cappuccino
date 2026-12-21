@@ -34,7 +34,8 @@
 
 /*
     The Text Fields tab shows the text field family: editable text fields with and without a
-    placeholder, a secure text field, a search field, a token field and a combo box
+    placeholder, a secure text field, a notes field of several lines whose text wraps, a search
+    field, a token field and a combo box
     (CPSecureTextField, CPSearchField, CPTokenField and CPComboBox are text fields). Every field is editable, so the tab checks typing, selection,
     tokenizing and completion.
 
@@ -141,6 +142,19 @@ var TextFieldsPageWidth = 720.0;
     [secureField setAutoresizingMask:CPViewWidthSizable];
     [textContent addSubview:secureField];
     currentY += gapY;
+
+    var notesHeight = 3.0 * fieldHeight,
+        notesField = [[CPTextField alloc] initWithFrame:CGRectMake(innerX, currentY, controlWidth, notesHeight)];
+    [notesField setEditable:YES];
+    [notesField setBezeled:YES];
+    [notesField setLineBreakMode:CPLineBreakByWordWrapping];
+    [[notesField cell] setUsesSingleLineMode:NO];
+    [[notesField cell] setWraps:YES];
+    [notesField setPlaceholderString:@"Notes"];
+    [notesField setToolTip:@"A text field of several lines: its text wraps at the right edge."];
+    [notesField setAutoresizingMask:CPViewWidthSizable];
+    [textContent addSubview:notesField];
+    currentY += notesHeight + (gapY - fieldHeight);
 
     var textBoxHeight = currentY + 15.0;
 
