@@ -623,6 +623,30 @@ function _CPTextFieldCellPlaceBackground(aBackground, aBezel, isInBezel)
     return [super titleRectForBounds:aRect];
 }
 
+/*
+    Returns the frame of the title's text in aFrame. A cell that wraps and
+    is at least two lines high starts its text at the top of aFrame; any
+    other cell is placed by the theme's "vertical-alignment", as CPCell
+    places it.
+
+    2026-12-21: Problem: a wrapping text field several lines high drew its
+    text in the middle of the field. Cause: Aristo3 centres a text field's
+    text with "vertical-alignment", which suits a field one line high, and
+    the cell applied it to a field of several lines too. Canonical AppKit's
+    NSTextFieldCell draws its text from the top of the title rectangle; a
+    field of several lines is read from the top, as a page is. The height
+    decides, not the line break mode alone: a cell with no line break mode
+    of its own wraps by default, so every field one line high also wraps,
+    and keeps the theme's alignment.
+*/
+- (CGRect)_titleTextFrameInRect:(CGRect)aFrame inView:(CPView)aView string:(CPString)aString lineHeight:(float)aLineHeight wraps:(BOOL)shouldWrap
+{
+    if (shouldWrap && aLineHeight > 0.0 && CGRectGetHeight(aFrame) >= 2.0 * aLineHeight)
+        return CGRectMakeCopy(aFrame);
+
+    return [super _titleTextFrameInRect:aFrame inView:aView string:aString lineHeight:aLineHeight wraps:shouldWrap];
+}
+
 // MARK: - Drawing
 
 /*

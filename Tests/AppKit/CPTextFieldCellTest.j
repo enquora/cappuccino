@@ -13,6 +13,7 @@
 
 @class _CPTextFieldCellTestEditor
 @class _CPTextFieldCellTestView
+@class _CPTextFieldCellTestLineHeightCell
 
 @implementation CPTextFieldCellTest : OJTestCase
 {
@@ -388,6 +389,60 @@
     [self assert:[[CPColor blueColor] cssString] equals:[themedView _cellDrawingElement:@"border" forCell:cell].style.background];
 }
 
+- (void)testASingleLineCellTakesTheThemesVerticalAlignment
+{
+    var themedView = [[_CPTextFieldCellTestView alloc] initWithFrame:CGRectMake(0.0, 0.0, 200.0, 100.0)],
+        cell = [[_CPTextFieldCellTestLineHeightCell alloc] initTextCell:@"One line"],
+        frame = CGRectMake(0.0, 0.0, 100.0, 60.0);
+
+    [themedView setValue:CPCenterVerticalTextAlignment forThemeAttribute:@"vertical-alignment"];
+    [cell setUsesSingleLineMode:YES];
+    [cell drawWithFrame:frame inView:themedView];
+
+    var titleRect = [cell titleRectForBounds:frame],
+        style = [themedView _cellDrawingElement:@"title" forCell:cell].style;
+
+    [self assert:Math.round(CGRectGetMinY(titleRect) + (CGRectGetHeight(titleRect) - 16.0) / 2.0) + "px" equals:style.top];
+    [self assert:@"16px" equals:style.height];
+}
+
+- (void)testACellOfSeveralLinesDrawsItsTextFromTheTop
+{
+    var themedView = [[_CPTextFieldCellTestView alloc] initWithFrame:CGRectMake(0.0, 0.0, 200.0, 100.0)],
+        cell = [[_CPTextFieldCellTestLineHeightCell alloc] initTextCell:@"Text that wraps over two lines"],
+        frame = CGRectMake(0.0, 0.0, 100.0, 60.0);
+
+    [themedView setValue:CPCenterVerticalTextAlignment forThemeAttribute:@"vertical-alignment"];
+    [cell setUsesSingleLineMode:NO];
+    [cell setWraps:YES];
+    [cell drawWithFrame:frame inView:themedView];
+
+    var titleRect = [cell titleRectForBounds:frame],
+        style = [themedView _cellDrawingElement:@"title" forCell:cell].style;
+
+    [self assert:Math.round(CGRectGetMinY(titleRect)) + "px" equals:style.top];
+    [self assert:Math.round(CGRectGetHeight(titleRect)) + "px" equals:style.height];
+}
+
+- (void)testAWrappingCellOneLineHighTakesTheThemesVerticalAlignment
+{
+    var themedView = [[_CPTextFieldCellTestView alloc] initWithFrame:CGRectMake(0.0, 0.0, 200.0, 100.0)],
+        cell = [[_CPTextFieldCellTestLineHeightCell alloc] initTextCell:@"One line"],
+        frame = CGRectMake(0.0, 0.0, 100.0, 26.0);
+
+    [themedView setValue:CPCenterVerticalTextAlignment forThemeAttribute:@"vertical-alignment"];
+    [cell setUsesSingleLineMode:NO];
+    [cell setWraps:YES];
+    [cell drawWithFrame:frame inView:themedView];
+
+    var titleRect = [cell titleRectForBounds:frame],
+        style = [themedView _cellDrawingElement:@"title" forCell:cell].style;
+
+    [self assertTrue:CGRectGetHeight(titleRect) < 32.0 message:@"the title rectangle is less than two lines high"];
+    [self assert:Math.round(CGRectGetMinY(titleRect) + (CGRectGetHeight(titleRect) - 16.0) / 2.0) + "px" equals:style.top];
+    [self assert:@"16px" equals:style.height];
+}
+
 - (void)testAPlainBezelLiesAtTheBezelInset
 {
     var themedView = [[_CPTextFieldCellTestView alloc] initWithFrame:CGRectMake(0.0, 0.0, 200.0, 40.0)],
@@ -728,8 +783,28 @@
         @"bezel-color": [CPNull null],
         @"bezel-inset": [CPNull null],
         @"background-inset": [CPNull null],
-        @"content-inset": [CPNull null]
+        @"content-inset": [CPNull null],
+        @"vertical-alignment": [CPNull null]
     };
+}
+
+@end
+
+/*
+    A text field cell with a fixed line height of 16 points, whose text
+    takes one line, so that the placing of its text can be tested without
+    a DOM to measure the font.
+*/
+@implementation _CPTextFieldCellTestLineHeightCell : CPTextFieldCell
+
+- (float)_titleLineHeight
+{
+    return 16.0;
+}
+
+- (float)_titleHeightOfString:(CPString)aString forWidth:(float)aWidth
+{
+    return 16.0;
 }
 
 @end

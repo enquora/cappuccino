@@ -1052,6 +1052,16 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
         verticalAlign = [self currentValueForThemeAttribute:"vertical-alignment"],
         left          = CGRectGetMinX(contentRect);
 
+    /*
+        2026-12-21: A field of several lines edits from the top, where its
+        cell draws the text (-[CPTextFieldCell _titleTextFrameInRect:...]):
+        its cell wraps, does not use single-line mode, and the field holds
+        at least two lines. Otherwise the input element took the theme's
+        centring, and its text jumped to the middle when editing began.
+    */
+    if ([_cell wraps] && ![_cell usesSingleLineMode] && CGRectGetHeight(contentRect) >= 2.0 * lineHeight)
+        verticalAlign = CPTopVerticalTextAlignment;
+
     switch (verticalAlign)
     {
         case CPTopVerticalTextAlignment:
