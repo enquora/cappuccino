@@ -312,6 +312,14 @@
     [self assert:[b valueForKeyPath:@"@min.name"] equals:@"Dick"];
 }
 
+/*
+    2026-12-22: Problem: this test and the next failed after an unrelated
+    test was added. Cause: they expected the objects of a set in the order
+    they were added. Apple documents that the objects of a set have no
+    defined order; ours come in the order in which each was first given a
+    UID, which any earlier test can change. The results are now sorted before
+    they are compared.
+*/
 - (void)testKVCDistinctUnionOfObjectsSetOperators
 {
     var b = [CPSet set];
@@ -320,8 +328,8 @@
     [b addObject:[CPDictionary dictionaryWithObjects:[@"Harry", 47] forKeys:[@"name", @"age"]]];
     [b addObject:[CPDictionary dictionaryWithObjects:[@"Dick", 67] forKeys:[@"name", @"age"]]];
 
-    [self assert:[b valueForKeyPath:@"@distinctUnionOfObjects.name"] equals:[@"Tom", @"Dick", @"Harry"]];
-    [self assert:[b valueForKeyPath:@"@distinctUnionOfObjects.age"] equals:[27, 31, 47, 67]];
+    [self assert:[@"Dick", @"Harry", @"Tom"] equals:[[b valueForKeyPath:@"@distinctUnionOfObjects.name"] sortedArrayUsingSelector:@selector(compare:)]];
+    [self assert:[27, 31, 47, 67] equals:[[b valueForKeyPath:@"@distinctUnionOfObjects.age"] sortedArrayUsingSelector:@selector(compare:)]];
 }
 
 - (void)testKVCUnionOfObjectsSetOperators
@@ -332,8 +340,8 @@
     [b addObject:[CPDictionary dictionaryWithObjects:[@"Harry", 47] forKeys:[@"name", @"age"]]];
     [b addObject:[CPDictionary dictionaryWithObjects:[@"Dick", 67] forKeys:[@"name", @"age"]]];
 
-    [self assert:[b valueForKeyPath:@"@unionOfObjects.name"] equals:[@"Tom", @"Dick", @"Harry"]];
-    [self assert:[b valueForKeyPath:@"@unionOfObjects.age"] equals:[27, 31, 47, 67]];
+    [self assert:[@"Dick", @"Harry", @"Tom"] equals:[[b valueForKeyPath:@"@unionOfObjects.name"] sortedArrayUsingSelector:@selector(compare:)]];
+    [self assert:[27, 31, 47, 67] equals:[[b valueForKeyPath:@"@unionOfObjects.age"] sortedArrayUsingSelector:@selector(compare:)]];
 }
 
 - (void)testKVCDistinctUnionOfSetsSetOperators
