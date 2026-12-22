@@ -511,6 +511,64 @@
     [self assert:1 equals:[button indexOfSelectedItem] message:"selection index reduced when a prior item is removed"];
 }
 
+// MARK: - Items without an action
+
+/*
+    A menu disables an item without an action. The button gives such an item an action of its
+    own, so every item can be chosen, whichever way it was added.
+*/
+- (void)testItemsAddedWithoutAnActionCanBeChosen
+{
+    [button addItemWithTitle:@"one"];
+    [button addItem:[[CPMenuItem alloc] initWithTitle:@"two" action:nil keyEquivalent:@""]];
+    [[button menu] addItemWithTitle:@"three" action:nil keyEquivalent:@""];
+
+    [self assertItems:3 canBeChosenInButton:button];
+}
+
+- (void)testItemsOfAPullDownButtonWithoutAnActionCanBeChosen
+{
+    var pullDownButton = [[CPPopUpButton alloc] initWithFrame:CGRectMake(0.0, 0.0, 100.0, 28.0) pullsDown:YES];
+
+    [pullDownButton addItemWithTitle:@"Title"];
+    [pullDownButton addItemWithTitle:@"one"];
+    [pullDownButton addItemWithTitle:@"two"];
+
+    [self assertItems:3 canBeChosenInButton:pullDownButton];
+}
+
+- (void)testItemsOfANewMenuWithoutAnActionCanBeChosen
+{
+    var menu = [[CPMenu alloc] initWithTitle:@"Sizes"];
+
+    [menu addItemWithTitle:@"Small" action:nil keyEquivalent:@""];
+    [menu addItemWithTitle:@"Large" action:nil keyEquivalent:@""];
+    [button setMenu:menu];
+
+    [self assertItems:2 canBeChosenInButton:button];
+}
+
+- (void)testItemsMadeByAContentBindingCanBeChosen
+{
+    var arrayController = [[CPArrayController alloc] init];
+
+    [arrayController setContent:[@"one", @"two"]];
+    [button bind:CPContentBinding toObject:arrayController withKeyPath:@"arrangedObjects" options:nil];
+
+    [self assertItems:2 canBeChosenInButton:button];
+}
+
+- (void)assertItems:(int)aCount canBeChosenInButton:(CPPopUpButton)aButton
+{
+    var items = [aButton itemArray];
+
+    [[aButton menu] update];
+    [self assert:aCount equals:[items count]];
+
+    for (var i = 0; i < aCount; i++)
+        [self assertTrue:[items[i] isEnabled] message:[items[i] title]];
+}
+
 @end
 
 

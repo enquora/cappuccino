@@ -691,6 +691,7 @@ var _CPMenuBarVisible               = NO,
     Enables or disables the receiver’s menu items.
     If the item has no target, an action binding is checked. If the target does not implement
     the menu item's action method or the binding's selector, the item is disabled.
+    An item with neither an action nor an action binding is disabled.
     If the target responds to selector validateMenuItem: or validateUserInterfaceItem: (in that order) the return value is used.
 */
 - (void)update
@@ -722,13 +723,20 @@ var _CPMenuBarVisible               = NO,
 
         if (!validator)
         {
-            // If targetForAction: returns nil, it could be that there is no action.
-            // If there is an action and nil is returned, no valid target could be found.
-            if ([item action] || [item target])
-                shouldBeEnabled = NO;
-            else
+            /*
+                2026-12-22: Problem: an item without an action, such as a heading, was enabled,
+                though choosing it did nothing. Cause: without a validator the item stayed enabled
+                unless it had an action or a target. In canonical AppKit an item is enabled only
+                if an object responds to its action, so no action means disabled. See "Enabling
+                Menu Items" in Apple's Application Menu and Pop-up List Programming Topics.
+
+                The one exception is an item with a target binding, whose action is the selector
+                named in the binding's options.
+            */
+            shouldBeEnabled = NO;
+
+            if (![item action] && ![item target])
             {
-                // Check to see if there is a target binding with an invalid selector
                 var info = [CPBinder infoForBinding:CPTargetBinding forObject:item];
 
                 if (info)
@@ -739,8 +747,7 @@ var _CPMenuBarVisible               = NO,
                         target = [object valueForKeyPath:keyPath],
                         selector = [options valueForKey:CPSelectorNameBindingOption];
 
-                    if (target && selector && ![target respondsToSelector:CPSelectorFromString(selector)])
-                        shouldBeEnabled = NO;
+                    shouldBeEnabled = !target || !selector || [target respondsToSelector:CPSelectorFromString(selector)];
                 }
             }
         }

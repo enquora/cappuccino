@@ -300,12 +300,8 @@ var KitchenSinkWindowAutosaveName = @"KitchenSinkWindow",
         if (i > 0)
             addSeparator(directionMenu);
 
-        /*
-            AppKit disables a menu item that has no action and no submenu, so these headings
-            are disabled there. CPMenu enables such an item. Here a heading sends an action
-            that no responder implements, so CPMenu disables it.
-        */
-        addItem(directionMenu, directions[i][0], @selector(kitchenSinkMenuHeading:));
+        // A heading has no action, so the menu disables it.
+        addItem(directionMenu, directions[i][0], nil);
         [addItem(directionMenu, @"Default", directions[i][1]) setIndentationLevel:1];
         [addItem(directionMenu, @"Left to Right", directions[i][2]) setIndentationLevel:1];
         [addItem(directionMenu, @"Right to Left", directions[i][3]) setIndentationLevel:1];

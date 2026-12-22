@@ -1,3 +1,8 @@
+@import <AppKit/CPApplication.j>
+@import <AppKit/CPKeyValueBinding.j>
+@import <AppKit/CPMenu.j>
+@import <AppKit/CPMenuItem.j>
+
 var CPMenuValidatedUserInterfaceItemTestValidatedItems = [];
 
 @class MenuTarget
@@ -49,6 +54,87 @@ var CPMenuValidatedUserInterfaceItemTestValidatedItems = [];
 
     [self assertTrue:[parentItem isEnabled] message:@"Parent items should never be disabled"];
     [self assertFalse:[[[self menuTarget] validatedItems] containsObject:parentItem] message:@"Parent items should never be validated"];
+}
+
+/*
+    No object can answer an item without an action, so the item cannot be chosen.
+*/
+- (void)testAnItemWithoutAnActionIsDisabled
+{
+    var heading = [_menu addItemWithTitle:@"Heading" action:nil keyEquivalent:@""];
+
+    [_menu update];
+
+    [self assertFalse:[heading isEnabled]];
+}
+
+- (void)testAnItemWithATargetButNoActionIsDisabled
+{
+    var item = [_menu addItemWithTitle:@"Target only" action:nil keyEquivalent:@""];
+
+    [item setTarget:_menuTarget];
+    [_menu update];
+
+    [self assertFalse:[item isEnabled]];
+}
+
+- (void)testAnItemIsEnabledOnceItHasAnAction
+{
+    var item = [_menu addItemWithTitle:@"Later" action:nil keyEquivalent:@""];
+
+    [_menu update];
+    [item setAction:@selector(implementedAction:)];
+    [_menu update];
+
+    [self assertTrue:[item isEnabled]];
+}
+
+- (void)testASeparatorIsDisabled
+{
+    var separator = [CPMenuItem separatorItem];
+
+    [_menu addItem:separator];
+    [_menu update];
+
+    [self assertFalse:[separator isEnabled]];
+}
+
+/*
+    A menu that does not enable its items leaves them all as they were set.
+*/
+- (void)testAMenuThatDoesNotEnableItsItemsLeavesAnItemWithoutAnActionEnabled
+{
+    var item = [_menu addItemWithTitle:@"Heading" action:nil keyEquivalent:@""];
+
+    [_menu setAutoenablesItems:NO];
+    [_menu update];
+
+    [self assertTrue:[item isEnabled]];
+}
+
+/*
+    A target binding names the method in its options, so its item has no action.
+*/
+- (void)testAnItemWithATargetBindingIsEnabledIfTheBoundTargetHasTheMethod
+{
+    var known = [_menu addItemWithTitle:@"Known" action:nil keyEquivalent:@""],
+        unknown = [_menu addItemWithTitle:@"Unknown" action:nil keyEquivalent:@""],
+        model = [CPDictionary dictionaryWithObject:_menuTarget forKey:@"receiver"];
+
+    [known bind:CPTargetBinding
+       toObject:model
+    withKeyPath:@"receiver"
+        options:[CPDictionary dictionaryWithObject:@"implementedAction:" forKey:CPSelectorNameBindingOption]];
+
+    [unknown bind:CPTargetBinding
+         toObject:model
+      withKeyPath:@"receiver"
+          options:[CPDictionary dictionaryWithObject:@"unimplementedAction:" forKey:CPSelectorNameBindingOption]];
+
+    [_menu update];
+
+    [self assertTrue:[known isEnabled] message:@"the bound target has the method"];
+    [self assertFalse:[unknown isEnabled] message:@"the bound target has not the method"];
 }
 
 @end

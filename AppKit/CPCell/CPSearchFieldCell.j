@@ -272,9 +272,8 @@ var CPSearchFieldCellDefaultMaximumRecents  = 10,
     2026-12-22: Problem: an item of the template without a target could not
     be chosen, though its action then goes up the responder chain. Cause: an
     item was enabled only if it had a target. The template now validates its
-    own items, as any menu does. -[CPMenu update] enables an item without an
-    action, which nothing would follow here, so such an item is disabled.
-    The items for the recent searches get their action from the cell.
+    own items, as any menu does. The items for the recent searches get their
+    action from the cell.
 */
 - (CPMenu)_makeSearchMenu
 {
@@ -286,7 +285,6 @@ var CPSearchFieldCellDefaultMaximumRecents  = 10,
     var menu = [[CPMenu alloc] initWithTitle:[_searchMenuTemplate title]],
         searches = [self recentSearches],
         hasSearches = searches.length > 0,
-        needsAction = [_searchMenuTemplate autoenablesItems],
         items = [_searchMenuTemplate itemArray];
 
     [menu setAutoenablesItems:NO];
@@ -329,10 +327,6 @@ var CPSearchFieldCellDefaultMaximumRecents  = 10,
 
                 [item setEnabled:NO];
                 break;
-
-            default:
-                if (needsAction && ![item action])
-                    [item setEnabled:NO];
         }
 
         [menu addItem:item];
