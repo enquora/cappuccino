@@ -5234,21 +5234,32 @@ var _CPCopyPlaceholder = '-';
         _CPNativeInputField.focus();
 }
 
+/*
+    Puts the selected text of aTextView in anElement, where the browser can
+    copy it. If no text is selected, a placeholder is put there instead, so
+    that the browser can paste.
+
+    2026-12-22: Problem: selecting text could run a script. Cause: the text
+    was given to the browser as HTML, so an image tag with an error handler,
+    for example, became part of the page. The text can come from anyone, so it
+    must stay text.
+*/
++ (void)_putSelectionOfTextView:(CPTextView)aTextView inElement:(DOMElement)anElement
+{
+    var selectedRange = [aTextView selectedRange];
+
+    if (selectedRange.length > 0)
+        anElement.textContent = [[[aTextView textStorage] string] substringWithRange:selectedRange];
+    else
+        anElement.textContent = _CPCopyPlaceholder;
+}
+
 + (void)focusForClipboardOfTextView:(CPTextView)textview
 {
     if (!CPDOMAvailable)
         return;
 
-    var selectedRange = [textview selectedRange];
-    if (selectedRange.length > 0) {
-        // Put the selected text into the hidden div so the browser can natively copy it.
-        var textToCopy = [[[textview textStorage] string] substringWithRange:selectedRange];
-        _CPNativeInputField.innerHTML = textToCopy;
-    } else {
-        // For paste, we just need the field to be focusable.
-        _CPNativeInputField.innerHTML = _CPCopyPlaceholder;
-    }
-
+    [self _putSelectionOfTextView:textview inElement:_CPNativeInputField];
     [self focusForTextView:textview];
 
     // Select the content of the hidden div so copy/cut works.

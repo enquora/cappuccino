@@ -2,6 +2,8 @@
 @import <AppKit/CPTextView.j>
 @import <OJMoq/OJMoq.j>
 
+@class _CPNativeInputManager
+
 @implementation CPTextViewTest : OJTestCase
 {
     CPWindow    theWindow;
@@ -252,6 +254,41 @@
     [self assert:stringValue + @"Myother" equals:[textView stringValue]];
     [self assert:@"other" equals:[[CPPasteboard generalPasteboard] stringForType:CPStringPboardType]];
     [self assertTrue:([[CPPasteboard generalPasteboard] stringForType:_CPASPboardType] == nil) message:@"the out of date rich text is removed"];
+}
+
+/*
+    The browser copies from a hidden element of the page. The tests give the
+    text view a stand-in for that element.
+*/
+- (void)testSelectedTextReachesTheBrowserAsPlainText
+{
+    var markup = @"<img src=x onerror=alert(1)>",
+        element = { textContent: @"", innerHTML: @"" };
+
+    [textView setString:@"Text " + markup + @" &amp; more"];
+
+    [textView setSelectedRange:CPMakeRange(5, markup.length)];
+    [_CPNativeInputManager _putSelectionOfTextView:textView inElement:element];
+
+    [self assert:markup equals:element.textContent];
+    [self assert:@"" equals:element.innerHTML message:@"no text becomes HTML"];
+
+    [textView setSelectedRange:CPMakeRange(5 + markup.length, 11)];
+    [_CPNativeInputManager _putSelectionOfTextView:textView inElement:element];
+
+    [self assert:@" &amp; more" equals:element.textContent];
+    [self assert:@"" equals:element.innerHTML message:@"no text becomes HTML"];
+}
+
+- (void)testTheBrowserGetsAPlaceholderWhenNoTextIsSelected
+{
+    var element = { textContent: @"", innerHTML: @"" };
+
+    [textView setSelectedRange:CPMakeRange(3, 0)];
+    [_CPNativeInputManager _putSelectionOfTextView:textView inElement:element];
+
+    [self assertTrue:element.textContent.length > 0 message:@"the browser pastes only where it can select something"];
+    [self assert:@"" equals:element.innerHTML];
 }
 
 - (void)testRepeatedFontChangeWithoutSelectionAccumulates
