@@ -40,6 +40,7 @@
 @import "CPWorkspace.j"
 @import "CPWindow_Constants.j"
 @import "_CPFieldEditor.j"
+@import "_CPSecureFieldEditor.j"
 @import "_CPBorderlessBridgeWindowView.j"
 @import "_CPBorderlessWindowView.j"
 @import "_CPDocModalWindowView.j"
@@ -245,6 +246,7 @@ var CPWindowActionMessageKeys = [
     CPResponder                         _firstResponder;
     CPResponder                         _initialFirstResponder;
     CPText                              _fieldEditor;
+    CPText                              _secureFieldEditor;
     BOOL                                _hasBecomeKeyWindow;
     id <CPWindowDelegate>               _delegate;
     unsigned                            _implementedDelegateMethods;
@@ -1948,10 +1950,17 @@ CPTexturedBackgroundWindowMask
 
 /*!
     Returns the field editor that anObject, a control or a cell, edits its
-    text with. The delegate's windowWillReturnFieldEditor:toObject: is asked
-    first; if it returns nil, the window's own field editor is returned.
-    The window has one field editor, which every object shares; it is made
-    on the first request with createFlag YES.
+    text with. If anObject is a control whose cell has a field editor of its
+    own (-[CPCell fieldEditorForView:]), that one is returned. Otherwise the
+    delegate's windowWillReturnFieldEditor:toObject: is asked; if it returns
+    nil, the window's own field editor is returned. The window has one field
+    editor, which every other object shares; it is made on the first request
+    with createFlag YES.
+
+    2026-12-21: Problem: the window returned its ordinary field editor for a
+    control whose cell had its own. Cause: only the text field asked its
+    cell. Apple documents that this method asks the control's cell, and that
+    a cell which returns an editor skips the delegate.
 
     @param createFlag YES to make the window's field editor if it has none
     @param anObject the object that will edit with the field editor
@@ -1959,6 +1968,16 @@ CPTexturedBackgroundWindowMask
 */
 - (CPText)fieldEditor:(BOOL)createFlag forObject:(id)anObject
 {
+    var cell = [anObject respondsToSelector:@selector(cell)] ? [anObject cell] : nil;
+
+    if ([cell respondsToSelector:@selector(fieldEditorForView:)])
+    {
+        var cellEditor = [cell fieldEditorForView:anObject];
+
+        if (cellEditor)
+            return cellEditor;
+    }
+
     if (_implementedDelegateMethods & CPWindowDelegate_windowWillReturnFieldEditor_toObject_)
     {
         var editor = [_delegate windowWillReturnFieldEditor:self toObject:anObject];
@@ -1971,6 +1990,24 @@ CPTexturedBackgroundWindowMask
         _fieldEditor = [[_CPFieldEditor alloc] initWithFrame:CGRectMakeZero()];
 
     return _fieldEditor;
+}
+
+/*
+    Returns the field editor that the secure text fields of the window
+    share, which CPSecureTextFieldCell edits with. It is made on the first
+    request.
+
+    2026-12-21: It is kept by the window, as the ordinary field editor is,
+    because one field at a time is edited in a window. It is a separate
+    object, so that the text of a secure field never enters the editor of
+    the other fields, which allows copying.
+*/
+- (CPText)_secureFieldEditor
+{
+    if (!_secureFieldEditor)
+        _secureFieldEditor = [[_CPSecureFieldEditor alloc] initWithFrame:CGRectMakeZero()];
+
+    return _secureFieldEditor;
 }
 
 /*!
@@ -1987,12 +2024,18 @@ CPTexturedBackgroundWindowMask
     can take the text. GNUstep's NSWindow shows the order: the window takes
     first responder status, then the notification, then the clean-up.
 
+    2026-12-21: Apple's idiom for ending any editing in a window, whatever
+    is edited, passes nil: [aWindow endEditingFor:nil]. It must therefore
+    reach a secure text field too, which edits in a field editor apart.
+
     @param anObject the object whose field editor ends editing; nil for the
-    window's own field editor
+    window's own field editor or that of its secure text fields, whichever
+    is editing
 */
 - (void)endEditingFor:(id)anObject
 {
-    var editor = [self fieldEditor:NO forObject:anObject];
+    var isEditingSecurely = !!_secureFieldEditor && _firstResponder === _secureFieldEditor,
+        editor = (!anObject && isEditingSecurely) ? _secureFieldEditor : [self fieldEditor:NO forObject:anObject];
 
     if (!editor || _firstResponder !== editor)
         return;
@@ -4200,7 +4243,7 @@ CPTexturedBackgroundWindowMask
             only while it edits; it is not a key view, so the loop must not
             run through it and keep a link to a control it has left.
         */
-        if (view === _fieldEditor)
+        if (view === _fieldEditor || view === _secureFieldEditor)
             continue;
 
         sortedViews.push(view);

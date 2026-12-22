@@ -41,9 +41,10 @@ var CPSecureTextFieldCellBullet = "•";
 /*
     2026-12-17: The cell draws and measures the bullets in place of the
     text, so its size follows the bullets that it shows. The placeholder
-    shows while the cell is empty, as in any text field cell. Canonical
-    AppKit also gives the cell a secure field editor; the field editor
-    comes when editing moves onto the cell.
+    shows while the cell is empty, as in any text field cell.
+
+    2026-12-21: The text is edited in a field editor of the cell's own, as
+    in canonical AppKit; see _CPSecureFieldEditor.j.
 */
 @implementation CPSecureTextFieldCell : CPTextFieldCell
 {
@@ -72,7 +73,51 @@ var CPSecureTextFieldCellBullet = "•";
 - (void)setEchosBullets:(BOOL)flag
 {
     _echosBullets = !!flag;
+
+    [self _applyEchosBulletsToFieldEditor:_fieldEditor];
     [self _updateControlView];
+}
+
+- (void)_applyEchosBulletsToFieldEditor:(CPText)textObject
+{
+    if ([textObject respondsToSelector:@selector(setEchosBullets:)])
+        [textObject setEchosBullets:_echosBullets];
+}
+
+/*!
+    Returns the secure field editor of the view's window, which does not
+    show the text and does not let the user cut or copy it.
+*/
+- (CPText)fieldEditorForView:(CPView)aView
+{
+    return [[aView window] _secureFieldEditor];
+}
+
+/*!
+    Sets up the field editor from the cell, as CPTextFieldCell does, and has
+    it echo bullets as the cell does.
+    @param textObject the field editor
+    @return textObject
+*/
+- (CPText)setUpFieldEditorAttributes:(CPText)textObject
+{
+    textObject = [super setUpFieldEditorAttributes:textObject];
+
+    [self _applyEchosBulletsToFieldEditor:textObject];
+
+    return textObject;
+}
+
+/*
+    Returns the frame of the bullets in aFrame, which are always one line.
+
+    2026-12-21: The field editor shows one line, since a browser's password
+    input has no second. The cell of a field several lines high would
+    otherwise draw its bullets at the top and edit them in the middle.
+*/
+- (CGRect)_titleTextFrameInRect:(CGRect)aFrame inView:(CPView)aView string:(CPString)aString lineHeight:(float)aLineHeight wraps:(BOOL)shouldWrap
+{
+    return [super _titleTextFrameInRect:aFrame inView:aView string:aString lineHeight:aLineHeight wraps:NO];
 }
 
 /*

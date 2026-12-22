@@ -43,10 +43,11 @@
     a CPSecureTextField and a CPTextField in the same place and shows one of
     them.
 
-    A secure field is edited in the browser's own <input type="password">,
-    not in a plain input that only looks like one. Bullets hide the text on
-    the screen; the element's type also tells the browser that the text is
-    secret:
+    The cell edits the text in a field editor of its own, as canonical
+    AppKit's does; see _CPSecureFieldEditor.j. That editor uses the browser's
+    own <input type="password">, not a plain input that only looks like one.
+    Bullets hide the text on the screen; the element's type also tells the
+    browser that the text is secret:
 
     - The browser itself obscures the value, as the HTML standard asks, so
       that people other than the user cannot see it.
@@ -86,17 +87,29 @@
 }
 
 /*
-    2026-12-21: A secure field keeps editing in its own password input
-    element until its cell supplies a secure field editor.
+    2026-12-21: The user can neither copy nor cut the text of a secure
+    field, whether or not it is being edited. While it is edited, the
+    secure field editor sees to that. CPTextField also answers -copy: and
+    -cut: itself, which NSTextField does not: from its context menu, and for
+    a field that can be selected but not edited, which has no field editor.
+    The field therefore refuses them too.
 */
-+ (BOOL)_editsWithFieldEditor
+- (void)copy:(id)sender
 {
-    return NO;
 }
 
-- (BOOL)isSecure
+- (void)cut:(id)sender
 {
-    return YES;
+}
+
+- (BOOL)validateUserInterfaceItem:(id /*<CPValidatedUserInterfaceItem>*/)anItem
+{
+    var action = [anItem action];
+
+    if (action === @selector(copy:) || action === @selector(cut:))
+        return NO;
+
+    return [super validateUserInterfaceItem:anItem];
 }
 
 @end

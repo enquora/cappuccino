@@ -67,9 +67,15 @@ var DropInTextBackgroundColor = "CPColor:rgba(255, 255, 255, 1)",
     two ways to make a password field, each had to be kept secure on its own.
     An application that sent it creates a CPSecureTextField instead; one that
     still sends it raises an exception, rather than show a password.
+
+    2026-12-21: -isSecure told the two kinds of field apart while both were
+    a CPTextField. Canonical AppKit has no such method on either class. The
+    class of the field now answers the question:
+    [aField isKindOfClass:[CPSecureTextField class]].
 */
 var DropInRemovedInstanceMethods = {
-        "CPTextField":          ["setSecure:"]
+        "CPSecureTextField":    ["isSecure"],
+        "CPTextField":          ["isSecure", "setSecure:"]
     };
 
 @implementation DropInBaselineTest : OJTestCase

@@ -1004,14 +1004,24 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 
     var x = [self convertPoint:[anEvent locationInWindow] fromView:nil].x,
         width = CGRectGetWidth([self bounds]),
-        textWidth = [_string sizeWithFont:_font].width;
+        shownString = [self _shownString],
+        textWidth = [shownString sizeWithFont:_font].width;
 
     if (_alignment === CPCenterTextAlignment)
         x -= (width - textWidth) / 2.0;
     else if (_alignment === CPRightTextAlignment)
         x -= width - textWidth;
 
-    [self setSelectedRange:CPMakeRange([CPPlatformString charPositionOfString:_string withFont:_font forPoint:CGPointMake(x, 0.0)], 0)];
+    [self setSelectedRange:CPMakeRange([CPPlatformString charPositionOfString:shownString withFont:_font forPoint:CGPointMake(x, 0.0)], 0)];
+}
+
+/*
+    Returns the text as the input element shows it, character for character.
+    A subclass whose element shows something else in its place returns that.
+*/
+- (CPString)_shownString
+{
+    return _string;
 }
 
 // MARK: - View hierarchy
@@ -1043,6 +1053,14 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 // MARK: - Input element
 
 /*
+    Returns the type of the <input> element that edits a field of one line.
+*/
+- (CPString)_inputElementType
+{
+    return @"text";
+}
+
+/*
     Returns the input element for the receiver's kind of text, creating it
     in the editor's own document.
 */
@@ -1061,7 +1079,7 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
         editor = self;
 
     if (!_wrapsLines)
-        element.type = @"text";
+        element.type = [self _inputElementType];
 
     element.spellcheck = NO;
 
@@ -1318,13 +1336,17 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 /*
     The browser changed the element's text. A change that was approved
     before it was made, or that is still being composed, is taken; any
-    other is judged now, and taken back if it is not allowed.
+    other is judged now, and taken back if it is not allowed. An event from
+    an element that the editor has given up says nothing.
 */
 - (void)_inputElementDidChange:(DOMEvent)anEvent
 {
     var isApproved = _isInputChangeApproved || anEvent.isComposing;
 
     _isInputChangeApproved = NO;
+
+    if (!_DOMInputElement)
+        return;
 
     if (isApproved)
         [self _takeTextFromInputElement];
@@ -1370,6 +1392,10 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 /*
     Takes the element's text and selection as the editor's, and posts the
     change.
+
+    2026-12-21: The application can end editing when it is told that it has
+    begun. An editor that gives up its element when editing ends then has no
+    text to take.
 */
 - (void)_takeTextFromInputElement
 {
@@ -1377,6 +1403,9 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
         return;
 
     [self _beginEditing];
+
+    if (!_DOMInputElement)
+        return;
 
     _string = _DOMInputElement.value;
     [self _takeSelectionFromInputElement];
@@ -1416,6 +1445,10 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 
         var isAllowed = [self _shouldChangeTextInRange:CPMakeRange(start, aString.length - end - start)
                                      replacementString:value.substring(start, value.length - end)];
+
+        /* The delegate can end editing while it is asked; see -_takeTextFromInputElement. */
+        if (!_DOMInputElement)
+            return;
 
         if (isAllowed)
         {

@@ -791,16 +791,6 @@ CPTokenFieldDeleteButtonType     = 1;
         CPTokenFieldDOMStandardInputElement = CPTokenFieldDOMInputElement;
     }
 
-    if (CPFeatureIsCompatible(CPInputTypeCanBeChangedFeature))
-    {
-        if ([CPTokenFieldInputOwner isSecure])
-            CPTokenFieldDOMInputElement.type = "password";
-        else
-            CPTokenFieldDOMInputElement.type = "text";
-
-        return CPTokenFieldDOMInputElement;
-    }
-
     return CPTokenFieldDOMInputElement;
 }
 

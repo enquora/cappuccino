@@ -60,7 +60,6 @@ CPTextFieldDidBlurNotification  = @"CPTextFieldDidBlurNotification";
 var CPTextFieldDOMCurrentElement = nil,
     CPTextFieldDOMTextAreaElement = nil,
     CPTextFieldDOMStandardInputElement = nil,
-    CPTextFieldDOMPasswordInputElement = nil,
     CPTextFieldInputOwner = nil,
     CPTextFieldTextDidChangeValue = nil,
     CPTextFieldInputResigning = NO,
@@ -75,8 +74,6 @@ var CPTextFieldDOMCurrentElement = nil,
     CPTextFieldLastValidationFailureString = nil,
     CPTextFieldLastValidationFailureField = nil,
     CPTextFieldLastValidationFailureResult = NO;
-
-var CPSecureTextFieldCharacter = "\u2022";
 
 function CPTextFieldBlurFunction(anEvent, owner, domElement, inputElement, resigning, didBlurRef)
 {
@@ -302,8 +299,8 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 
     2026-12-21: As in canonical AppKit, an editable text field gives its
     text to the field editor while it is edited. The subclasses that do not
-    draw through a cell yet keep their own editing, and so do
-    CPSecureTextField and CPComboBox until each moves to the field editor.
+    draw through a cell yet keep their own editing, and so does CPComboBox
+    until it moves to the field editor.
 */
 + (BOOL)_editsWithFieldEditor
 {
@@ -333,12 +330,12 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 }
 
 /*
-    Returns the field editor for the field: the cell's own, or the
-    window's.
+    Returns the field editor for the field: the cell's own, the window
+    delegate's or the window's, which the window decides.
 */
 - (CPText)_fieldEditor
 {
-    return [_cell fieldEditorForView:self] || [[self window] fieldEditor:YES forObject:self];
+    return [[self window] fieldEditor:YES forObject:self];
 }
 
 
@@ -388,20 +385,6 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
         CPTextFieldDOMStandardInputElement.spellcheck       = NO;
     }
 
-    if (!CPTextFieldDOMPasswordInputElement)
-    {
-        CPTextFieldDOMPasswordInputElement                  = document.createElement("input");
-        CPTextFieldDOMPasswordInputElement.style.position   = "absolute";
-        CPTextFieldDOMPasswordInputElement.style.border     = "0px";
-        CPTextFieldDOMPasswordInputElement.style.padding    = "0px";
-        CPTextFieldDOMPasswordInputElement.style.margin     = "0px";
-        CPTextFieldDOMPasswordInputElement.style.whiteSpace = "pre";
-        CPTextFieldDOMPasswordInputElement.style.background = "transparent";
-        CPTextFieldDOMPasswordInputElement.style.outline    = "none";
-        CPTextFieldDOMPasswordInputElement.type             = "password";
-        CPTextFieldDOMPasswordInputElement.spellcheck       = NO;
-    }
-
     if (!CPTextFieldBlurHandler)
     {
         CPTextFieldBlurHandler = function(anEvent)
@@ -443,20 +426,14 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
             [[CPRunLoop currentRunLoop] limitDateForMode:CPDefaultRunLoopMode];
         };
 
-        CPTextFieldDOMPasswordInputElement.oninput = CPTextFieldInputFunction;
-        CPTextFieldDOMPasswordInputElement.onblur = CPTextFieldBlurHandler;
-
         CPTextFieldDOMStandardInputElement.oninput = CPTextFieldInputFunction;
-        CPTextFieldDOMPasswordInputElement.onblur = CPTextFieldBlurHandler;
 
         CPTextFieldDOMTextAreaElement.oninput = CPTextFieldInputFunction;
         CPTextFieldDOMTextAreaElement.onblur = CPTextFieldBlurHandler;
     }
 
 
-    if ([self isSecure])
-        CPTextFieldDOMCurrentElement = CPTextFieldDOMPasswordInputElement;
-    else if (_usesSingleLineMode)
+    if (_usesSingleLineMode)
         CPTextFieldDOMCurrentElement = CPTextFieldDOMStandardInputElement;
     else
         CPTextFieldDOMCurrentElement = CPTextFieldDOMTextAreaElement;
@@ -724,18 +701,6 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 - (BOOL)isSelectable
 {
     return [_cell isSelectable];
-}
-
-/*!
-    Returns \c YES if the field's text is secure (password entry). A plain
-    text field returns \c NO, and CPSecureTextField \c YES.
-
-    2026-12-21: A plain field can no longer be made secure; see
-    CPSecureTextField for the reason.
-*/
-- (BOOL)isSecure
-{
-    return NO;
 }
 
 // MARK: Target and action
@@ -2224,7 +2189,12 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     else
         _stringValue = [self stringValue];
 
-    if (CPDOMAvailable && (CPTextFieldInputOwner === self || [[self window] firstResponder] === self) && [[self window] isKeyWindow])
+    /*
+        2026-12-21: Only a field that edits in the shared input element puts
+        its text there. The value of a secure field would otherwise stay in
+        it, in a plain input, after the field is gone.
+    */
+    if (CPDOMAvailable && ![self _usesFieldEditor] && (CPTextFieldInputOwner === self || [[self window] firstResponder] === self) && [[self window] isKeyWindow])
         [self _inputElement].value = _stringValue;
 
     [self _updatePlaceholderState];
@@ -3058,12 +3028,7 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
         if ([self hasThemeState:CPTextFieldStatePlaceholder])
             string = [self placeholderString];
         else
-        {
             string = _stringValue;
-
-            if ([self isSecure])
-                string = secureStringForString(string);
-        }
 
         [contentView setText:string];
 
@@ -3335,16 +3300,6 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 }
 
 @end
-
-var secureStringForString = function(aString)
-{
-    // This is true for when aString === "" and null/undefined.
-    if (!aString)
-        return "";
-
-    return Array(aString.length + 1).join(CPSecureTextFieldCharacter);
-};
-
 
 var CPTextFieldCellKey                  = @"CPTextFieldCellKey",
     CPTextFieldUsesSingleLineMode       = @"CPTextFieldUsesSingleLineMode",

@@ -520,17 +520,6 @@
     [self assertFalse:[field hasThemeState:CPThemeStateEditing]];
 }
 
-- (void)testASecureFieldKeepsItsOwnWayOfEditing
-{
-    var secureField = [[CPSecureTextField alloc] initWithFrame:CGRectMake(10.0, 50.0, 200.0, 29.0)];
-
-    [secureField setEditable:YES];
-    [[theWindow contentView] addSubview:secureField];
-    [theWindow makeFirstResponder:secureField];
-
-    [self assert:secureField same:[theWindow firstResponder]];
-}
-
 // MARK: - The current editor
 
 - (void)testTheFieldEditorIsTheCurrentEditorWhileItEditsTheField
