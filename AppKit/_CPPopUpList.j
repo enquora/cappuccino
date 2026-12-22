@@ -201,6 +201,7 @@ var ListColumnIdentifier = @"1";
 @implementation _CPPopUpList : CPObject
 {
     _CPPopUpListDataSource  _dataSource;
+    BOOL                    _isClosing;
     BOOL                    _itemWasClicked;
     BOOL                    _listWasClicked;
     int                     _listWidth;
@@ -642,10 +643,14 @@ var ListColumnIdentifier = @"1";
     list is being closed after an item was clicked, the close
     is delayed slightly so the user can briefly see the clicked row
     get highlighted.
+
+    2026-12-21: A list that is closing is not closed again. An observer of
+    the first notification can end the editing of the related field, which
+    closes the list; each close would post the notification anew, without end.
 */
 - (void)close
 {
-    if (![_panel isVisible])
+    if (_isClosing || ![_panel isVisible])
         return;
 
     if ([self listWasClicked])
@@ -662,8 +667,18 @@ var ListColumnIdentifier = @"1";
         }
     }
 
-    [[CPNotificationCenter defaultCenter] postNotificationName:_CPPopUpListWillDismissNotification object:self];
-    [_panel close];
+    _isClosing = YES;
+
+    try
+    {
+        [[CPNotificationCenter defaultCenter] postNotificationName:_CPPopUpListWillDismissNotification object:self];
+        [_panel close];
+    }
+    finally
+    {
+        _isClosing = NO;
+    }
+
     [[CPNotificationCenter defaultCenter] postNotificationName:_CPPopUpListDidDismissNotification object:self];
 }
 
@@ -801,27 +816,6 @@ var ListColumnIdentifier = @"1";
 - (void)setListWasClicked:(BOOL)flag
 {
     _listWasClicked = ([_dataSource numberOfItemsInList:self] > 0) && flag;
-}
-
-/*!
-    Returns whether a controlling view should resign. This should be called
-    from the controlling view's resignFirstResponder method.
-*/
-- (BOOL)controllingViewShouldResign
-{
-    if ([self listWasClicked])
-    {
-        /*
-            If an item was not clicked (probably the scrollbar), clear the click flag so that future
-            clicks outside the list will allow it to close.
-        */
-        if ([self listWasClicked] && ![self itemWasClicked])
-            [self setListWasClicked:NO];
-
-        return NO;
-    }
-    else
-        return YES;
 }
 
 // MARK: Internal Helpers

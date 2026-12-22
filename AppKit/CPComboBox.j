@@ -66,17 +66,17 @@ var CPComboBoxTextSubview = @"text",
 
 @implementation CPComboBox : CPTextField
 {
-    BOOL                        _canComplete;
     BOOL                        _completes;
     BOOL                        _forceSelection;
     BOOL                        _hasVerticalScroller;
-    BOOL                        _popUpButtonCausedResign;
+    BOOL                        _isGivingUpFocus;
     BOOL                        _usesDataSource;
     CGSize                      _intercellSpacing;
     CPArray                     _items;
     id <CPComboBoxDataSource>   _dataSource;
     CPInteger                   _implementedDelegateComboBoxMethods;
     CPString                    _selectedStringValue;
+    CPString                    _stringToComplete;
     float                       _itemHeight;
     int                         _numberOfVisibleItems;
     _CPPopUpList                _listDelegate;
@@ -85,15 +85,6 @@ var CPComboBoxTextSubview = @"text",
 + (CPString)defaultThemeClass
 {
     return "combobox";
-}
-
-/*
-    2026-12-21: A combo box keeps editing in its own input element until it
-    takes its list's arrow keys from the field editor.
-*/
-+ (BOOL)_editsWithFieldEditor
-{
-    return NO;
 }
 
 + (CPDictionary)themeAttributes
@@ -128,12 +119,10 @@ var CPComboBoxTextSubview = @"text",
 //    _listClass = [_CPPopUpList class];
     _usesDataSource = NO;
     _completes = NO;
-    _canComplete = NO;
     _numberOfVisibleItems = CPComboBoxDefaultNumberOfVisibleItems;
     _forceSelection = NO;
     _hasVerticalScroller = YES;
     _selectedStringValue = @"";
-    _popUpButtonCausedResign = NO;
 
     /*
         2026-12-01: this method set the active theme on the receiver, which already had it. A
@@ -547,6 +536,8 @@ var CPComboBoxTextSubview = @"text",
         CPComboBoxFocusRingWidth = inset.bottom;
     }
 
+    _isGivingUpFocus = NO;
+
     [_listDelegate popUpRelativeToRect:[self bounds] view:self offset:CPComboBoxFocusRingWidth - 1];
     [self _selectMatchingItem];
 }
@@ -569,6 +560,11 @@ var CPComboBoxTextSubview = @"text",
 /*!
     If the list is non-empty, sets the value of the field from the currently selected value of the list
     and returns YES. If the list is empty or the list has no selected item, returns NO.
+
+    2026-12-21: While the combo box is edited, the item goes into the field
+    editor, with its text selected, and becomes the value from there: setting
+    the value itself would end the editing, and the next key would have
+    nowhere to go.
     @ignore
 */
 - (BOOL)takeStringValueFromList
@@ -580,17 +576,19 @@ var CPComboBoxTextSubview = @"text",
 
     if (selectedStringValue == nil)
         return NO;
-    else
-        _selectedStringValue = selectedStringValue;
 
-    [self setStringValue:_selectedStringValue];
+    _selectedStringValue = selectedStringValue;
 
-    [self _updatePlaceholderState];
+    var editor = [self currentEditor];
 
-    if (CPDOMAvailable)
+    if (editor)
     {
-        [self _setCSSStyleForInputElement];
+        [self _setEditedString:_selectedStringValue];
+        [editor selectAll:nil];
+        [self validateEditing];
     }
+    else
+        [self setStringValue:_selectedStringValue];
 
     [self _reverseSetBinding];
 
@@ -598,12 +596,53 @@ var CPComboBoxTextSubview = @"text",
 }
 
 /*!
-    The receiver receives this notification when the list is closed.
+    The receiver receives this notification when the list is closed. The
+    combo box then has the focus, unless the list closed because the combo
+    box is giving it up.
+
+    2026-12-21: While the combo box is edited, the focus is the field
+    editor's. Making the combo box the first responder would end the editing
+    and start it again.
     @ignore
 */
 - (void)listDidDismiss:(CPNotification)aNotification
 {
-    [[self window] makeFirstResponder:self];
+    var isGivingUpFocus = _isGivingUpFocus;
+
+    _isGivingUpFocus = NO;
+
+    if (!isGivingUpFocus)
+        [[self window] makeFirstResponder:[self currentEditor] || self];
+}
+
+/*
+    Closes the list because the combo box gives up its focus.
+
+    2026-12-21: The list otherwise closes a moment after an item in it was
+    pressed, so that the item shows its highlight; here it closes now. If
+    the list is closing already, because an observer of its closing moved
+    the focus, the flag stays set until the list has closed.
+*/
+- (void)_closeListGivingUpFocus
+{
+    if (![self listIsVisible])
+        return;
+
+    _isGivingUpFocus = YES;
+
+    [_listDelegate setListWasClicked:NO];
+    [_listDelegate setItemWasClicked:NO];
+    [_listDelegate close];
+}
+
+/*
+    Closes the list without choosing an item. If only an item may be
+    entered, the last one comes back in place of any other text.
+*/
+- (void)_cancelList
+{
+    [self _restoreSelectedString];
+    [_listDelegate close];
 }
 
 /*!
@@ -704,8 +743,8 @@ var CPComboBoxTextSubview = @"text",
 /*!
     Sets whether the combo box forces the user to enter or select
     an item that is in the item list. If \c flag is \c YES and the user enters a value
-    that is not in the list, when the field loses focus it will revert
-    to the previous value. If \c flag is \c NO, the user can enter any value they wish.
+    that is not in the list, when editing ends, with Return or as the field loses focus,
+    it will revert to the previous value. If \c flag is \c NO, the user can enter any value they wish.
 
     Note that this flag is ignored if \ref setStringValue or \ref setObjectValue are
     called directly.
@@ -741,100 +780,97 @@ var CPComboBoxTextSubview = @"text",
     _selectedStringValue = [self stringValue];
 }
 
-/*! @ignore */
-- (void)interpretKeyEvents:(CPArray)events
+/*!
+    Notes the text to complete: completion is attempted only when characters
+    are added at the end, by typing or pasting, and not when some are
+    deleted.
+
+    2026-12-21: The field editor asks here before each change the user makes
+    and posts the change once it is made. The text is noted now, because the
+    posted change no longer says where the characters went. It is cleared
+    first, because a formatter that puts a text of its own in place of the
+    change posts that text before super returns.
+    @ignore
+*/
+- (BOOL)textView:(CPText)aTextView shouldChangeTextInRange:(CPRange)aRange replacementString:(CPString)aString
 {
-    var theEvent = events[0];
+    _stringToComplete = nil;
 
-    // Only if characters are added at the end of the value can completion occur
-    _canComplete = NO;
+    if (![super textView:aTextView shouldChangeTextInRange:aRange replacementString:aString])
+        return NO;
 
-    if (_completes)
-    {
-        if (![theEvent _couldBeKeyEquivalent] && [theEvent characters].charAt(0) !== CPDeleteCharacter)
-        {
-            var value = [self _inputElement].value,
-                selectedRange = [self selectedRange];
+    var string = [aTextView string];
 
-            _canComplete = CPMaxRange(selectedRange) === value.length;
-        }
-    }
+    if (_completes && aString.length > 0 && CPMaxRange(aRange) === string.length)
+        _stringToComplete = string.substring(0, aRange.location) + aString;
 
-    [super interpretKeyEvents:events];
+    return YES;
 }
 
-/*! @ignore */
-- (void)paste:(id)sender
-{
-    if (_completes)
-    {
-        // Completion can occur only if pasting at the end of the value
-        var value = [self _inputElement].value,
-            selectedRange = [self selectedRange];
-
-        _canComplete = CPMaxRange(selectedRange) === value.length;
-    }
-    else
-        _canComplete = NO;
-
-    [super paste:sender];
-}
-
-/*! @ignore */
+/*!
+    Completes the text and selects its item in the list, before the delegate
+    and the value binding get the change.
+    @ignore
+*/
 - (void)textDidChange:(CPNotification)aNotification
 {
-    /*
-        Completion is attempted iff:
-          - _completes is YES
-          - Characters were added at the end of the value
-    */
-    var uncompletedString = [self stringValue],
-        newString = uncompletedString;
-
-    if (_completes && _canComplete)
+    if ([self _isNotificationFromCurrentEditor:aNotification])
     {
-        newString = [self completedString:uncompletedString];
-
-        if (newString && newString.length > uncompletedString.length)
-        {
-            [self setStringValue:newString];
-            [self setSelectedRange:CPMakeRange(uncompletedString.length, newString.length - uncompletedString.length)];
-        }
+        [self _completeEditedString];
+        [self _selectMatchingItem];
     }
-
-    [self _selectMatchingItem];
-    _canComplete = NO;
 
     [super textDidChange:aNotification];
 }
 
 /*!
-    Override of CPView -performKeyEquivalent
+    The delegate gets a command of the field editor first, then the list.
+    @ignore
+*/
+- (BOOL)textView:(CPText)aTextView doCommandBySelector:(SEL)aSelector
+{
+    if ([super textView:aTextView doCommandBySelector:aSelector])
+        return YES;
+
+    return [self _performListCommand:aSelector];
+}
+
+/*!
+    A combo box that is selectable but not editable has no field editor and
+    gets the commands itself.
+    @ignore
+*/
+- (void)doCommandBySelector:(SEL)aSelector
+{
+    if (![self _performListCommand:aSelector])
+        [super doCommandBySelector:aSelector];
+}
+
+/*!
+    While the list shows, its keys go to it before a default button or any
+    other view can take them as key equivalents.
+
+    2026-12-21: Return goes through the field editor, so that the delegate
+    is asked about it, and so that it ends editing if no item is selected.
     @ignore
 */
 - (BOOL)performKeyEquivalent:(CPEvent)anEvent
 {
-    if ([[self window] firstResponder] === self)
+    var editor = [self currentEditor];
+
+    if ([self listIsVisible] && [[self window] firstResponder] === (editor || self))
     {
-        var key = [anEvent charactersIgnoringModifiers];
-
-        switch (key)
+        switch ([anEvent charactersIgnoringModifiers])
         {
-            case CPDownArrowFunctionKey:
-                if (![self listIsVisible])
-                {
-                    [self popUpList];
-                    return YES;
-                }
-                break;
-
             case CPEscapeFunctionKey:
-                if ([self listIsVisible])
+                [self _cancelList];
+                return YES;
+
+            case CPCarriageReturnCharacter:
+                if (editor)
                 {
-                    // If we are forcing a selection and the user has entered a value which is not
-                    // in the list, revert to the most recent valid value.
-                    if (_forceSelection && ([self _inputElement].value !== _selectedStringValue))
-                        [self setStringValue:_selectedStringValue];
+                    [editor doCommandBySelector:@selector(insertNewline:)];
+                    return YES;
                 }
                 break;
         }
@@ -846,53 +882,69 @@ var CPComboBoxTextSubview = @"text",
     return [super performKeyEquivalent:anEvent];
 }
 
+/*!
+    If only an item may be entered, puts the last one back in place of any
+    other text before super judges the text. No text is always allowed.
+
+    2026-12-21: This was done when the combo box resigned first responder
+    status. Return ends editing without that, so the action saw the unknown
+    text.
+    @ignore
+*/
+- (BOOL)textShouldEndEditing:(CPText)textObject
+{
+    var isEmpty = [textObject string].length === 0;
+
+    if (!isEmpty)
+        [self _restoreSelectedString];
+
+    if (![super textShouldEndEditing:textObject])
+        return NO;
+
+    if (isEmpty)
+        _selectedStringValue = @"";
+
+    return YES;
+}
+
 /*! @ignore */
+- (void)textDidEndEditing:(CPNotification)aNotification
+{
+    if ([self _isNotificationFromCurrentEditor:aNotification])
+        [self _closeListGivingUpFocus];
+
+    [super textDidEndEditing:aNotification];
+}
+
+/*!
+    Closes the list as well, and forgets an item that was typed and is now
+    discarded.
+    @ignore
+*/
+- (BOOL)abortEditing
+{
+    if (![self currentEditor])
+        return NO;
+
+    [self _closeListGivingUpFocus];
+
+    var isAborted = [super abortEditing];
+
+    _selectedStringValue = [self stringValue];
+
+    return isAborted;
+}
+
+/*!
+    2026-12-21: An editable combo box passes first responder status on to the
+    field editor and closes its list when editing ends. One that is only
+    selectable keeps the status itself, and closes its list here.
+    @ignore
+*/
 - (BOOL)resignFirstResponder
 {
-    var buttonCausedResign = _popUpButtonCausedResign;
-
-    _popUpButtonCausedResign = NO;
-
-    /*
-        If the list or popup button is clicked, we lose focus. The list will refuse first responder,
-        and we refuse to resign. But we still have to manually restore the focus to the input element.
-    */
-    var shouldResign = !buttonCausedResign && (!_listDelegate || [_listDelegate controllingViewShouldResign]);
-
-    if (!shouldResign)
-    {
-        // In FireFox this needs to be done in setTimeout, otherwise there is no caret
-        // We have to save the input element now, when we lose focus it will change.
-        var element = [self _inputElement];
-
-        [[CPRunLoop mainRunLoop] performBlock:function()
-        {
-            // This will prevent to jump to the focused element
-            var previousScrollingOrigin = [self _scrollToVisibleRectAndReturnPreviousOrigin];
-
-            element.focus();
-
-            [self _restorePreviousScrollingOrigin:previousScrollingOrigin];
-
-        } argument:nil order:0 modes:[CPDefaultRunLoopMode]];
-
-        return NO;
-    }
-
-    // The list was not clicked, we need to close it now
-    [_listDelegate close];
-
-    // If the field is empty, allow it to remain empty.
-    // Otherwise restore the most recently selected value if forcing selection.
-    var value = [self stringValue];
-
-    if (value)
-    {
-        if (_forceSelection && ![value isEqual:_selectedStringValue])
-            [self setStringValue:_selectedStringValue];
-    }
-    else
-        _selectedStringValue = @"";
+    if (![self isEditable])
+        [self _closeListGivingUpFocus];
 
     return [super resignFirstResponder];
 }
@@ -966,24 +1018,137 @@ var CPComboBoxTextSubview = @"text",
     CPLog.warn("-[%s %s] should not be called when usesDataSource is set to %s", [self className], cmd, flag ? "YES" : "NO");
 }
 
+/*
+    Puts aString into the field editor in place of the text being edited.
+
+    2026-12-21: The editor posts no change for text that code puts in, so the
+    cell is told here, to show or hide the placeholder.
+*/
+- (void)_setEditedString:(CPString)aString
+{
+    [[self currentEditor] setString:aString];
+    [[self _editingCell] _fieldEditorTextDidChange:nil];
+}
+
+/*
+    Completes the text being edited if characters were just added at its end,
+    and selects the characters that the completion added, so that typing on
+    replaces them.
+*/
+- (void)_completeEditedString
+{
+    var editor = [self currentEditor],
+        string = [editor string],
+        isCompletable = string === _stringToComplete;
+
+    _stringToComplete = nil;
+
+    if (!isCompletable)
+        return;
+
+    var completedString = [self completedString:string];
+
+    if (!completedString || !(completedString.length > string.length))
+        return;
+
+    [self _setEditedString:completedString];
+    [editor setSelectedRange:CPMakeRange(string.length, completedString.length - string.length)];
+}
+
+/*
+    If only an item may be entered, puts the last one back in place of a text
+    that is not an item.
+*/
+- (void)_restoreSelectedString
+{
+    var editor = [self currentEditor];
+
+    if (!_forceSelection || !editor)
+        return;
+
+    var string = [editor string];
+
+    if (string === _selectedStringValue)
+        return;
+
+    if ([self _indexOfItemWithString:string] !== CPNotFound)
+    {
+        _selectedStringValue = string;
+        return;
+    }
+
+    [self _setEditedString:_selectedStringValue];
+    [editor selectAll:nil];
+}
+
+/*
+    Performs a command of the keyboard that is for the list. Returns NO if
+    the list has no use for it.
+
+    2026-12-21: Down opens the list. The other commands are the list's only
+    while it shows. Return with no item selected closes the list and then
+    ends editing with the typed text, as it does without a list.
+*/
+- (BOOL)_performListCommand:(SEL)aSelector
+{
+    if (![self listIsVisible])
+    {
+        if (aSelector !== @selector(moveDown:))
+            return NO;
+
+        [self popUpList];
+        return YES;
+    }
+
+    if (aSelector === @selector(moveDown:))
+        [_listDelegate selectNextItem];
+    else if (aSelector === @selector(moveUp:))
+        [_listDelegate selectPreviousItem];
+    else if (aSelector === @selector(cancelOperation:))
+        [self _cancelList];
+    else if (aSelector === @selector(insertNewline:))
+    {
+        if ([_listDelegate selectedRow] === CPNotFound)
+        {
+            [_listDelegate close];
+            return NO;
+        }
+
+        [_listDelegate closeListAfterItemClick];
+    }
+    else
+        return NO;
+
+    return YES;
+}
+
+/*
+    Returns the index of the item with the string aString, or CPNotFound.
+*/
+- (CPInteger)_indexOfItemWithString:(CPString)aString
+{
+    if (!_usesDataSource)
+        return [self indexOfItemWithObjectValue:aString];
+
+    if ([_dataSource respondsToSelector:@selector(comboBox:indexOfItemWithStringValue:)])
+        return [_dataSource comboBox:self indexOfItemWithStringValue:aString];
+
+    return CPNotFound;
+}
+
 /*!
-    Select the item that matches the current value of the combobox.
+    Select the item that matches the text of the combo box.
+
+    2026-12-21: While the combo box is edited, its text is read from the
+    field editor. -stringValue would make the typed text the value, and
+    abortEditing could no longer discard it.
     @ignore
 */
 - (void)_selectMatchingItem
 {
-    var index = CPNotFound,
-        stringValue = [self stringValue];
-
-    if (_usesDataSource)
-    {
-        if (_dataSource && [_dataSource respondsToSelector:@selector(comboBox:indexOfItemWithStringValue:)])
-            index = [_dataSource comboBox:self indexOfItemWithStringValue:stringValue]
-    }
-    else
-    {
-        index = [self indexOfItemWithObjectValue:stringValue];
-    }
+    var editor = [self currentEditor],
+        stringValue = editor ? [editor string] : [self stringValue],
+        index = [self _indexOfItemWithString:stringValue];
 
     [_listDelegate selectRow:index];
 
@@ -995,23 +1160,21 @@ var CPComboBoxTextSubview = @"text",
     }
 }
 
-/* @ignore */
+/*
+    Opens or closes the list. Opening it gives the combo box the focus, and a
+    session with the field editor that is going on goes on.
+    @ignore
+*/
 - (void)_popUpButtonWasClicked
 {
     if (![self isEnabled])
         return;
 
-    // If we are currently the first responder, we will be asked to resign when the list pops up.
-    // Set a flag to let resignResponder know that the button was clicked and we should not resign.
-    var firstResponder = [[self window] firstResponder];
-
-    _popUpButtonCausedResign = firstResponder === self;
-
     if ([self listIsVisible])
         [_listDelegate close];
     else
     {
-        if (firstResponder !== self)
+        if (![self currentEditor])
             [[self window] makeFirstResponder:self];
 
         [self popUpList];

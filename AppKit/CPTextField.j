@@ -299,8 +299,7 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 
     2026-12-21: As in canonical AppKit, an editable text field gives its
     text to the field editor while it is edited. The subclasses that do not
-    draw through a cell yet keep their own editing, and so does CPComboBox
-    until it moves to the field editor.
+    draw through a cell yet keep their own editing.
 */
 + (BOOL)_editsWithFieldEditor
 {
@@ -1113,10 +1112,9 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 
     /*
         The text colour resolved in the current drawing appearance. The method also runs when
-        the field becomes first responder and from -[CPComboBox takeStringValueFromList],
-        outside layout, where the drawing appearance is the application's. A named colour
-        then took the application's value in a field of another appearance. The colour now
-        resolves in the field's appearance.
+        the field becomes first responder, outside layout, where the drawing appearance is
+        the application's. A named colour then took the application's value in a field of
+        another appearance. The colour now resolves in the field's appearance.
     */
     element.style.color = [self _inputElementTextColorCSSString];
 
