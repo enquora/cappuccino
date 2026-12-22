@@ -47,8 +47,9 @@
     The editor holds its text and selection as its own state, so the editing
     contract holds, and can be tested, without a DOM. In the browser, an
     input element inside the editor's own element mirrors that state: an
-    <input> for a field of one line, a <textarea> for a field of several
-    lines whose text wraps. The element is created in the editor's own
+    <input> for a field of one line, and a <textarea> for a field of several
+    lines whose text wraps and for a cell of a table view (see
+    -_inputElementTagName). The element is created in the editor's own
     document, so a field in another platform window edits there. While the
     editor is the first responder of the key window, the element has the
     browser's focus and takes the typing: keys are let through to it, and
@@ -71,6 +72,7 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
     CPRange             _selectedRange;
     id                  _delegate;
     BOOL                _hasBegunEditing;
+    BOOL                _isEndingEditing;
     BOOL                _isPerformingCommand;
 
     CPFont              _font;
@@ -350,6 +352,7 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 
     _delegate = aDelegate;
     _hasBegunEditing = NO;
+    _isEndingEditing = NO;
 
     if ([_delegate respondsToSelector:@selector(textDidBeginEditing:)])
         [center addObserver:_delegate selector:@selector(textDidBeginEditing:) name:CPTextDidBeginEditingNotification object:self];
@@ -800,19 +803,40 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 
 - (BOOL)_delegateAllowsEndEditing
 {
-    if (![self isEditable] || ![_delegate respondsToSelector:@selector(textShouldEndEditing:)])
+    if (_isEndingEditing || ![self isEditable] || ![_delegate respondsToSelector:@selector(textShouldEndEditing:)])
         return YES;
 
     return [_delegate textShouldEndEditing:self];
 }
 
+/*
+    Posts the end of editing with aMovement.
+
+    2026-12-22: The control that edits hears of the end, and tells its own
+    delegate and observers, while the receiver is still its editor. One of
+    them can change the first responder then, which asks the receiver to
+    resign. The session is ending already, so the receiver resigns without
+    asking or posting again. A new delegate starts a new session, which
+    ends for itself (-setDelegate:).
+*/
 - (void)_postDidEndEditingWithMovement:(CPTextMovement)aMovement
 {
-    _hasBegunEditing = NO;
+    if (_isEndingEditing)
+        return;
 
-    [[CPNotificationCenter defaultCenter] postNotificationName:CPTextDidEndEditingNotification
-                                                        object:self
-                                                      userInfo:[CPDictionary dictionaryWithObject:aMovement forKey:_CPFieldEditorTextMovementKey]];
+    _hasBegunEditing = NO;
+    _isEndingEditing = YES;
+
+    try
+    {
+        [[CPNotificationCenter defaultCenter] postNotificationName:CPTextDidEndEditingNotification
+                                                            object:self
+                                                          userInfo:[CPDictionary dictionaryWithObject:aMovement forKey:_CPFieldEditorTextMovementKey]];
+    }
+    finally
+    {
+        _isEndingEditing = NO;
+    }
 }
 
 // MARK: - Responder
@@ -1241,12 +1265,35 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 }
 
 /*
+    Returns the tag name of the element that edits the text: a <textarea>
+    if the text wraps, or if its delegate excludes it from the browser's
+    AutoFill, and otherwise an <input>.
+
+    2026-12-22: Problem: while a file name in a table view was edited,
+    Safari showed its password button in the cell. Cause: Safari decides
+    from the page which <input> elements belong to a sign-in form, does not
+    publish how, and by its documentation ignores autocomplete="off". WebKit
+    puts the button only in an <input> (TextFieldInputType), so text that
+    is never part of a sign-in form is edited in a <textarea>.
+*/
+- (CPString)_inputElementTagName
+{
+    if (_wrapsLines)
+        return @"textarea";
+
+    if ([_delegate respondsToSelector:@selector(_excludesTextFromAutoFill)] && [_delegate _excludesTextFromAutoFill])
+        return @"textarea";
+
+    return @"input";
+}
+
+/*
     Returns the input element for the receiver's kind of text, creating it
     in the editor's own document.
 */
 - (DOMElement)_inputElement
 {
-    var tagName = _wrapsLines ? @"textarea" : @"input";
+    var tagName = [self _inputElementTagName];
 
     if (_DOMInputElement && _DOMInputElement.nodeName.toLowerCase() === tagName)
         return _DOMInputElement;
@@ -1258,7 +1305,7 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
         style = element.style,
         editor = self;
 
-    if (!_wrapsLines)
+    if (tagName === @"input")
         element.type = [self _inputElementType];
 
     element.spellcheck = NO;
@@ -1620,12 +1667,33 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
         while (end < limit - start && aString.charAt(aString.length - 1 - end) === value.charAt(value.length - 1 - end))
             end++;
 
+        var typedString = value.substring(start, value.length - end);
+
+        /*
+            2026-12-22: An <input> drops the line breaks of a text that is
+            pasted or dropped in it, and a <textarea> keeps them. In one
+            line the user would see only the text up to the first of them,
+            so they are dropped here, as -paste: drops them.
+        */
+        if (!_wrapsLines && /[\r\n]/.test(typedString))
+        {
+            typedString = typedString.replace(/[\r\n]/g, @"");
+            value = aString.substring(0, start) + typedString + aString.substring(aString.length - end);
+
+            var insertionPoint = start + typedString.length;
+
+            _DOMInputElement.value = value;
+            _DOMInputElement.setSelectionRange(insertionPoint, insertionPoint);
+
+            if (value === aString && shownString === aString)
+                return;
+        }
+
         /* The delegate judges the change against the text it is made in. */
         _string = aString;
         _selectedRange = CPMakeRangeCopy(aRange);
 
-        var isAllowed = [self _shouldChangeTextInRange:CPMakeRange(start, aString.length - end - start)
-                                     replacementString:value.substring(start, value.length - end)];
+        var isAllowed = [self _shouldChangeTextInRange:CPMakeRange(start, aString.length - end - start) replacementString:typedString];
 
         /* The delegate can end editing while it is asked; see -_takeTextFromInputElement. */
         if (!_DOMInputElement)

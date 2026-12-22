@@ -86,13 +86,66 @@
     if ([[CPApp currentEvent] type] !== CPLeftMouseDown)
         return hit;
 
+    /*
+        2026-12-22: A control cell, such as a checkbox, takes the press itself, so an edit in
+        another cell must end here. If it may not, the control does not take the press. Storing the
+        value can reload the table view, which gives the rows other views, so the press is looked
+        up again.
+    */
+    if (_editingSession && [self _isControlCellView:hit])
+    {
+        if (![self _endEditingIfAllowed])
+            return self;
+
+        [self layoutIfNeeded];
+        hit = [super hitTest:aPoint];
+    }
+
     return [self _hitTest:hit];
+}
+
+/*
+    Returns YES if aView is a control that shows a cell and takes a press itself. A text field does
+    not: the table view edits it.
+*/
+- (BOOL)_isControlCellView:(CPView)aView
+{
+    if (_isViewBased || ![aView isKindOfClass:[CPControl class]] || [aView isKindOfClass:[CPTextField class]])
+        return NO;
+
+    var column;
+
+    [self getColumn:@ref(column) row:nil forView:aView];
+
+    return column !== -1 && [_tableColumns[column] isEditable];
+}
+
+/*!
+    @ignore
+    A press ends the edit of a cell and stores its value before anything else happens, so that a
+    changed selection or an action finds the new value. If the edit may not end, the press does
+    nothing. A press in the field editor does not arrive here.
+*/
+- (void)mouseDown:(CPEvent)anEvent
+{
+    [self _cancelPendingEdit];
+
+    if ([self _endEditingIfAllowed])
+        [super mouseDown:anEvent];
 }
 
 - (id)_hitTest:(CPView)aView
 {
     var column,
         row;
+
+    /*
+        2026-12-22: The field editor covers the text of the edited cell. A press beside it, in the
+        same cell, is a press in the table view. The field that shows the cell would take it and
+        edit for itself.
+    */
+    if (_editingSession && aView === _editingSession.dataView)
+        return self;
 
     if ([aView acceptsFirstResponder])
     {
@@ -209,9 +262,11 @@
     Returns the view that aResponder stands for: the control a field editor
     is editing, or aResponder itself.
 
-    2026-12-21: While a text field in the table is edited, the window's
-    field editor is the first responder, as in canonical AppKit, and its
-    delegate is the text field.
+    2026-12-21: While a text field is edited, the window's field editor is
+    the first responder, as in canonical AppKit, and its delegate is the
+    text field. That is so for a field in a view-based table view. In a
+    cell-based one the delegate is the table view; see
+    CPTableView+Editing.j.
 */
 - (id)_editedViewForResponder:(CPResponder)aResponder
 {
@@ -223,6 +278,18 @@
 
 - (void)_firstResponderDidChange:(CPNotification)aNotification
 {
+    /* The table view knows which cell it edits itself. */
+    if (_editingSession)
+    {
+        [self _notifyViewDidBecomeFirstResponder];
+        [self setNeedsDisplay:YES];
+
+        return;
+    }
+
+    if ([[self window] firstResponder] !== self)
+        [self _cancelPendingEdit];
+
     var responder = [self _editedViewForResponder:[[self window] firstResponder]],
         column,
         row;

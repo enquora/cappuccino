@@ -325,6 +325,29 @@
     [self assertFalse:[cell _isEditingText]];
 }
 
+/*
+    A control can give the shared editor to another control while the first
+    one is still ending its session.
+*/
+- (void)testAnEditorThatEditsAnotherCellIsLeftAlone
+{
+    var cell = [[CPCell alloc] initTextCell:@"Text"],
+        otherCell = [[CPCell alloc] initTextCell:@"Other"],
+        otherView = [[CPView alloc] initWithFrame:frame],
+        otherDelegate = [CPObject new];
+
+    [cell editWithFrame:frame inView:view editor:editor delegate:[CPObject new] event:nil];
+    [editor setDelegate:nil];
+    [otherCell editWithFrame:frame inView:otherView editor:editor delegate:otherDelegate event:nil];
+    [cell endEditing:editor];
+
+    [self assertFalse:[cell _isEditingText]];
+    [self assertTrue:[otherCell _isEditingText]];
+    [self assert:otherView same:[editor superview]];
+    [self assert:otherDelegate same:[editor delegate]];
+    [self assert:@"Other" equals:[editor string]];
+}
+
 - (void)testEditingAgainWithTheSameEditorTakesTheSessionOver
 {
     var cell = [[CPCell alloc] initTextCell:@"Text"],

@@ -164,6 +164,26 @@ CPWindowBelow                   = -1;
 */
 CPWindowOut                     = 0;
 
+@typedef CPSelectionDirection
+/*
+    The window is not selecting a key view.
+    @global
+    @class CPSelectionDirection
+*/
+CPDirectSelection               = 0;
+/*
+    The window is selecting the next key view.
+    @global
+    @class CPSelectionDirection
+*/
+CPSelectingNext                 = 1;
+/*
+    The window is selecting the previous key view.
+    @global
+    @class CPSelectionDirection
+*/
+CPSelectingPrevious             = 2;
+
 CPWindowWillCloseNotification                   = @"CPWindowWillCloseNotification";
 CPWindowDidBecomeMainNotification               = @"CPWindowDidBecomeMainNotification";
 CPWindowDidResignMainNotification               = @"CPWindowDidResignMainNotification";

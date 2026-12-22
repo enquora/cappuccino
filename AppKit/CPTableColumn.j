@@ -553,8 +553,17 @@ CPTableColumnUserResizingMask   = 1 << 1;
 
 - (void)setValueFor:(CPString)aBinding
 {
-    var tableView = [_source tableView],
-        newNumberOfRows = [tableView _numberOfRows];
+    var tableView = [_source tableView];
+
+    /*
+        2026-12-22: Problem: binding a column before it was added to a table view raised an
+        exception. Cause: the rows and the place of the column were looked up in the table view
+        that it did not have yet. The table view loads the values when the column is added.
+    */
+    if (!tableView)
+        return;
+
+    var newNumberOfRows = [tableView _numberOfRows];
 
     if ([tableView numberOfRows] == newNumberOfRows)
     {
@@ -609,7 +618,8 @@ CPTableColumnUserResizingMask   = 1 << 1;
 }
 
 /*!
-    Binds the receiver to an object. Note that unlike Cocoa, this works only *after* the receiver has been added to a \c CPTableView.
+    Binds the receiver to an object. The table view that shows the column then takes its rows from the array controller in the key
+    path as well. The column can be bound before or after it is added to a \c CPTableView.
 
     @param CPString aBinding - The binding you wish to make. Typically CPValueBinding.
     @param id anObject - The object to bind the receiver to.
@@ -621,21 +631,47 @@ CPTableColumnUserResizingMask   = 1 << 1;
     [super bind:aBinding toObject:anObject withKeyPath:aKeyPath options:options];
 
     if (![aBinding isEqual:@"someListOfExceptedBindings(notAcceptedBindings)"])
+        [self _establishTableViewBindingsToObject:anObject keyPath:aKeyPath];
+}
+
+/*
+    Binds the table view to the array controller this column is bound to.
+    Note that anObject might not be the array controller. E.g. the keypath could be something like
+    somePathTo.anArrayController.arrangedObjects.aKey. Cocoa doesn't support this but it is consistent
+    and it makes sense.
+*/
+- (void)_establishTableViewBindingsToObject:(id)anObject keyPath:(CPString)aKeyPath
+{
+    var acIndex = aKeyPath.lastIndexOf("arrangedObjects."),
+        arrayController = anObject;
+
+    if (acIndex > 1)
     {
-        // Bind the table to the array controller this column is bound to.
-        // Note that anObject might not be the array controller. E.g. the keypath could be something like
-        // somePathTo.anArrayController.arrangedObjects.aKey. Cocoa doesn't support this but it is consistent
-        // and it makes sense.
-        var acIndex = aKeyPath.lastIndexOf("arrangedObjects."),
-            arrayController = anObject;
+        var firstPart = aKeyPath.substring(0, acIndex - 1);
+        arrayController = [anObject valueForKeyPath:firstPart];
+    }
 
-        if (acIndex > 1)
-        {
-            var firstPart = aKeyPath.substring(0, acIndex - 1);
-            arrayController = [anObject valueForKeyPath:firstPart];
-        }
+    [[self tableView] _establishBindingsIfUnbound:arrayController];
+}
 
-        [[self tableView] _establishBindingsIfUnbound:arrayController];
+/*
+    Binds the table view that the column was added to, if the column was bound before.
+
+    2026-12-22: A column bound the table view only at the moment it was bound itself, when it did
+    not belong to one yet, so the table view would have had no rows.
+*/
+- (void)_establishTableViewBindings
+{
+    var bindings = [CPBinder allBindingsForObject:self],
+        names = [bindings allKeys];
+
+    for (var i = 0, count = [names count]; i < count; i++)
+    {
+        var info = [bindings objectForKey:names[i]]._info,
+            keyPath = [info objectForKey:CPObservedKeyPathKey];
+
+        if (keyPath && keyPath.indexOf("arrangedObjects.") !== CPNotFound)
+            [self _establishTableViewBindingsToObject:[info objectForKey:CPObservedObjectKey] keyPath:keyPath];
     }
 }
 
@@ -739,9 +775,17 @@ CPTableColumnUserResizingMask   = 1 << 1;
 */
 - (void)_reverseSetDataView:(CPView)aDataView forRow:(unsigned)aRow
 {
+    [self _reverseSetValue:[aDataView valueForKey:@"objectValue"] ofDataView:aDataView forRow:aRow];
+}
+
+/*
+    Sets aValue, which was edited in aDataView, through the bindings of the column.
+*/
+- (void)_reverseSetValue:(id)aValue ofDataView:(CPView)aDataView forRow:(unsigned)aRow
+{
     var bindingsDictionary = [CPBinder allBindingsForObject:self],
         keys = [bindingsDictionary allKeys],
-        newValue = [aDataView valueForKey:@"objectValue"];
+        newValue = aValue;
 
     for (var i = 0, count = [keys count]; i < count; i++)
     {

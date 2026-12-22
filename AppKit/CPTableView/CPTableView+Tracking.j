@@ -50,6 +50,9 @@
     _clickedRow = row;
     _clickedColumn = [self columnAtPoint:aPoint];
 
+    // A click edits a cell only if its row was selected, alone, before the press.
+    _pressedRowWasOnlySelection = row >= 0 && [_selectedRowIndexes count] === 1 && [self isRowSelected:row];
+
     // If the user clicks outside a row then deselect everything.
     if (row < 0 && _allowsEmptySelection)
     {
@@ -224,11 +227,7 @@
 {
     _isSelectingSession = NO;
 
-    var CLICK_TIME_DELTA = 1000,
-        columnIndex = -1,
-        column,
-        rowIndex,
-        shouldEdit = YES;
+    var rowIndex;
 
     _clickedRow = [self rowAtPoint:aPoint];
     _clickedColumn = [self columnAtPoint:aPoint];
@@ -250,44 +249,60 @@
         }
     }
 
-    // Accept either tableView:setObjectValue:forTableColumn:row: delegate method, or a binding.
-    if (!_isViewBased && mouseIsUp
-        && !_trackingPointMovedOutOfClickSlop
-        && ([[CPApp currentEvent] clickCount] > 1)
-        && ([self _dataSourceRespondsToSetObjectValueForTableColumnRow]
-            || [self infoForBinding:@"content"]))
-    {
-        columnIndex = _clickedColumn;
+    /*
+        2026-12-22: Problem: in a table view with a double action, a double-click on an editable
+        cell started an edit, and the action was not sent. Cause: the edit was tried first. Apple
+        documents that the double action takes the double-click, and that a click on the text of
+        the only selected row edits it. Without a double action, a double-click edits.
+    */
+    var event = [CPApp currentEvent],
+        clickCount = [event clickCount];
 
-        if (columnIndex !== -1)
-        {
-            column = _tableColumns[columnIndex];
-
-            if ([column isEditable])
-            {
-                rowIndex = [self rowAtPoint:aPoint];
-
-                if (rowIndex !== -1)
-                {
-                    if ([self _sendDelegateShouldEditTableColumn:column row:rowIndex])
-                    {
-                        [self editColumn:columnIndex row:rowIndex withEvent:[CPApp currentEvent] select:YES];
-                        return;
-                    }
-                }
-            }
-        }
-
-    } //end of editing conditional
-
-    //double click actions
-    if ([[CPApp currentEvent] clickCount] === 2 && _doubleAction)
+    if (clickCount === 2 && _doubleAction)
     {
         var target = _doubleClickTarget || _target,
             argument = [self infoForBinding:@"doubleClickArgument"] ? _doubleClickArgument : self;
 
         [CPApp sendAction:_doubleAction to:target from:argument];
+
+        return;
     }
+
+    if (mouseIsUp && !_isViewBased && !_trackingPointMovedOutOfClickSlop && _clickedRow !== -1 && _clickedColumn !== -1)
+        [self _editClickedColumn:_clickedColumn row:_clickedRow withEvent:event];
+}
+
+/*
+    Edits the cell that anEvent, the end of a click or a double-click, is in, if the click asks
+    for it and the user can edit the cell.
+*/
+- (void)_editClickedColumn:(CPInteger)aColumn row:(CPInteger)aRow withEvent:(CPEvent)anEvent
+{
+    var clickCount = [anEvent clickCount];
+
+    if (clickCount === 2)
+    {
+        if ([self _userCanEditColumn:aColumn row:aRow])
+            [self editColumn:aColumn row:aRow withEvent:anEvent select:YES];
+
+        return;
+    }
+
+    var modifierFlags = [self mouseDownFlags] | [anEvent modifierFlags],
+        dataView = [self _loadedDataViewAtColumn:aColumn row:aRow];
+
+    if (clickCount !== 1 ||
+        !_pressedRowWasOnlySelection ||
+        !_startTrackingPoint || // A drag has begun and clears it.
+        (modifierFlags & (CPShiftKeyMask | CPControlKeyMask | CPAlternateKeyMask | CPCommandKeyMask)) ||
+        [self rowAtPoint:_startTrackingPoint] !== aRow ||
+        ![self _editsTextOfDataView:dataView])
+    {
+        return;
+    }
+
+    if ([[dataView cell] hitTestForEvent:anEvent inRect:[dataView bounds] ofView:dataView] & CPCellHitEditableTextArea)
+        [self _editColumnAfterClick:aColumn row:aRow];
 }
 
 /*

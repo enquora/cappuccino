@@ -51,6 +51,10 @@
     if (([columns firstIndex] != CPNotFound && [columns firstIndex] < 0) || [columns lastIndex] >= [self numberOfColumns] || (!shouldExtendSelection && [columns isEqualToIndexSet:_selectedColumnIndexes]) || (shouldExtendSelection && [columns count] === 0))
         return;
 
+    /* The edited row will not stay selected; see -_setSelectedRowIndexes:. */
+    [self _cancelPendingEdit];
+    [self _endEditingGracefully];
+
     // We deselect all rows when selecting columns.
     if ([_selectedRowIndexes count] > 0)
     {
@@ -80,6 +84,21 @@
 {
     if ([_selectedRowIndexes isEqualToIndexSet:rows])
         return;
+
+    [self _cancelPendingEdit];
+
+    /*
+        2026-12-22: Apple documents that editing ends if a call leaves the edited row deselected
+        or several rows selected, and that the value is applied if it is valid. Storing the value
+        can itself change the selection, for example in an array controller.
+    */
+    if (_editingSession && ([rows count] !== 1 || ![rows containsIndex:_editingRow]))
+    {
+        [self _endEditingGracefully];
+
+        if ([_selectedRowIndexes isEqualToIndexSet:rows])
+            return;
+    }
 
     var previousSelectedIndexes = _selectedRowIndexes;
 

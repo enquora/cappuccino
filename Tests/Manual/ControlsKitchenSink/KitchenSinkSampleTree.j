@@ -55,11 +55,20 @@ function KitchenSinkSampleTree()
                 node(@"TextEdit")
             ]),
             node(@"Library", [
-                node(@"Fonts"),
-                node(@"Frameworks")
+                node(@"Fonts", [
+                    node(@"Courier.ttf"),
+                    node(@"Helvetica.ttf")
+                ]),
+                node(@"Frameworks", [
+                    node(@"AppKit.framework"),
+                    node(@"Foundation.framework")
+                ]),
+                node(@"Read Me.txt")
             ]),
             node(@"Users", [
-                node(@"Guest"),
+                node(@"Guest", [
+                    node(@"Welcome.txt")
+                ]),
                 node(@"Admin", [
                     node(@"Documents", [
                         node(@"Notes.txt"),

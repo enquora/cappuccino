@@ -53,6 +53,8 @@
     else
         _dirtyTableColumnRangeIndex = MIN([self _numberOfColumns] - 1, _dirtyTableColumnRangeIndex);
 
+    [aTableColumn _establishTableViewBindings];
+
     if ([[self sortDescriptors] count] > 0)
     {
         var mainSortDescriptor = [[self sortDescriptors] objectAtIndex:0];
@@ -81,6 +83,9 @@
 
     if (index === CPNotFound)
         return;
+
+    /* The reload below would lose the text of a cell that is being edited. */
+    [self _endEditingGracefully];
 
     /*
         The load removes the column, at the end of this method. Until then the table view keeps a
@@ -151,6 +156,10 @@
 
     [_tableColumns removeObjectAtIndex:fromIndex];
     [_tableColumns insertObject:tableColumn atIndex:toIndex];
+
+    /* The view of an edited cell moves with its column, and the edit goes on in it. */
+    if (_editingSession)
+        _editingColumn = [_tableColumns indexOfObjectIdenticalTo:_editingSession.tableColumn];
 
     [[self headerView] setNeedsLayout];
     [[self headerView] setNeedsDisplay:YES];
@@ -401,6 +410,10 @@
     var oldNumberOfRows = _numberOfRows;
 
     _numberOfRows = [self _numberOfRows];
+
+    /* A row that no longer exists cannot be edited, and has no place for the text. */
+    if (_editingSession && !_editingSession.isEnding && !_editingSession.staysThroughReload && _editingRow >= _numberOfRows)
+        [self _abortEditingReloadingValue:NO];
 
     _cachedRowHeights = [];
 

@@ -747,6 +747,150 @@
     editor._isInputFocused = NO;
 }
 
+// MARK: - The kind of input element
+
+/*
+    A browser offers to fill in an <input>, and never offers passwords for a <textarea>.
+*/
+- (void)testTextExcludedFromAutoFillIsEditedInATextarea
+{
+    [self assert:@"input" equals:[editor _inputElementTagName]];
+
+    [delegate setExcludesText:YES];
+
+    [self assert:@"textarea" equals:[editor _inputElementTagName]];
+
+    [editor setDelegate:nil];
+
+    [self assert:@"input" equals:[editor _inputElementTagName] message:@"the next control decides for itself"];
+}
+
+- (void)testWrappedTextIsEditedInATextarea
+{
+    [editor _setWrapsLines:YES];
+
+    [self assert:@"textarea" equals:[editor _inputElementTagName]];
+}
+
+- (void)testAnInputElementOfTheOtherKindIsReplaced
+{
+    var tagNames = [];
+
+    editor._DOMElement = {
+        ownerDocument: {
+            createElement: function(aTagName)
+            {
+                tagNames.push(aTagName);
+
+                return {
+                    nodeName: aTagName.toUpperCase(),
+                    style: {},
+                    addEventListener: function() {},
+                    blur: function() {}
+                };
+            }
+        }
+    };
+
+    var input = [editor _inputElement];
+
+    [self assert:input same:[editor _inputElement]];
+    [self assert:@"text" equals:input.type];
+
+    [delegate setExcludesText:YES];
+
+    var textarea = [editor _inputElement];
+
+    [self assert:[@"input", @"textarea"] equals:tagNames];
+    [self assertTrue:textarea.type === undefined message:@"a <textarea> has no type to set"];
+
+    editor._DOMInputElement = nil;
+}
+
+/*
+    Changes the text of the input element as the browser does, and returns the element.
+*/
+- (JSObject)changeTextTo:(CPString)aString insertionPoint:(CPInteger)anIndex inputType:(CPString)anInputType data:(CPString)someData
+{
+    var element = [self installInputElement],
+        event = { inputType: anInputType, data: someData, isComposing: false, preventDefault: function() {} };
+
+    [editor _inputElementWillChange:event];
+
+    element.value = aString;
+    element.selectionStart = anIndex;
+    element.selectionEnd = anIndex;
+
+    [editor _inputElementDidChange:event];
+
+    return element;
+}
+
+/*
+    An <input> drops the line breaks of a pasted text itself. A <textarea> keeps them.
+*/
+- (void)testALineBreakPastedInTheBrowserIsLostInOneLine
+{
+    [editor setString:@"ab"];
+    [editor setSelectedRange:CPMakeRange(1, 0)];
+
+    var element = [self changeTextTo:@"aone\ntwo\nb" insertionPoint:9 inputType:@"insertFromPaste" data:nil];
+
+    [self assert:@"aonetwob" equals:[editor string]];
+    [self assert:@"aonetwob" equals:element.value];
+    [self assertTrue:CPEqualRanges(CPMakeRange(7, 0), [editor selectedRange])];
+    [self assert:@"onetwo" equals:[delegate lastReplacementString] message:@"the delegate judges what is inserted"];
+    [self assert:@"textDidChange:" equals:[[delegate messages] lastObject]];
+
+    editor._DOMInputElement = nil;
+    editor._isInputFocused = NO;
+}
+
+- (void)testPastingOnlyALineBreakChangesNothingInOneLine
+{
+    [editor setString:@"ab"];
+    [editor setSelectedRange:CPMakeRange(1, 0)];
+
+    var element = [self changeTextTo:@"a\nb" insertionPoint:2 inputType:@"insertFromPaste" data:nil];
+
+    [self assert:@"ab" equals:[editor string]];
+    [self assert:@"ab" equals:element.value];
+    [self assertTrue:CPEqualRanges(CPMakeRange(1, 0), [editor selectedRange])];
+    [self assertFalse:[[delegate messages] containsObject:@"textDidChange:"]];
+
+    editor._DOMInputElement = nil;
+    editor._isInputFocused = NO;
+}
+
+- (void)testALineBreakPastedInTheBrowserStaysInWrappedText
+{
+    [editor _setWrapsLines:YES];
+    [editor setString:@"ab"];
+    [editor setSelectedRange:CPMakeRange(1, 0)];
+    [self changeTextTo:@"aone\ntwob" insertionPoint:8 inputType:@"insertFromPaste" data:nil];
+
+    [self assert:@"aone\ntwob" equals:[editor string]];
+
+    editor._DOMInputElement = nil;
+    editor._isInputFocused = NO;
+}
+
+- (void)testTypingAndDeletingKeepTheLineBreaksOfTheText
+{
+    [editor setString:@"one\ntwo"];
+    [editor setSelectedRange:CPMakeRange(7, 0)];
+    [self changeTextTo:@"one\ntwos" insertionPoint:8 inputType:@"insertText" data:@"s"];
+
+    [self assert:@"one\ntwos" equals:[editor string]];
+
+    [self changeTextTo:@"one\ntwo" insertionPoint:7 inputType:@"deleteContentBackward" data:nil];
+
+    [self assert:@"one\ntwo" equals:[editor string]];
+
+    editor._DOMInputElement = nil;
+    editor._isInputFocused = NO;
+}
+
 // MARK: - Losing the browser's focus
 
 - (void)testTheDoneKeyOfAMobileKeyboardEndsEditing
@@ -906,6 +1050,7 @@
     CPString    _refusedReplacement @accessors(setter=setRefusedReplacement:);
     CPRange     _lastChangeRange @accessors(readonly, property=lastChangeRange);
     CPString    _lastReplacementString @accessors(readonly, property=lastReplacementString);
+    BOOL        _excludesText @accessors(setter=setExcludesText:);
 }
 
 - (id)init
@@ -927,6 +1072,11 @@
     _messages = [];
     _lastNotificationObject = nil;
     _lastTextMovement = nil;
+}
+
+- (BOOL)_excludesTextFromAutoFill
+{
+    return !!_excludesText;
 }
 
 - (BOOL)textShouldBeginEditing:(CPText)aTextObject

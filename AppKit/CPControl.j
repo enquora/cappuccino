@@ -132,6 +132,12 @@ CPControlTextDidEndEditingNotification      = "CPControlTextDidEndEditingNotific
 
 var CPControlBlackColor = [CPColor blackColor];
 
+/* The last text that a formatter rejected, and the delegate's answer to it. */
+var CPControlLastValidationFailureEvent     = nil,
+    CPControlLastValidationFailureString    = nil,
+    CPControlLastValidationFailureControl   = nil,
+    CPControlLastValidationFailureResult    = NO;
+
 /*!
     @ingroup appkit
     @class CPControl
@@ -820,6 +826,228 @@ var CPControlBlackColor = [CPColor blackColor];
     if (editor && [editor string] !== [self stringValue])
         [self setStringValue:[editor string]];
 }
+
+// MARK: Field editor delegate
+
+/*
+    A control that edits text is the delegate of the field editor. It passes
+    the editor's questions on to its own delegate, judges the text with the
+    formatter, and turns the editor's notifications into the control
+    notifications. The methods below do this for every such control.
+
+    2026-12-22: They were CPTextField's. A table view is the field editor's
+    delegate too while it edits a cell, as in canonical AppKit, and asks
+    its delegate the same questions.
+*/
+
+/*
+    Returns the object that the control asks about editing: its delegate, if
+    it has one.
+*/
+- (id)_editingDelegate
+{
+    return [self respondsToSelector:@selector(delegate)] ? [self delegate] : nil;
+}
+
+/*
+    Returns the formatter that judges the text being edited.
+*/
+- (CPFormatter)_editingFormatter
+{
+    return [self formatter];
+}
+
+/*
+    Returns YES if aNotification comes from the field editor that is
+    editing the control.
+*/
+- (BOOL)_isNotificationFromCurrentEditor:(CPNotification)aNotification
+{
+    var object = [aNotification object];
+
+    return !!object && object !== self && object === [self currentEditor];
+}
+
+/*
+    Returns YES if the delegate lets the field editor begin to change the
+    text (control:textShouldBeginEditing:).
+*/
+- (BOOL)_delegateAllowsFieldEditorToBeginEditing:(CPText)aFieldEditor
+{
+    var delegate = [self _editingDelegate];
+
+    if ([delegate respondsToSelector:@selector(control:textShouldBeginEditing:)])
+        return [delegate control:self textShouldBeginEditing:aFieldEditor];
+
+    return YES;
+}
+
+/*
+    Returns YES if editing may end with the field editor's text. A string
+    the formatter rejects ends editing only if the delegate accepts it
+    (control:didFailToFormatString:errorDescription:). The delegate is then
+    asked with control:textShouldEndEditing:, and, with the formatter's
+    object or the text, with control:isValidObject:.
+
+    2026-12-21: control:isValidObject: is not asked about a string the
+    formatter rejected and the delegate accepted: there is no object to
+    judge.
+*/
+- (BOOL)_allowsFieldEditorToEndEditing:(CPText)aFieldEditor
+{
+    var delegate = [self _editingDelegate],
+        string = [aFieldEditor string],
+        formatter = [self _editingFormatter],
+        object = string,
+        hasObject = YES;
+
+    if (formatter)
+    {
+        var value = nil,
+            error = @"";
+
+        if ([formatter getObjectValue:@ref(value) forString:string errorDescription:@ref(error)])
+            object = value;
+        else if (![self _delegateAcceptsString:string thatFailedToFormat:error])
+            return NO;
+        else
+            hasObject = NO;
+    }
+
+    if ([delegate respondsToSelector:@selector(control:textShouldEndEditing:)] && ![delegate control:self textShouldEndEditing:aFieldEditor])
+        return NO;
+
+    if (hasObject && [delegate respondsToSelector:@selector(control:isValidObject:)] && ![delegate control:self isValidObject:object])
+        return NO;
+
+    return YES;
+}
+
+/*
+    Returns the delegate's answer to control:didFailToFormatString:errorDescription:
+    for aString, which the formatter rejected with anError, or NO if the
+    delegate does not implement it. The delegate is asked once per event
+    for the same string: a press that changes the first responder can ask
+    the control to resign more than once, and the delegate must not be asked
+    twice, for example to show an alert twice.
+*/
+- (BOOL)_delegateAcceptsString:(CPString)aString thatFailedToFormat:(CPString)anError
+{
+    var delegate = [self _editingDelegate];
+
+    if (![delegate respondsToSelector:@selector(control:didFailToFormatString:errorDescription:)])
+        return NO;
+
+    var currentEvent = [CPApp currentEvent];
+
+    if (currentEvent &&
+        CPControlLastValidationFailureControl === self &&
+        CPControlLastValidationFailureString === aString &&
+        CPControlLastValidationFailureEvent === currentEvent)
+    {
+        return CPControlLastValidationFailureResult;
+    }
+
+    var accepts = [delegate control:self didFailToFormatString:aString errorDescription:anError];
+
+    CPControlLastValidationFailureControl = self;
+    CPControlLastValidationFailureString = aString;
+    CPControlLastValidationFailureEvent = currentEvent;
+    CPControlLastValidationFailureResult = accepts;
+
+    return accepts;
+}
+
+/*
+    Returns YES if the formatter accepts the text as it would be with
+    aString in place of the characters in aRange. When the formatter refuses
+    and gives a text of its own, that text takes the place of the change.
+    The delegate is told of a refusal with
+    control:didFailToValidatePartialString:errorDescription:.
+*/
+- (BOOL)_allowsFieldEditor:(CPText)aFieldEditor toChangeTextInRange:(CPRange)aRange replacementString:(CPString)aString
+{
+    var formatter = [self _editingFormatter];
+
+    if (!formatter)
+        return YES;
+
+    var string = [aFieldEditor string],
+        proposedString = string.substring(0, aRange.location) + aString + string.substring(CPMaxRange(aRange)),
+        partialString = proposedString,
+        selectedRange = CPMakeRange(aRange.location + aString.length, 0),
+        error = nil;
+
+    if ([formatter isPartialStringValid:@ref(partialString) proposedSelectedRange:@ref(selectedRange) originalString:string originalSelectedRange:aRange errorDescription:@ref(error)])
+        return YES;
+
+    /* No text, the proposed text or the text as it was means a plain refusal. */
+    var isReplaced = partialString !== nil && partialString !== undefined && partialString !== proposedString && partialString !== string;
+
+    if (isReplaced)
+    {
+        if ([aFieldEditor respondsToSelector:@selector(_setTypedString:selectedRange:)])
+            [aFieldEditor _setTypedString:partialString selectedRange:selectedRange];
+        else
+        {
+            /* A field editor that the window's delegate supplies. */
+            [aFieldEditor setString:partialString];
+            [aFieldEditor setSelectedRange:selectedRange];
+        }
+    }
+
+    var delegate = [self _editingDelegate];
+
+    if ([delegate respondsToSelector:@selector(control:didFailToValidatePartialString:errorDescription:)])
+        [delegate control:self didFailToValidatePartialString:proposedString errorDescription:error];
+
+    return NO;
+}
+
+/*
+    Offers a command of the field editor to the delegate, with
+    control:textView:doCommandBySelector:. Returns YES if the delegate
+    handled it.
+*/
+- (BOOL)_delegateHandlesCommand:(SEL)aSelector ofFieldEditor:(CPText)aFieldEditor
+{
+    var delegate = [self _editingDelegate];
+
+    if ([delegate respondsToSelector:@selector(control:textView:doCommandBySelector:)])
+        return !![delegate control:self textView:aFieldEditor doCommandBySelector:aSelector];
+
+    return NO;
+}
+
+/*
+    Sends the control notification aName for the field editor to the
+    delegate and posts it. The user info names the field editor
+    ("CPFieldEditor"), and the text movement ("CPTextMovement") when there
+    is one.
+*/
+- (void)_sendControlTextNotificationNamed:(CPString)aName fieldEditor:(CPText)aFieldEditor movement:(id)aMovement
+{
+    var userInfo = [CPMutableDictionary dictionary];
+
+    [userInfo setObject:aFieldEditor forKey:@"CPFieldEditor"];
+
+    if (aMovement !== nil && aMovement !== undefined)
+        [userInfo setObject:aMovement forKey:@"CPTextMovement"];
+
+    var notification = [CPNotification notificationWithName:aName object:self userInfo:userInfo],
+        delegate = [self _editingDelegate];
+
+    if (aName === CPControlTextDidBeginEditingNotification && [delegate respondsToSelector:@selector(controlTextDidBeginEditing:)])
+        [delegate controlTextDidBeginEditing:notification];
+    else if (aName === CPControlTextDidChangeNotification && [delegate respondsToSelector:@selector(controlTextDidChange:)])
+        [delegate controlTextDidChange:notification];
+    else if (aName === CPControlTextDidEndEditingNotification && [delegate respondsToSelector:@selector(controlTextDidEndEditing:)])
+        [delegate controlTextDidEndEditing:notification];
+
+    [[CPNotificationCenter defaultCenter] postNotification:notification];
+}
+
+// MARK: Text notifications
 
 - (void)textDidBeginEditing:(CPNotification)note
 {

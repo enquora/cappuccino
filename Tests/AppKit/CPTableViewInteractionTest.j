@@ -645,7 +645,7 @@ var InteractionDragType = @"InteractionDragType";
     var fieldEditor = [theWindow firstResponder];
 
     [self assertTrue:[fieldEditor isKindOfClass:[CPText class]] && [fieldEditor isFieldEditor]];
-    [self assertTrue:[[fieldEditor delegate] isKindOfClass:[CPTextField class]]];
+    [self assert:tableView same:[fieldEditor delegate]];
     [self assert:@"One" equals:[fieldEditor string]];
 }
 

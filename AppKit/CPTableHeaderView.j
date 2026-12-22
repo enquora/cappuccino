@@ -465,7 +465,17 @@ var CPTableHeaderViewResizeZone = 3.0,
         if (CGRectContainsPoint([self headerRectOfColumn:_activeColumn], currentLocation))
         {
             if ([self _shouldDragTableColumn:columnIndex at:currentLocation])
-                [self _startDraggingTableColumn:columnIndex at:currentLocation];
+            {
+                /*
+                    2026-12-22: A drag takes the views of its column, and of each column it
+                    passes, out of the table view. A cell that is being edited must have ended
+                    before that. If it may not end, there is no drag.
+                */
+                if ([_tableView _endEditingIfAllowed])
+                    [self _startDraggingTableColumn:columnIndex at:currentLocation];
+                else
+                    _canDragColumn = NO;
+            }
             else
                 [self _setPressedColumn:_activeColumn];
         }

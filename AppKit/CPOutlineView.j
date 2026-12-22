@@ -746,10 +746,11 @@ function SHOULD_SELECT_ITEM(anOutlineView, anItem)
     {
         [self _noteItemWillExpand:anItem];
 
-        var previousRowCount = [self numberOfRows];
+        var previousRowCount = [self numberOfRows],
+            editedItem = _editingSession ? [self itemAtRow:_editingRow] : nil;
 
         itemInfo.isExpanded = YES;
-        [self reloadItem:anItem reloadChildren:YES];
+        [self _reloadChildrenOfItem:anItem editedItem:editedItem];
         [self _noteItemDidExpand:anItem];
 
         // Shift selection indexes below so that the same items remain selected.
@@ -824,9 +825,24 @@ function SHOULD_SELECT_ITEM(anOutlineView, anItem)
     if (!itemInfo || !itemInfo.isExpanded)
         return;
 
+    /* An edit in a row that goes away ends. Its value is stored while the row still exists. */
+    if (_editingSession && [self _isItem:[self itemAtRow:_editingRow] insideItem:anItem])
+    {
+        [self _endEditingGracefully];
+
+        /* The data source can have reloaded the outline view as it stored the value. */
+        collapseTopIndex = [self rowForItem:anItem];
+        itemInfo = _itemInfosForItems[[anItem UID]];
+
+        if (collapseTopIndex === CPNotFound || !itemInfo || !itemInfo.isExpanded)
+            return;
+    }
+
     _coalesceSelectionNotificationState = CPOutlineViewCoalesceSelectionNotificationStateOn;
 
     [self _noteItemWillCollapse:anItem];
+
+    var editedItem = _editingSession ? [self itemAtRow:_editingRow] : nil;
 
     var topLevel = [self levelForRow:collapseTopIndex],
         collapseEndIndex = collapseTopIndex;
@@ -852,6 +868,11 @@ function SHOULD_SELECT_ITEM(anOutlineView, anItem)
         {
             [self _noteSelectionIsChanging];
             [selection shiftIndexesStartingAtIndex:collapseEndIndex + 1 by:-collapseRange.length];
+
+            /* The edited row moves up with the selection, which must go on to include it. */
+            if (_editingSession && _editingRow > collapseEndIndex)
+                _editingRow -= collapseRange.length;
+
             [self _setSelectedRowIndexes:selection];
         }
     }
@@ -865,7 +886,7 @@ function SHOULD_SELECT_ITEM(anOutlineView, anItem)
 
     // Collapse the model
     itemInfo.isExpanded = NO;
-    [self reloadItem:anItem reloadChildren:YES];
+    [self _reloadChildrenOfItem:anItem editedItem:editedItem];
     [self _noteItemDidCollapse:anItem];
 
     // Trigger Animation
@@ -880,6 +901,63 @@ function SHOULD_SELECT_ITEM(anOutlineView, anItem)
 
     if (r === CPOutlineViewCoalesceSelectionNotificationStateDid)
         [self _noteSelectionDidChange];
+}
+
+/*
+    Returns YES if anItem is a child of aParent, at any depth.
+*/
+- (BOOL)_isItem:(id)anItem insideItem:(id)aParent
+{
+    while (anItem && (anItem = [self parentForItem:anItem]))
+        if (anItem === aParent)
+            return YES;
+
+    return NO;
+}
+
+/*
+    Loads the rows below anItem again after it was expanded or collapsed. If editedItem is being
+    edited, the edit goes on, in the row the item has now.
+
+    2026-12-22: Problem: expanding or collapsing an item ended an edit in a row below it, and the
+    text went to the item that had moved into that row. Cause: the outline view loads all its rows
+    again, which took the edited view away, and only the number of the row was known. Apple
+    documents that the edit ends only if the edited item disappears: an edited cell that moves
+    keeps its field editor, and is scrolled to visible.
+*/
+- (void)_reloadChildrenOfItem:(id)anItem editedItem:(id)editedItem
+{
+    var session = _editingSession;
+
+    if (!session)
+        return [self reloadItem:anItem reloadChildren:YES];
+
+    session.staysThroughReload = YES;
+
+    try
+    {
+        [self reloadItem:anItem reloadChildren:YES];
+    }
+    finally
+    {
+        session.staysThroughReload = NO;
+    }
+
+    if (_editingSession !== session)
+        return;
+
+    var row = [self rowForItem:editedItem];
+
+    /* An item in a collapsed parent can still know the row it had. */
+    if (editedItem && row !== CPNotFound && [self itemAtRow:row] === editedItem)
+    {
+        _editingRow = row;
+        [self scrollRowToVisible:row];
+    }
+    else if (session.isEnding)
+        _editingRow = CPNotFound;
+    else
+        [self _abortEditingReloadingValue:NO];
 }
 
 /*

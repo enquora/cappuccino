@@ -141,6 +141,15 @@ var _CPSecureFieldEditorBullet = @"\u2022";
     return @"password";
 }
 
+/*
+    2026-12-22: Only an <input> hides what is typed, so a password is edited
+    in one whatever the delegate says about AutoFill.
+*/
+- (CPString)_inputElementTagName
+{
+    return @"input";
+}
+
 - (void)_updateInputElementStyle
 {
     [super _updateInputElementStyle];

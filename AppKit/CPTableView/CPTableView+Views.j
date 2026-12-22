@@ -44,6 +44,8 @@
 */
 - (void)load
 {
+    [self _endEditingIfCellLeavesView];
+
     /*
         The canvas of the drawing pass draws again when the rows, the columns or the exposed
         rect change. A load that changes none of them does not mark it.
@@ -212,6 +214,33 @@
         while (count--)
             [dataViews[count] removeFromSuperview];
     }
+
+    /* The edited cell found no place in the rows that were loaded. */
+    if (_editingSession && _editingSession.isDetached)
+        [self _endEditingGracefully];
+}
+
+/*
+    Ends the edit of a cell that is no longer on screen, or whose column is hidden, before the
+    table view takes the cell's view away.
+
+    2026-12-22: In canonical AppKit the field editor belongs to the table view and can stay with a
+    cell that has scrolled out of sight. Here it is in the view of the cell, which exists only
+    while the cell is on screen, so the value is stored when the cell leaves.
+*/
+- (void)_endEditingIfCellLeavesView
+{
+    if (!_editingSession || _editingSession.isEnding)
+        return;
+
+    var exposedRect = [self exposedRect];
+
+    if ([_editingSession.tableColumn isHidden] ||
+        !CPLocationInRange(_editingRow, [self _exposedRowsInRect:exposedRect]) ||
+        ![[self columnIndexesInRect:exposedRect] containsIndex:_editingColumn])
+    {
+        [self _endEditingGracefully];
+    }
 }
 
 /*!
@@ -223,7 +252,7 @@
         return;
 
     // If and edited view is about to be unloaded, cleanup its state before enqueuing.
-    if ([columnIndexes containsIndex:_editingColumn] && [rowIndexes containsIndex:_editingRow])
+    if (!_editingSession && [columnIndexes containsIndex:_editingColumn] && [rowIndexes containsIndex:_editingRow])
         [self _resignEditedView];
 
     var tableColumns = [_tableColumns objectsAtIndexes:columnIndexes];
@@ -234,6 +263,16 @@
             tableColumnUID = [tableColumn UID];
 
         delete (dataViewsForRows[tableColumnUID]);
+
+        /*
+            The view of a cell that is being edited stays in the table view, with its field
+            editor, until -_newDataViewForRow:tableColumn: gives it back to the cell.
+        */
+        if (_editingSession && dataView === _editingSession.dataView)
+        {
+            _editingSession.isDetached = YES;
+            return;
+        }
 
         [self _sendDelegateWillRemoveView:dataView forTableColumn:tableColumn row:row];
         [self _enqueueReusableDataView:dataView];
@@ -721,6 +760,13 @@
 
 - (void)_setObjectValueForTableColumn:(CPTableColumn)aTableColumn row:(CPInteger)aRow forView:(CPView)aDataView useCache:(BOOL)useCache
 {
+    /*
+        The cell that is being edited shows the text of its field editor. A new value for it, for
+        example when another row of a bound column changes, would abort the edit.
+    */
+    if (_editingSession && aDataView === _editingSession.dataView)
+        return;
+
     var providedByDataSource = NO;
 
     if (_implementedDataSourceMethods & CPTableViewDataSource_tableView_objectValueForTableColumn_row_)
@@ -778,6 +824,13 @@
 */
 - (CPView)_newDataViewForRow:(CPInteger)aRow tableColumn:(CPTableColumn)aTableColumn
 {
+    /* A cell that is being edited gets its own view back; see -_unloadDataViewsInRows:columns:. */
+    if (_editingSession && _editingSession.isDetached && aRow === _editingRow && aTableColumn === _editingSession.tableColumn)
+    {
+        _editingSession.isDetached = NO;
+        return _editingSession.dataView;
+    }
+
     var view = nil;
 
     if (_viewForTableColumnRowSelector)

@@ -40,6 +40,12 @@
     [self assert:@"CPEvent: type=15 loc={0, 0} time=500.5 flags=0x0 win=null winNum=2 ctxt=null subtype=5 data1=15 data2=25" equals:[anEvent description]];
 }
 
+- (void)testDoubleClickIntervalIsATimeInSeconds
+{
+    [self assertTrue:[CPEvent doubleClickInterval] > 0.0];
+    [self assertTrue:[CPEvent doubleClickInterval] <= 1.0];
+}
+
 - (void)testModifierFlags
 {
     [self assert:0 equals:[CPEvent modifierFlags] message:@"no modifier flags active in a newly started app"];

@@ -165,7 +165,9 @@ function _CPCellSendIfImplemented(anObject, aSelector, anArgument)
         leaves the current session alone; otherwise the cell would show its
         title under an editor that is still editing.
     */
-    var endsCurrentSession = !textObject || !_fieldEditor || textObject === _fieldEditor;
+    var endsCurrentSession = !textObject || !_fieldEditor || textObject === _fieldEditor,
+        editorView = [textObject superview],
+        editsElsewhere = !!_editingView && !!editorView && editorView !== _editingView;
 
     if (endsCurrentSession)
     {
@@ -186,9 +188,18 @@ function _CPCellSendIfImplemented(anObject, aSelector, anArgument)
         return;
 
     /*
+        2026-12-22: The window's controls share one field editor. While the
+        cell's session is ending, an observer can start an edit in another
+        control, which takes the editor. The editor then belongs to that
+        control's session, with its delegate and its text, and stays there.
+    */
+    if (endsCurrentSession && editsElsewhere)
+        return;
+
+    /*
         2026-12-08: Apple documents that the delegate removes the data from
-        the field editor. The cell also empties it, as GNUstep does, so that
-        a shared editor never shows the text of the last cell it edited.
+        the field editor. The cell also empties it, so that a shared editor
+        never shows the text of the last cell it edited.
     */
     _CPCellSendIfImplemented(textObject, @selector(setDelegate:), nil);
     [textObject setString:@""];
@@ -305,10 +316,14 @@ function _CPCellSendIfImplemented(anObject, aSelector, anArgument)
 /*
     Returns the field editor that edits the text of the cell in aView, or
     nil.
+
+    2026-12-22: An editor that has moved to another view edits another cell
+    by now, and its text is not the text of this cell. This happens while
+    the cell's session is ending; see -endEditing:.
 */
 - (CPText)_fieldEditorInView:(CPView)aView
 {
-    return _editingView === aView ? _fieldEditor : nil;
+    return _editingView === aView && [_fieldEditor superview] === aView ? _fieldEditor : nil;
 }
 
 /*

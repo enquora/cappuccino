@@ -274,6 +274,7 @@ var CPWindowActionMessageKeys = [
 
     BOOL                                _autorecalculatesKeyViewLoop;
     BOOL                                _keyViewLoopIsDirty;
+    CPSelectionDirection                _keyViewSelectionDirection;
 
     BOOL                                _sharesChromeWithPlatformWindow;
 
@@ -448,6 +449,7 @@ CPTexturedBackgroundWindowMask
         _defaultButtonEnabled = YES;
         _defaultButtonDisabledTemporarily = NO;
         _keyViewLoopIsDirty = NO;
+        _keyViewSelectionDirection = CPDirectSelection;
         _hasBecomeKeyWindow = NO;
 
         [self setShowsResizeIndicator:_styleMask & CPResizableWindowMask];
@@ -1962,13 +1964,21 @@ CPTexturedBackgroundWindowMask
     cell. Apple documents that this method asks the control's cell, and that
     a cell which returns an editor skips the delegate.
 
+    2026-12-22: A table view edits the cells of its data views, so a control
+    is asked for the cell that it edits.
+
     @param createFlag YES to make the window's field editor if it has none
     @param anObject the object that will edit with the field editor
     @return the field editor, or nil if there is none and createFlag is NO
 */
 - (CPText)fieldEditor:(BOOL)createFlag forObject:(id)anObject
 {
-    var cell = [anObject respondsToSelector:@selector(cell)] ? [anObject cell] : nil;
+    var cell = nil;
+
+    if ([anObject respondsToSelector:@selector(_editingCell)])
+        cell = [anObject _editingCell];
+    else if ([anObject respondsToSelector:@selector(cell)])
+        cell = [anObject cell];
 
     if ([cell respondsToSelector:@selector(fieldEditorForView:)])
     {
@@ -2021,8 +2031,14 @@ CPTexturedBackgroundWindowMask
     the movement CPOtherTextMovement, as a field editor that resigns does,
     so that the delegate reads every end of editing the same way. The
     notification is posted before the editor is emptied, so the delegate
-    can take the text. GNUstep's NSWindow shows the order: the window takes
-    first responder status, then the notification, then the clean-up.
+    can take the text.
+
+    2026-12-22: Problem: a control that started to edit when it heard of
+    the end lost its field editor again. Cause: controls share the editor,
+    and the clean-up took it from whichever control had it by then. An
+    editor that is the first responder again after the notification belongs
+    to a new session and is left alone. The editor posts the end itself, so
+    that it knows it is ending and does not ask its delegate meanwhile.
 
     2026-12-21: Apple's idiom for ending any editing in a window, whatever
     is edited, passes nil: [aWindow endEditingFor:nil]. It must therefore
@@ -2045,9 +2061,16 @@ CPTexturedBackgroundWindowMask
     _firstResponder = self;
 
     [center postNotificationName:_CPWindowDidChangeFirstResponderNotification object:self];
-    [center postNotificationName:CPTextDidEndEditingNotification
-                          object:editor
-                        userInfo:[CPDictionary dictionaryWithObject:CPOtherTextMovement forKey:@"CPTextMovement"]];
+
+    if ([editor respondsToSelector:@selector(_postDidEndEditingWithMovement:)])
+        [editor _postDidEndEditingWithMovement:CPOtherTextMovement];
+    else
+        [center postNotificationName:CPTextDidEndEditingNotification
+                              object:editor
+                            userInfo:[CPDictionary dictionaryWithObject:CPOtherTextMovement forKey:@"CPTextMovement"]];
+
+    if (_firstResponder === editor)
+        return;
 
     [editor removeFromSuperview];
 
@@ -2315,9 +2338,11 @@ CPTexturedBackgroundWindowMask
         case CPKeyDown:
             // Tab and Shift-Tab move to the next and previous key view, unless the first responder takes
             // them itself, as an editable text view does to insert a tab character or change a list
-            // item's level. Control-Tab always moves on, as in Cocoa.
+            // item's level. Control-Tab always moves on, as in Cocoa. The first responder is asked only
+            // about Tab: a table view asks its delegate before it answers.
             var modifierFlags = [anEvent modifierFlags],
-                firstResponderTakesTab = !(modifierFlags & CPControlKeyMask) && [[self firstResponder] _wantsTabKey];
+                isTab = [anEvent charactersIgnoringModifiers] === CPTabCharacter || [anEvent charactersIgnoringModifiers] === CPBackTabCharacter,
+                firstResponderTakesTab = isTab && !(modifierFlags & CPControlKeyMask) && [[self firstResponder] _wantsTabKey];
 
             if ([anEvent charactersIgnoringModifiers] === CPTabCharacter &&
                 !(modifierFlags & (CPAlternateKeyMask | CPCommandKeyMask)) &&
@@ -4293,6 +4318,38 @@ CPTexturedBackgroundWindowMask
     return _firstResponder;
 }
 
+/*!
+    Returns the direction in which the window is moving along the key view
+    loop: CPSelectingNext or CPSelectingPrevious while it makes the next or
+    the previous key view its first responder, and CPDirectSelection at any
+    other time. A view that becomes first responder can ask for it, for
+    example to choose the last of its parts rather than the first.
+*/
+- (CPSelectionDirection)keyViewSelectionDirection
+{
+    return _keyViewSelectionDirection;
+}
+
+/*
+    Makes aView, which was found along the key view loop in aDirection, the
+    first responder.
+*/
+- (void)_makeKeyViewFirstResponder:(CPView)aView direction:(CPSelectionDirection)aDirection
+{
+    var previousDirection = _keyViewSelectionDirection;
+
+    _keyViewSelectionDirection = aDirection;
+
+    try
+    {
+        [self makeFirstResponder:aView];
+    }
+    finally
+    {
+        _keyViewSelectionDirection = previousDirection;
+    }
+}
+
 - (void)selectNextKeyView:(id)sender
 {
     if (_keyViewLoopIsDirty)
@@ -4313,7 +4370,7 @@ CPTexturedBackgroundWindowMask
     }
 
     if (nextValidKeyView)
-        [self makeFirstResponder:nextValidKeyView];
+        [self _makeKeyViewFirstResponder:nextValidKeyView direction:CPSelectingNext];
 }
 
 - (void)selectPreviousKeyView:(id)sender
@@ -4336,7 +4393,7 @@ CPTexturedBackgroundWindowMask
     }
 
     if (previousValidKeyView)
-        [self makeFirstResponder:previousValidKeyView];
+        [self _makeKeyViewFirstResponder:previousValidKeyView direction:CPSelectingPrevious];
 }
 
 - (void)selectKeyViewFollowingView:(CPView)aView
@@ -4347,7 +4404,7 @@ CPTexturedBackgroundWindowMask
     var nextValidKeyView = [aView nextValidKeyView];
 
     if ([nextValidKeyView isKindOfClass:[CPView class]])
-        [self makeFirstResponder:nextValidKeyView];
+        [self _makeKeyViewFirstResponder:nextValidKeyView direction:CPSelectingNext];
 }
 
 - (void)selectKeyViewPrecedingView:(CPView)aView
@@ -4358,7 +4415,7 @@ CPTexturedBackgroundWindowMask
     var previousValidKeyView = [aView previousValidKeyView];
 
     if ([previousValidKeyView isKindOfClass:[CPView class]])
-        [self makeFirstResponder:previousValidKeyView];
+        [self _makeKeyViewFirstResponder:previousValidKeyView direction:CPSelectingPrevious];
 }
 
 /*!

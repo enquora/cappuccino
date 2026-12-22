@@ -288,6 +288,14 @@ CPTableViewFirstColumnOnlyAutoresizingStyle = 5;
     CPInteger                   _editingRow;
     CPInteger                   _editingColumn;
 
+    /*
+        The edit that is going on in a text cell, and the edit that a click asked for; see
+        CPTableView+Editing.j. Each is nil when there is none.
+    */
+    Object                      _editingSession;
+    Object                      _pendingEdit;
+    BOOL                        _pressedRowWasOnlySelection;
+
     SEL                         _doubleAction;
     id                          _doubleClickTarget @accessors(property=doubleClickTarget);
     id                          _doubleClickArgument @accessors(property=doubleClickArgument);
@@ -484,6 +492,9 @@ CPTableViewFirstColumnOnlyAutoresizingStyle = 5;
 
     _editingRow = CPNotFound;
     _editingColumn = CPNotFound;
+    _editingSession = nil;
+    _pendingEdit = nil;
+    _pressedRowWasOnlySelection = NO;
 
 /*      //gradients for the source list when CPTableView is NOT first responder or the window is NOT key
     // FIX ME: we need to actually implement this.
@@ -687,7 +698,8 @@ NOT YET IMPLEMENTED
 
 //Loading Data
 /*!
-    Reloads the data for visible data views.
+    Reloads the data for visible data views. If a cell is being edited, the text typed so far is
+    lost. To keep it, end the edit first: [[tableView window] endEditingFor:tableView].
 */
 - (void)reloadData
 {
@@ -695,13 +707,29 @@ NOT YET IMPLEMENTED
 }
 
 /*!
-    Reloads the data for only the specified rows and columns.
+    Reloads the data for only the specified rows and columns. If one of these cells is being
+    edited, the text typed so far is lost; an edit in another cell goes on.
     @param rowIndexes The indexes of the rows to update.
     @param columnIndexes The indexes of the columns to update.
 */
 - (void)reloadDataForRowIndexes:(CPIndexSet)rowIndexes columnIndexes:(CPIndexSet)columnIndexes
 {
-    [self reloadData];
+    var session = _editingSession;
+
+    if (!session || ([rowIndexes containsIndex:_editingRow] && [columnIndexes containsIndex:_editingColumn]))
+        return [self reloadData];
+
+    /* The table view reloads every cell. The edited one is not among those to reload. */
+    session.staysThroughReload = YES;
+
+    try
+    {
+        [self reloadData];
+    }
+    finally
+    {
+        session.staysThroughReload = NO;
+    }
 }
 
 // Reloads the data, not the views
@@ -716,6 +744,16 @@ NOT YET IMPLEMENTED
 
 - (void)_setupReload
 {
+    /*
+        2026-12-22: Apple documents that a reload during an edit loses the changes. The value is
+        not read again here: the row may no longer exist, and the reload does it. An edit that is
+        ending goes on: a data source that stores its value can reload the table view.
+    */
+    [self _cancelPendingEdit];
+
+    if (_editingSession && !_editingSession.isEnding && !_editingSession.staysThroughReload)
+        [self _abortEditingReloadingValue:NO];
+
     _reloadAllRows = YES;
     _objectValues = { };
     _cachedRowHeights = [];
@@ -746,10 +784,12 @@ NOT YET IMPLEMENTED
 
 //Target-action Behavior
 /*!
-    Sets the message sent to the target when the user double-clicks an
-    uneditable cell or a column header to a given selector.
+    Sets the message sent to the target when the user double-clicks a cell or
+    a column header to a given selector. A double-click then does not start
+    an edit; a click on the text of the only selected row still does.
+    Without a double action, a double-click edits an editable cell.
     @param aSelector The message the receiver sends to its target when the user
-    double-clicks an uneditable cell or a column header.
+    double-clicks a cell or a column header.
 */
 - (void)setDoubleAction:(SEL)anAction
 {
@@ -1756,6 +1796,14 @@ Your delegate can implement this method to avoid subclassing the tableview to ad
 */
 - (void)_didClickTableColumn:(CPInteger)clickedColumn modifierFlags:(unsigned)modifierFlags
 {
+    /*
+        2026-12-22: Sorting reloads the table view, which would lose the text being edited, and
+        would store it in another row if the rows moved first. The edit ends before that. If it
+        may not end, the click does nothing.
+    */
+    if (![self _endEditingIfAllowed])
+        return;
+
     [self _changeSortDescriptorsForClickOnColumn:clickedColumn];
 
     if (_allowsColumnSelection)

@@ -39,6 +39,7 @@
 @global CPNewlineCharacter
 @global CPCarriageReturnCharacter
 @global CPEnterCharacter
+@global document
 
 @typedef DOMEvent
 @typedef CPEventType
@@ -47,7 +48,8 @@
 var _CPEventPeriodicEventPeriod         = 0,
     _CPEventPeriodicEventTimer          = nil,
     _CPEventUpperCaseRegex              = new RegExp("[A-Z]"),
-    _CPEventStartupMilliseconds         = new Date().getTime();
+    _CPEventStartupMilliseconds         = new Date().getTime(),
+    _CPEventDoubleClickInterval         = (typeof document != "undefined" && document.addEventListener) ? 0.55 : 1.0;
 
 /*!
     @ingroup appkit
@@ -95,6 +97,19 @@ var _CPEventPeriodicEventPeriod         = 0,
 + (CPTimeInterval)currentTimestamp
 {
     return (new Date().getTime() - _CPEventStartupMilliseconds) / 1000;
+}
+
+/*!
+    Returns the time in seconds within which a second click must follow the
+    first to count as a double-click.
+
+    2026-12-22: A browser does not tell the user's setting for it, so this
+    is a fixed time. The platform window counts the clicks of a pointer with
+    it.
+*/
++ (CPTimeInterval)doubleClickInterval
+{
+    return _CPEventDoubleClickInterval;
 }
 
 /*!

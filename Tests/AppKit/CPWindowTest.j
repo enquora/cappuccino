@@ -411,6 +411,41 @@
     [self assert:target same:[[self window] firstResponder]];
 }
 
+/*
+    A view asks for the direction while it becomes first responder, for
+    example to choose the last of its parts rather than the first.
+*/
+- (void)testTheKeyViewSelectionDirectionTellsHowAViewBecameFirstResponder
+{
+    var first = [[CPWindowTestPassingResponderView alloc] initWithFrame:CGRectMake(0.0, 0.0, 10.0, 10.0)],
+        second = [[CPWindowTestPassingResponderView alloc] initWithFrame:CGRectMake(0.0, 20.0, 10.0, 10.0)];
+
+    [[self window] setAutorecalculatesKeyViewLoop:NO];
+    [[[self window] contentView] addSubview:first];
+    [[[self window] contentView] addSubview:second];
+    [first setNextKeyView:second];
+    [second setNextKeyView:first];
+
+    [[self window] makeFirstResponder:first];
+    [self assert:CPDirectSelection equals:[first directionWhileBecoming]];
+
+    [[self window] selectNextKeyView:nil];
+    [self assert:second same:[[self window] firstResponder]];
+    [self assert:CPSelectingNext equals:[second directionWhileBecoming]];
+
+    [[self window] selectPreviousKeyView:nil];
+    [self assert:first same:[[self window] firstResponder]];
+    [self assert:CPSelectingPrevious equals:[first directionWhileBecoming]];
+
+    [[self window] selectKeyViewFollowingView:first];
+    [self assert:CPSelectingNext equals:[second directionWhileBecoming]];
+
+    [[self window] selectKeyViewPrecedingView:second];
+    [self assert:CPSelectingPrevious equals:[first directionWhileBecoming]];
+
+    [self assert:CPDirectSelection equals:[[self window] keyViewSelectionDirection]];
+}
+
 - (void)testRestoringAMinimizedWindowRestoresItsFirstResponder
 {
     var window = [self visibleWindowWithStyleMask:CPTitledWindowMask | CPMiniaturizableWindowMask],
@@ -946,15 +981,17 @@
     it, and, when it is given a responder to pass to, makes that responder
     the first responder while it becomes first responder, as a text field
     passes the status to its field editor. It records the window's first
-    responder at that moment and answers becomeFirstResponder as told.
+    responder and key view selection direction at that moment, and answers
+    becomeFirstResponder as told.
 */
 @implementation CPWindowTestPassingResponderView : CPView
 {
-    CPResponder     _passTo @accessors(setter=setPassTo:);
-    BOOL            _becomeResult @accessors(setter=setBecomeResult:);
-    CPResponder     _firstResponderWhileBecoming @accessors(readonly, property=firstResponderWhileBecoming);
-    BOOL            _passedOn @accessors(readonly, property=passedOn);
-    int             _resignCount @accessors(readonly, property=resignCount);
+    CPResponder             _passTo @accessors(setter=setPassTo:);
+    BOOL                    _becomeResult @accessors(setter=setBecomeResult:);
+    CPResponder             _firstResponderWhileBecoming @accessors(readonly, property=firstResponderWhileBecoming);
+    CPSelectionDirection    _directionWhileBecoming @accessors(readonly, property=directionWhileBecoming);
+    BOOL                    _passedOn @accessors(readonly, property=passedOn);
+    int                     _resignCount @accessors(readonly, property=resignCount);
 }
 
 - (id)initWithFrame:(CGRect)aFrame
@@ -978,6 +1015,7 @@
 - (BOOL)becomeFirstResponder
 {
     _firstResponderWhileBecoming = [[self window] firstResponder];
+    _directionWhileBecoming = [[self window] keyViewSelectionDirection];
 
     if (_passTo)
         _passedOn = [[self window] makeFirstResponder:_passTo];

@@ -761,6 +761,19 @@ var CPComboBoxTextSubview = @"text",
 
 // MARK: CPTextField Delegate Methods and Overrides
 
+/*
+    Returns NO: in a table view the combo box becomes first responder and
+    edits for itself.
+
+    2026-12-22: The list and the completion of the text belong to the
+    control, not to its cell, so a table view that edited the cell would
+    show a combo box without them.
+*/
+- (BOOL)_isEditedByTableView
+{
+    return NO;
+}
+
 /*! @ignore */
 - (BOOL)sendAction:(SEL)anAction to:(id)anObject
 {

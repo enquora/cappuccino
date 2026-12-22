@@ -1054,6 +1054,86 @@
     [self assert:editor same:[field currentEditor]];
 }
 
+/*
+    Apple documents that a text field posts the end of editing and then
+    sends endEditing: to its cell.
+*/
+- (void)testTheFieldStillHasItsEditorWhenTheEndIsPosted
+{
+    var editorAtEnd = nil,
+        testField = field;
+
+    [delegate setEndHandler:function() { editorAtEnd = [testField currentEditor]; }];
+    [theWindow makeFirstResponder:field];
+    [self replaceTextWith:@"Typed"];
+    [editor insertNewline:nil];
+
+    [self assert:editor same:editorAtEnd];
+}
+
+/*
+    The other field takes the same field editor while the first one is
+    still ending its session, and must keep it.
+*/
+- (void)testTheDelegateCanEditAnotherFieldWhenItHearsOfTheEnd
+{
+    var otherField = [self otherField],
+        testWindow = theWindow;
+
+    [delegate setEndHandler:function() { [testWindow makeFirstResponder:otherField]; }];
+    [theWindow makeFirstResponder:field];
+    [self replaceTextWith:@"Typed"];
+    [[delegate messages] removeAllObjects];
+    [editor insertNewline:nil];
+
+    [self assert:@"Typed" equals:[field stringValue]];
+    [self assertNull:[field currentEditor]];
+    [self assertFalse:[field hasThemeState:CPThemeStateEditing]];
+    [self assert:editor same:[otherField currentEditor]];
+    [self assert:editor same:[theWindow firstResponder]];
+    [self assert:otherField same:[editor delegate]];
+    [self assert:@"Other" equals:[editor string]];
+    [self assert:[@"control:textShouldEndEditing:", @"control:isValidObject:", @"controlTextDidEndEditing:"] equals:[delegate messages]
+         message:@"the first field is asked, and told, once"];
+}
+
+- (void)testTheDelegateCanEditAnotherFieldWhenTheWindowEndsTheEditing
+{
+    var otherField = [self otherField],
+        testWindow = theWindow;
+
+    [delegate setEndHandler:function() { [testWindow makeFirstResponder:otherField]; }];
+    [theWindow makeFirstResponder:field];
+    [self replaceTextWith:@"Typed"];
+    [theWindow endEditingFor:field];
+
+    [self assert:@"Typed" equals:[field stringValue]];
+    [self assertNull:[field currentEditor]];
+    [self assert:editor same:[otherField currentEditor]];
+    [self assert:editor same:[theWindow firstResponder]];
+    [self assert:otherField same:[editor delegate]];
+    [self assert:@"Other" equals:[editor string]];
+}
+
+/*
+    A field for entering one item after another is emptied when its text
+    has been taken.
+*/
+- (void)testTheDelegateCanSetTheValueWhenItHearsOfTheEnd
+{
+    var testField = field;
+
+    [delegate setEndHandler:function() { [testField setStringValue:@""]; }];
+    [theWindow makeFirstResponder:field];
+    [self replaceTextWith:@"Typed"];
+    [editor insertNewline:nil];
+
+    [self assert:@"" equals:[field stringValue]];
+    [self assert:1 equals:[target actionCount]];
+    [self assert:[CPControlTextDidBeginEditingNotification, CPControlTextDidChangeNotification, CPControlTextDidEndEditingNotification]
+          equals:[self observedNames]];
+}
+
 - (void)testAbortEditingDiscardsTheTyping
 {
     [self startEditing];
@@ -1462,6 +1542,7 @@
     CPString    _partialStringError @accessors(readonly, property=partialStringError);
     BOOL        _readsValueAtChange @accessors(setter=setReadsValueAtChange:);
     CPArray     _valuesAtChange @accessors(readonly, property=valuesAtChange);
+    Function    _endHandler @accessors(setter=setEndHandler:);
 }
 
 - (id)init
@@ -1549,6 +1630,9 @@
 - (void)controlTextDidEndEditing:(CPNotification)aNotification
 {
     [_messages addObject:@"controlTextDidEndEditing:"];
+
+    if (_endHandler)
+        _endHandler();
 }
 
 @end

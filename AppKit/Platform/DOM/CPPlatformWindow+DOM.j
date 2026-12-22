@@ -2072,7 +2072,6 @@ var _CPEventFromNativeMouseEvent = function(aNativeEvent, anEventType, aPoint, m
 };
 
 var CLICK_SPACE_DELTA       = 5.0,
-    CLICK_TIME_DELTA        = (typeof document != "undefined" && document.addEventListener) ? 0.55 : 1.0,
     // Define a more generous time delta for touch events to make double-tapping easier.
     TOUCH_CLICK_TIME_DELTA  = 0.80; // Increased from 0.55s to 0.80s
 
@@ -2084,7 +2083,7 @@ CPDOMEventGetClickCount = function(aComparisonEvent, aTimestamp, aLocation, isFr
     // For touch events, allow a larger pixel delta to accommodate "fat fingers"
     // and a longer time delta to accommodate less precise tapping.
     var spaceDelta = isFromTouch ? 25.0 : CLICK_SPACE_DELTA;
-    var timeDelta = isFromTouch ? TOUCH_CLICK_TIME_DELTA : CLICK_TIME_DELTA;
+    var timeDelta = isFromTouch ? TOUCH_CLICK_TIME_DELTA : [CPEvent doubleClickInterval];
     var comparisonLocation = [aComparisonEvent locationInWindow];
 
     return (aTimestamp - [aComparisonEvent timestamp] < timeDelta &&
