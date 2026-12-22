@@ -25,7 +25,6 @@
 
 @import "CPMenu.j"
 @import "CPMenuItem.j"
-@import "CPStringDrawing.j"
 @import "CPTextFieldCell.j"
 
 @class CPSearchField
@@ -72,9 +71,6 @@ var CPSearchFieldCellDefaultMaximumRecents  = 10,
     int         _maximumRecents;
     BOOL        _sendsWholeSearchString;
     BOOL        _sendsSearchStringImmediately;
-
-    /* YES while the cell works out the frame of the field editor */
-    BOOL        _isPlacingFieldEditor;
 }
 
 /*
@@ -91,7 +87,6 @@ var CPSearchFieldCellDefaultMaximumRecents  = 10,
     _maximumRecents = CPSearchFieldCellDefaultMaximumRecents;
     _sendsWholeSearchString = NO;
     _sendsSearchStringImmediately = NO;
-    _isPlacingFieldEditor = NO;
 
     [self setUsesSingleLineMode:YES];
 }
@@ -422,69 +417,12 @@ var CPSearchFieldCellDefaultMaximumRecents  = 10,
         maxX = CGRectGetMaxX(textRect);
 
     if ([field searchButton])
-        minX = CGRectGetMaxX([self searchButtonRectForBounds:aRect]) + [self _searchButtonMargin];
+        minX = CGRectGetMaxX([self searchButtonRectForBounds:aRect]) + ([self _themeValueForAttribute:@"search-right-margin" inView:[self _themeView]] || 0.0);
 
     if ([field cancelButton])
         maxX = CGRectGetMinX([self cancelButtonRectForBounds:aRect]);
 
     return CGRectMake(minX, CGRectGetMinY(textRect), MAX(maxX - minX, 0.0), CGRectGetHeight(textRect));
-}
-
-/*
-    Returns the space between the search button and the text.
-*/
-- (float)_searchButtonMargin
-{
-    return [self _themeValueForAttribute:@"search-right-margin" inView:[self _themeView]] || 0.0;
-}
-
-/*
-    Returns how far the search button and the placeholder stand to the right
-    of their leading place in aRect, so that they are centred as one group.
-    They are centred only while the field is empty and is not edited.
-
-    A placeholder wider than the field would put the button to the left of
-    the field, so the group then keeps its leading place and the placeholder
-    is truncated. A placeholder of one space shows nothing that could be
-    centred.
-*/
-- (float)_centringOffsetForBounds:(CGRect)aRect
-{
-    var field = [self _searchField],
-        placeholder = [self _placeholderText];
-
-    if (![field centersPlaceholder] || ![field searchButton] || placeholder === @" ")
-        return 0.0;
-
-    if (_isPlacingFieldEditor || [self _isEditingTextInView:field] || ![self _showsPlaceholderInView:field])
-        return 0.0;
-
-    var buttonRect = [self searchButtonRectForBounds:aRect],
-        placeholderWidth = [placeholder sizeWithFont:[self font]].width,
-        centredX = CGRectGetMinX(aRect) + (CGRectGetWidth(aRect) - placeholderWidth) / 2 - CGRectGetWidth(buttonRect) - [self _searchButtonMargin];
-
-    return MAX(centredX - CGRectGetMinX(buttonRect), 0.0);
-}
-
-/*
-    Returns where the search button shows in aRect, which is to the right of
-    its own place while the placeholder is centred.
-*/
-- (CGRect)_shownSearchButtonRectForBounds:(CGRect)aRect
-{
-    return CGRectOffset([self searchButtonRectForBounds:aRect], [self _centringOffsetForBounds:aRect], 0.0);
-}
-
-/*
-    Returns where the text shows in aRect. It ends at the same place whether
-    or not the placeholder is centred.
-*/
-- (CGRect)_shownSearchTextRectForBounds:(CGRect)aRect
-{
-    var rect = [self searchTextRectForBounds:aRect],
-        offset = MIN([self _centringOffsetForBounds:aRect], CGRectGetWidth(rect));
-
-    return CGRectMake(CGRectGetMinX(rect) + offset, CGRectGetMinY(rect), CGRectGetWidth(rect) - offset, CGRectGetHeight(rect));
 }
 
 /*!
@@ -498,26 +436,7 @@ var CPSearchFieldCellDefaultMaximumRecents  = 10,
     if (field && CGRectEqualToRect(aRect, [field bounds]))
         return [field searchTextBounds];
 
-    return [self _shownSearchTextRectForBounds:aRect];
-}
-
-/*
-    Returns the frame of the field editor. The cell is asked for it before
-    editing begins, while the placeholder can still be centred, and the
-    editor belongs where the text will be.
-*/
-- (CGRect)_fieldEditorFrameForBounds:(CGRect)aRect inView:(CPView)aView
-{
-    _isPlacingFieldEditor = YES;
-
-    try
-    {
-        return [super _fieldEditorFrameForBounds:aRect inView:aView];
-    }
-    finally
-    {
-        _isPlacingFieldEditor = NO;
-    }
+    return [self searchTextRectForBounds:aRect];
 }
 
 @end

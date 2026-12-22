@@ -1593,9 +1593,6 @@ var CPButtonBarHasLeftResizeControlKey       = @"CPButtonBarHasLeftResizeControl
         _minWidth = minWidth;
         _maxWidth = maxWidth;
 
-        /* A button bar search field keeps its search button and text at the leading edge. */
-        [self setCentersPlaceholder:NO];
-
         [self _initThemedValues];
 
         [self setPlaceholderString:placeholder];

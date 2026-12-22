@@ -263,8 +263,7 @@
 /*
     The theme gives the search button its image, its inset and the margin before the text; the
     field places the button. Under ojtest no theme is loaded, so each test field gets these
-    measurements as its own theme values. -sizeWithFont: uses the DOM and gives a zero size in
-    the terminal, so the tests compute the expected centred position with it too.
+    measurements as its own theme values.
 */
 - (CPSearchField)placementTestFieldOfWidth:(float)aWidth class:(Class)aClass
 {
@@ -277,29 +276,33 @@
     return searchField;
 }
 
-- (float)centredSearchButtonXIn:(CPSearchField)aSearchField
-{
-    var placeholderWidth = [[aSearchField placeholderString] sizeWithFont:[aSearchField font]].width;
-
-    return MAX(5.0, (CGRectGetWidth([aSearchField bounds]) - placeholderWidth) / 2 - 16.0 - 4.0);
-}
-
 - (float)searchButtonXIn:(CPSearchField)aSearchField
 {
     return CGRectGetMinX([aSearchField searchButtonBounds]);
 }
 
-- (void)testASearchFieldCentersItsPlaceholderByDefault
-{
-    [self assertTrue:[_searchField centersPlaceholder]];
-}
-
-- (void)testAnEmptyFieldCentresTheSearchButtonWithThePlaceholder
+- (void)testAnEmptyFieldKeepsTheSearchButtonAndThePlaceholderAtTheirLeadingPosition
 {
     var searchField = [self placementTestFieldOfWidth:200.0 class:[CPSearchField class]];
 
-    [self assert:[self centredSearchButtonXIn:searchField] equals:[self searchButtonXIn:searchField]];
-    [self assertTrue:[self searchButtonXIn:searchField] > 5.0 message:@"the search button is not at its leading position"];
+    [self assert:5.0 equals:[self searchButtonXIn:searchField]];
+    [self assert:5.0 + 16.0 + 4.0 equals:CGRectGetMinX([searchField searchTextBounds])];
+}
+
+/*
+    Apple withdrew the centred placeholder in macOS 12. NSSearchField.h keeps the property,
+    deprecated, and says that setting it does nothing.
+*/
+- (void)testCentersPlaceholderHasNoEffect
+{
+    var searchField = [self placementTestFieldOfWidth:200.0 class:[CPSearchField class]];
+
+    [self assertFalse:[searchField centersPlaceholder]];
+    [searchField setCentersPlaceholder:YES];
+
+    [self assertFalse:[searchField centersPlaceholder]];
+    [self assert:5.0 equals:[self searchButtonXIn:searchField]];
+    [self assert:5.0 + 16.0 + 4.0 equals:CGRectGetMinX([searchField searchTextBounds])];
 }
 
 /*
@@ -337,28 +340,30 @@
     [self assert:5.0 + 16.0 + 4.0 equals:CGRectGetMinX([[searchField currentEditor] frame])];
 
     [searchField abortEditing];
-    [self assert:[self centredSearchButtonXIn:searchField] equals:[self searchButtonXIn:searchField]];
+    [self assert:5.0 equals:[self searchButtonXIn:searchField]];
 }
 
 /*
-    The cell gives the places of the buttons and the text as they are without centring, and the
-    field gives those that show.
+    The field gives the places that its cell gives, whether or not it holds text.
 */
-- (void)testTheCellPlacesTheSearchButtonWithoutCentring
+- (void)testTheFieldGivesThePlacesOfItsCell
 {
     var searchField = [self placementTestFieldOfWidth:200.0 class:[CPSearchField class]],
         cell = [searchField cell],
         bounds = [searchField bounds],
-        offset = [self centredSearchButtonXIn:searchField] - 5.0;
+        texts = [@"", @"text"];
 
     [self assert:5.0 equals:CGRectGetMinX([cell searchButtonRectForBounds:bounds])];
     [self assert:25.0 equals:CGRectGetMinX([cell searchTextRectForBounds:bounds])];
-    [self assert:25.0 + offset equals:CGRectGetMinX([searchField searchTextBounds])];
 
-    [searchField setStringValue:@"text"];
-    [self assertTrue:CGRectEqualToRect([cell searchButtonRectForBounds:bounds], [searchField searchButtonBounds])];
-    [self assertTrue:CGRectEqualToRect([cell searchTextRectForBounds:bounds], [searchField searchTextBounds])];
-    [self assertTrue:CGRectEqualToRect([cell cancelButtonRectForBounds:bounds], [searchField cancelButtonBounds])];
+    for (var i = 0; i < texts.length; i++)
+    {
+        [searchField setStringValue:texts[i]];
+
+        [self assertTrue:CGRectEqualToRect([cell searchButtonRectForBounds:bounds], [searchField searchButtonBounds]) message:@"search button with '" + texts[i] + "'"];
+        [self assertTrue:CGRectEqualToRect([cell searchTextRectForBounds:bounds], [searchField searchTextBounds]) message:@"text with '" + texts[i] + "'"];
+        [self assertTrue:CGRectEqualToRect([cell cancelButtonRectForBounds:bounds], [searchField cancelButtonBounds]) message:@"cancel button with '" + texts[i] + "'"];
+    }
 }
 
 /*
@@ -447,29 +452,11 @@
     [self assertNull:[button action]];
 }
 
-- (void)testAFieldThatDoesNotCentreItsPlaceholderKeepsTheSearchButtonAtItsLeadingPosition
-{
-    var searchField = [self placementTestFieldOfWidth:200.0 class:[CPSearchField class]];
-
-    [searchField setCentersPlaceholder:NO];
-
-    [self assert:5.0 equals:[self searchButtonXIn:searchField]];
-}
-
 - (void)testAButtonBarSearchFieldDoesNotCentreItsPlaceholder
 {
     var searchField = [[_CPButtonBarSearchField alloc] initWithPlaceholder:@"Search" minWidth:200.0 maxWidth:200.0];
 
     [self assertFalse:[searchField centersPlaceholder]];
-}
-
-- (void)testCentersPlaceholderIsArchived
-{
-    [_searchField setCentersPlaceholder:NO];
-
-    var copy = [CPKeyedUnarchiver unarchiveObjectWithData:[CPKeyedArchiver archivedDataWithRootObject:_searchField]];
-
-    [self assertFalse:[copy centersPlaceholder]];
 }
 
 /*

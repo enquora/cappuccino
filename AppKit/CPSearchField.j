@@ -26,7 +26,6 @@
 @import "CPMenuItem.j"
 @import "CPSearchFieldCell.j"
 @import "CPTextField.j"
-@import "CPWorkspace.j"
 
 /*!
     The methods with which the delegate of a CPSearchField follows its
@@ -40,9 +39,6 @@
 - (void)searchFieldDidEndSearching:(CPSearchField)sender;
 
 @end
-
-/* How long the search button and the placeholder take to move, in milliseconds. */
-var CPSearchFieldCentringDuration = 200;
 
 /*!
     @ingroup appkit
@@ -77,10 +73,8 @@ var CPSearchFieldCentringDuration = 200;
     CPImage     _cancelButtonPressedImage;
 
     CPTimer     _partialStringTimer;
-    BOOL        _centersPlaceholder;
     BOOL        _isSearching;
     BOOL        _isCancelling;
-    BOOL        _animatesNextLayout;
 }
 
 /*!
@@ -125,8 +119,6 @@ var CPSearchFieldCentringDuration = 200;
 
     if (self)
     {
-        _centersPlaceholder = YES;
-
         [self setPlaceholderString:@"Search"];
 
         /*
@@ -313,7 +305,7 @@ var CPSearchFieldCentringDuration = 200;
 */
 - (CGRect)searchTextBounds
 {
-    return [_cell _shownSearchTextRectForBounds:[self bounds]];
+    return [_cell searchTextRectForBounds:[self bounds]];
 }
 
 /*!
@@ -322,7 +314,7 @@ var CPSearchFieldCentringDuration = 200;
 */
 - (CGRect)searchButtonBounds
 {
-    return [_cell _shownSearchButtonRectForBounds:[self bounds]];
+    return [_cell searchButtonRectForBounds:[self bounds]];
 }
 
 /*!
@@ -343,42 +335,36 @@ var CPSearchFieldCentringDuration = 200;
 }
 
 /*!
-    Returns a Boolean value that indicates whether the receiver centres its placeholder.
-    @return \c YES if the search button and the placeholder are centred as one group while the receiver is not editing and has no value; otherwise \c NO. The default value is \c YES.
+    Returns NO: a search field does not centre its placeholder.
+    @deprecated The centred placeholder is no longer available.
+*/
+/*
+    2026-12-22: Problem: an empty field showed its search button and its
+    placeholder in the middle, and moved them to the leading edge when it was
+    edited. Cause: the field followed a design that Apple withdrew in macOS
+    12. NSSearchField.h has kept the property since, deprecated, and says that
+    setting it does nothing.
 */
 - (BOOL)centersPlaceholder
 {
-    return _centersPlaceholder;
+    return NO;
 }
 
 /*!
-    Sets whether the receiver centres its placeholder.
-    @param shouldCenter \c YES to centre the search button and the placeholder as one group while the receiver is not editing and has no value; \c NO to keep them at the leading edge.
+    Does nothing: the search button and the placeholder stay at the leading
+    edge.
+    @deprecated The centred placeholder is no longer available.
 */
 - (void)setCentersPlaceholder:(BOOL)shouldCenter
 {
-    shouldCenter = !!shouldCenter;
-
-    if (_centersPlaceholder === shouldCenter)
-        return;
-
-    _centersPlaceholder = shouldCenter;
-    [self setNeedsLayout];
 }
 
 - (void)layoutSubviews
 {
-    var previousX = _searchButton ? CGRectGetMinX([_searchButton frame]) : 0.0;
-
     [super layoutSubviews];
     [self _updateButtonImages];
     [self _placeButtons];
     [self updateTrackingAreas];
-
-    if (_animatesNextLayout && _searchButton)
-        [self _animateSearchButtonFromX:previousX];
-
-    _animatesNextLayout = NO;
 }
 
 - (void)_placeButtons
@@ -388,29 +374,6 @@ var CPSearchFieldCentringDuration = 200;
 
     if (_cancelButton)
         [_cancelButton setFrame:[self cancelButtonBounds]];
-}
-
-/*
-    Moves the search button and the placeholder from where they were to where
-    they are now.
-
-    2026-12-22: Apple documents that a field that centres its placeholder
-    animates its contents to the edge as it gets the focus. Both are in their
-    new places already, and the browser shows them on their way there, so
-    nothing has to be undone if the animation is cut short.
-*/
-- (void)_animateSearchButtonFromX:(float)aPreviousX
-{
-    var distance = aPreviousX - CGRectGetMinX([_searchButton frame]);
-
-    if (!CPDOMAvailable || distance === 0.0 || [[CPWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion])
-        return;
-
-    var elements = [_searchButton._DOMElement, [self _cellDrawingElement:@"title" forCell:_cell]];
-
-    for (var i = 0; i < elements.length; i++)
-        if (elements[i] && elements[i].animate)
-            elements[i].animate([{ transform: "translateX(" + distance + "px)" }, { transform: "none" }], { duration: CPSearchFieldCentringDuration, easing: "ease-out" });
 }
 
 // MARK: - Settings of the Cell
@@ -600,21 +563,6 @@ var CPSearchFieldCentringDuration = 200;
     [self _updateForText];
 
     return YES;
-}
-
-/*
-    The search button and the placeholder move as editing begins and ends.
-*/
-- (void)_fieldEditorSessionDidBegin
-{
-    _animatesNextLayout = YES;
-    [super _fieldEditorSessionDidBegin];
-}
-
-- (void)_fieldEditorSessionDidEnd
-{
-    _animatesNextLayout = YES;
-    [super _fieldEditorSessionDidEnd];
 }
 
 /*
@@ -1007,8 +955,6 @@ var CPSearchFieldCentringDuration = 200;
 
 // MARK: -
 
-var CPCentersPlaceholderKey = @"CPCentersPlaceholderKey";
-
 @implementation CPSearchField (CPCoding)
 
 - (void)encodeWithCoder:(CPCoder)aCoder
@@ -1029,8 +975,6 @@ var CPCentersPlaceholderKey = @"CPCentersPlaceholderKey";
     [super encodeWithCoder:aCoder];
 
     [self setSubviews:subviews];
-
-    [aCoder encodeBool:_centersPlaceholder forKey:CPCentersPlaceholderKey];
 }
 
 /*
@@ -1044,15 +988,7 @@ var CPCentersPlaceholderKey = @"CPCentersPlaceholderKey";
     self = [super initWithCoder:aCoder];
 
     if (self)
-    {
-        /*
-            Archives made before the property existed have no value for it; AppKit's default
-            applies.
-        */
-        _centersPlaceholder = [aCoder containsValueForKey:CPCentersPlaceholderKey] ? [aCoder decodeBoolForKey:CPCentersPlaceholderKey] : YES;
-
         [self _makeButtons];
-    }
 
     return self;
 }
