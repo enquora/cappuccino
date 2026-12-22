@@ -46,6 +46,7 @@
     _CPTextFieldEditingTestDelegate delegate;
     _CPTextFieldEditingTestTarget   target;
     CPArray                         observedNotifications;
+    CPArray                         observedChanges;
 }
 
 - (void)setUp
@@ -71,6 +72,7 @@
 
     editor = [theWindow fieldEditor:YES forObject:field];
     observedNotifications = [];
+    observedChanges = [];
 
     var center = [CPNotificationCenter defaultCenter],
         names = [CPControlTextDidBeginEditingNotification, CPControlTextDidChangeNotification, CPControlTextDidEndEditingNotification];
@@ -93,6 +95,14 @@
 - (CPArray)observedNames
 {
     return observedNotifications.map(function(aNotification) { return [aNotification name]; });
+}
+
+/*
+    Records the old and the new value of an observed change.
+*/
+- (void)observeValueForKeyPath:(CPString)aKeyPath ofObject:(id)anObject change:(CPDictionary)aChange context:(id)aContext
+{
+    observedChanges.push([aChange objectForKey:CPKeyValueChangeOldKey] + ", " + [aChange objectForKey:CPKeyValueChangeNewKey]);
 }
 
 /*
@@ -921,6 +931,126 @@
     [self assert:@"Read" equals:[[field cell] stringValue]];
 }
 
+/*
+    Each getter reads in a session of its own, because the first read makes
+    the typed text the value.
+*/
+- (void)testEveryGetterReturnsTheTextBeingTyped
+{
+    var getters = [@selector(stringValue), @selector(objectValue), @selector(intValue), @selector(integerValue), @selector(floatValue), @selector(doubleValue)],
+        values = [@"42.5", @"42.5", 42, 42, 42.5, 42.5];
+
+    for (var i = 0; i < getters.length; i++)
+    {
+        var name = CPStringFromSelector(getters[i]);
+
+        [field setStringValue:@"7"];
+        [self startEditing];
+        [self replaceTextWith:@"42.5"];
+
+        [self assert:values[i] equals:[field performSelector:getters[i]] message:name];
+        [self assert:editor same:[field currentEditor] message:name + ", editing continues"];
+        [self assert:@"42.5" equals:[editor string] message:name + ", the editor's text"];
+    }
+}
+
+- (void)testTheDelegateReadsTheTypedTextAtEveryChange
+{
+    [delegate setReadsValueAtChange:YES];
+
+    [self startEditing];
+    [self replaceTextWith:@"a"];
+    [editor insertText:@"b"];
+
+    [self assert:[@"a", @"ab"] equals:[delegate valuesAtChange]];
+}
+
+- (void)testReadingTheValueReturnsTheFormattersObject
+{
+    [field setFormatter:[CPNumberFormatter new]];
+    [field setObjectValue:12];
+
+    [self startEditing];
+    [self replaceTextWith:@"42"];
+
+    /* The formatter makes a CPDecimalNumber, so its value is compared. */
+    [self assert:42 equals:[[field objectValue] doubleValue]];
+    [self assert:@"42" equals:[field stringValue]];
+}
+
+- (void)testAStringTheFormatterRejectsIsReadAsItIsTyped
+{
+    [field setFormatter:[CPNumberFormatter new]];
+    [field setObjectValue:12];
+
+    [self startEditing];
+    [self replaceTextWith:@"twelve"];
+
+    [self assert:@"twelve" equals:[field stringValue]];
+    [self assertTrue:([field objectValue] == nil) message:@"the text stands for no object"];
+    [self assert:editor same:[field currentEditor]];
+}
+
+/*
+    The editor holds the formatted text, which has fewer digits than the
+    number.
+*/
+- (void)testReadingAnUntouchedValueKeepsItsPrecision
+{
+    var formatter = [CPNumberFormatter new];
+
+    [formatter setNumberStyle:CPNumberFormatterDecimalStyle];
+    [formatter setMaximumFractionDigits:2];
+    [field setFormatter:formatter];
+    [field setObjectValue:3.14159];
+
+    [self startEditing];
+
+    [self assert:3.14159 equals:[field objectValue]];
+    [self assert:3.14159 equals:[field doubleValue]];
+}
+
+/*
+    An observer that asks for the old value reads it while the new value is
+    being announced, and the read finds typed text that is not yet the
+    field's value.
+*/
+- (void)testSettingAnObservedValueWhileEditingAnnouncesTheTypedTextFirst
+{
+    [field addObserver:self forKeyPath:@"objectValue" options:CPKeyValueObservingOptionOld | CPKeyValueObservingOptionNew context:nil];
+
+    [theWindow makeFirstResponder:field];
+    [self replaceTextWith:@"Typed"];
+    [field setStringValue:@"Set"];
+
+    [field removeObserver:self forKeyPath:@"objectValue"];
+
+    [self assert:[@"Original, Typed", @"Typed, Set"] equals:observedChanges];
+    [self assert:@"Set" equals:[field stringValue]];
+    [self assertNull:[field currentEditor]];
+}
+
+/*
+    In a window that is not key, a field that is being edited does not show
+    the editing state.
+*/
+- (void)testAValueSetOnTheCellLeavesTheTextBeingEditedInAWindowThatIsNotKey
+{
+    var otherWindow = [[CPWindow alloc] initWithContentRect:CGRectMake(0.0, 0.0, 100.0, 100.0) styleMask:CPTitledWindowMask];
+
+    [theWindow makeFirstResponder:field];
+    [otherWindow makeKeyWindow];
+    [field addObserver:self forKeyPath:@"objectValue" options:CPKeyValueObservingOptionOld | CPKeyValueObservingOptionNew context:nil];
+
+    [[field cell] setStringValue:@"Cell"];
+
+    [field removeObserver:self forKeyPath:@"objectValue"];
+
+    [self assert:[] equals:observedChanges];
+    [self assert:@"Original" equals:[field stringValue]];
+    [self assert:editor same:[field currentEditor]];
+}
+
 - (void)testAbortEditingDiscardsTheTyping
 {
     [self startEditing];
@@ -956,6 +1086,26 @@
     [editor insertNewline:nil];
 
     [self assert:@"Edited" equals:[model name]];
+
+    [field unbind:CPValueBinding];
+}
+
+- (void)testReadingTheValueLeavesTheBindingUntilEditingEnds
+{
+    var model = [_CPTextFieldEditingTestModel new];
+
+    [model setName:@"Bound"];
+    [field bind:CPValueBinding toObject:model withKeyPath:@"name" options:nil];
+
+    [self startEditing];
+    [self replaceTextWith:@"Edited"];
+
+    [self assert:@"Edited" equals:[field stringValue]];
+    [self assert:@"Bound" equals:[model name] message:@"after the read"];
+
+    [editor insertNewline:nil];
+
+    [self assert:@"Edited" equals:[model name] message:@"after editing"];
 
     [field unbind:CPValueBinding];
 }
@@ -1013,6 +1163,8 @@
     int         _blurCount @accessors(readonly, property=blurCount);
     CPString    _refusedPartialString @accessors(readonly, property=refusedPartialString);
     CPString    _partialStringError @accessors(readonly, property=partialStringError);
+    BOOL        _readsValueAtChange @accessors(setter=setReadsValueAtChange:);
+    CPArray     _valuesAtChange @accessors(readonly, property=valuesAtChange);
 }
 
 - (id)init
@@ -1027,6 +1179,7 @@
         _acceptsObjects = YES;
         _focusCount = 0;
         _blurCount = 0;
+        _valuesAtChange = [];
     }
 
     return self;
@@ -1091,6 +1244,9 @@
 - (void)controlTextDidChange:(CPNotification)aNotification
 {
     [_messages addObject:@"controlTextDidChange:"];
+
+    if (_readsValueAtChange)
+        [_valuesAtChange addObject:[[aNotification object] stringValue]];
 }
 
 - (void)controlTextDidEndEditing:(CPNotification)aNotification

@@ -186,6 +186,18 @@
     [self assert:@"Changed" equals:[target valueAtAction]];
 }
 
+- (void)testTheValueReadWhileEditingIsTheTypedText
+{
+    var editor = [self editSecureField];
+
+    [editor selectAll:nil];
+    [editor insertText:@"Changed"];
+
+    [self assert:@"Changed" equals:[secureField stringValue]];
+    [self assert:@"Changed" equals:[secureField objectValue]];
+    [self assert:editor same:[secureField currentEditor]];
+}
+
 // MARK: - Cut, copy and paste
 
 - (void)testTheTextCannotBeCopiedOrCut

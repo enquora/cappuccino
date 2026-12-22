@@ -530,15 +530,20 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 /*
     The cell tells the field that it changed. A value set on the cell
     itself becomes the field's value, unless the field is editing, when the
-    DOM input element holds the text.
+    field editor or the DOM input element holds the text.
 
     2026-12-17: The field passes its value to its cell after every change
     (-_updateCellValue), so the cell's value differs from the field's only
     when it was set on the cell.
+
+    2026-12-21: The editing state alone does not tell that the field is
+    editing: in a window that is not key, a field keeps its field editor
+    but does not show the state. The field would take the cell's value, and
+    the next read would replace it with the editor's text.
 */
 - (void)updateCell:(CPCell)aCell
 {
-    if (!_isUpdatingCellValue && ![self hasThemeState:CPThemeStateEditing] && [[self class] _drawsWithCell])
+    if (!_isUpdatingCellValue && ![self hasThemeState:CPThemeStateEditing] && ![self currentEditor] && [[self class] _drawsWithCell])
     {
         var cellValue = [_cell hasValidObjectValue] ? [_cell objectValue] : undefined;
 
@@ -2091,12 +2096,97 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     [[CPNotificationCenter defaultCenter] postNotification:notification];
 }
 
+/*
+    Takes the text being typed as the field's value before the value is
+    read. Editing goes on.
+
+    2026-12-21: Problem: while a field was edited, -stringValue and the
+    other getters returned the value from before the typing, also in
+    controlTextDidChange:. Cause: the typed text is in the field editor, and
+    only the cell's getters took it from there. A control in canonical
+    AppKit reads its value from its cell, which validates the editing
+    first; GNUstep's NSControl and NSActionCell show the order.
+
+    A field that edits in the DOM input element has no field editor, and
+    takes its text in as it is typed.
+*/
+- (void)_validateEditingBeforeReading
+{
+    if ([self currentEditor])
+        [self validateEditing];
+}
+
 /*!
-    Returns the string in the text field.
+    Returns the field's value: the formatter's object if the field has a
+    formatter, otherwise the text. While the field is edited, this is the
+    value of the text typed so far.
 */
 - (id)objectValue
 {
+    [self _validateEditingBeforeReading];
     return [super objectValue];
+}
+
+/*!
+    Returns the field's value as text: the formatter's text for the value if
+    the field has a formatter, otherwise the text itself. While the field is
+    edited, the value is that of the text typed so far, and a text that the
+    formatter rejects is returned as it was typed.
+*/
+- (CPString)stringValue
+{
+    [self _validateEditingBeforeReading];
+
+    /*
+        2026-12-21: A rejected text stands for no object, so the value is
+        undefined, and only _stringValue holds the text. The cell also
+        returns the text it was given.
+    */
+    if ([self currentEditor] && [super objectValue] === undefined)
+        return _stringValue;
+
+    return [super stringValue];
+}
+
+- (float)floatValue
+{
+    [self _validateEditingBeforeReading];
+    return [super floatValue];
+}
+
+- (double)doubleValue
+{
+    [self _validateEditingBeforeReading];
+    return [super doubleValue];
+}
+
+- (int)intValue
+{
+    [self _validateEditingBeforeReading];
+    return [super intValue];
+}
+
+- (int)integerValue
+{
+    [self _validateEditingBeforeReading];
+    return [super integerValue];
+}
+
+/*
+    Takes the text being typed as the value before a new value is announced.
+
+    2026-12-21: Setting an observed field's value announces the change
+    first, and an observer that asks for the old value then reads it with
+    -objectValue. Taking the typed text at that read would announce a change
+    of the same key within the announcement, which key-value observing
+    loses count of, and raises an exception.
+*/
+- (void)willChangeValueForKey:(CPString)aKey
+{
+    if (aKey === @"objectValue")
+        [self _validateEditingBeforeReading];
+
+    [super willChangeValueForKey:aKey];
 }
 
 /*
