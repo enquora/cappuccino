@@ -39,10 +39,19 @@
     CPComboBox are text fields). These fields are editable, so the tab checks typing, selection,
     tokenizing and completion.
 
+    The Time Zone combo box gets its items, the time zones that the browser knows, from a data
+    source, which is this controller. It completes a typed text with the first zone that starts
+    with it. The browser's own zone is selected in code before the list ever opens, so the list
+    opens there. The controller is also the delegate and refuses a text that is not a time zone:
+    the note below then says why, in red. Otherwise the note compares the time in the zone with
+    the local time.
+
     The Paper Size combo box is not editable: a size is chosen from its list, with the pointer
-    or with the arrow keys and Return. The note below it describes the size. It is a label
-    whose text wraps, and which can be selected and copied. The text of the combo box can be
-    selected and copied too.
+    or with the arrow keys and Return. The list shows every size, so it has no scroller. The
+    note below it describes the size. It is a label whose text wraps, and which can be selected
+    and copied. The text of the combo box can be selected and copied too.
+
+    HUD Mode, in the View menu, gives the lists of both combo boxes the look of a HUD window.
 
     Below the fields, a rich text editor fills the rest of the tab. It is a CPTextView in a
     scroll view that shows a horizontal ruler. Its sample text has one paragraph for each
@@ -91,13 +100,23 @@ var TextFieldsPaperNotes = {
     };
 
 /*
-    The width of the note at the window's smallest width, where it has the most lines. The box
-    is high enough for them.
+    The texts of the note below the Time Zone combo box: how to use it, why a text was refused,
+    and the time in the chosen zone.
+*/
+var TextFieldsTimeZoneHint = @"Type a time zone, or open the list: it starts at your own.",
+    TextFieldsTimeZoneProblem = @"This is not a time zone. Choose one from the list, or clear the field.",
+    TextFieldsTimeZoneFormat = @"When it is %@ here, it is %@ there (GMT%@).";
+
+/*
+    The width of the notes at the window's smallest width, where they have the most lines. The
+    box is high enough for them.
 */
 var TextFieldsNarrowestNoteWidth = 190.0;
 
 @implementation TextFieldsTabViewController : KitchenSinkTabViewController
 {
+    CPArray         _timeZoneNames;
+    CPTextField     _timeZoneNote;
     CPTextField     _paperNote;
     CPTextView      _textView;
     CPScrollView    _editorScrollView;
@@ -203,25 +222,52 @@ var TextFieldsNarrowestNoteWidth = 190.0;
     [specialContent addSubview:tokenField];
     currentY += gapY;
 
-    var comboBox = [[CPComboBox alloc] initWithFrame:CGRectMake(innerX, currentY, controlWidth, fieldHeight)];
-    [comboBox setPlaceholderString:@"Combo Box"];
-    [comboBox addItemsWithObjectValues:["Alpha", "Beta", "Gamma"]];
-    [comboBox setToolTip:@"Type a new value or select one from the dropdown."];
-    [comboBox setAutoresizingMask:CPViewWidthSizable];
-    [specialContent addSubview:comboBox];
+    var timeZoneLabel = [CPTextField labelWithTitle:@"Time Zone:"],
+        timeZoneLabelSize = [timeZoneLabel frameSize],
+        paperLabel = [CPTextField labelWithTitle:@"Paper Size:"],
+        paperLabelSize = [paperLabel frameSize],
+        comboX = innerX + MAX(timeZoneLabelSize.width, paperLabelSize.width) + 8.0,
+        comboWidth = innerX + controlWidth - comboX;
+
+    [timeZoneLabel setFrameOrigin:CGPointMake(innerX, currentY + FLOOR((fieldHeight - timeZoneLabelSize.height) / 2.0))];
+    [specialContent addSubview:timeZoneLabel];
+
+    _timeZoneNames = [CPTimeZone knownTimeZoneNames];
+
+    var timeZoneComboBox = [[CPComboBox alloc] initWithFrame:CGRectMake(comboX, currentY, comboWidth, fieldHeight)];
+    [timeZoneComboBox setPlaceholderString:@"Region/City"];
+    [timeZoneComboBox setUsesDataSource:YES];
+    [timeZoneComboBox setDataSource:self];
+    [timeZoneComboBox setCompletes:YES];
+    [timeZoneComboBox setNumberOfVisibleItems:8];
+    [timeZoneComboBox selectItemAtIndex:[_timeZoneNames indexOfObject:[[CPTimeZone localTimeZone] name]]];
+    [timeZoneComboBox setDelegate:self];
+    [timeZoneComboBox setTarget:self];
+    [timeZoneComboBox setAction:@selector(timeZoneChanged:)];
+    [timeZoneComboBox setToolTip:@"Type the start of a time zone, such as Europe, or choose one from the list."];
+    [timeZoneComboBox setAutoresizingMask:CPViewWidthSizable];
+    [specialContent addSubview:timeZoneComboBox];
     currentY += gapY;
 
-    var paperLabel = [CPTextField labelWithTitle:@"Paper Size:"],
-        paperLabelSize = [paperLabel frameSize],
-        paperComboX = innerX + paperLabelSize.width + 8.0;
+    var timeZoneTexts = [TextFieldsTimeZoneHint, TextFieldsTimeZoneProblem, [CPString stringWithFormat:TextFieldsTimeZoneFormat, @"00:00", @"00:00", @"+00:00"]];
+
+    _timeZoneNote = [self _wrappingNote];
+    [_timeZoneNote setFrame:CGRectMake(innerX, currentY, controlWidth, [self _heightOfNotes:timeZoneTexts forWidth:TextFieldsNarrowestNoteWidth])];
+    [_timeZoneNote setAutoresizingMask:CPViewWidthSizable];
+    [specialContent addSubview:_timeZoneNote];
+    [self _showTimeZoneText:TextFieldsTimeZoneHint isProblem:NO];
+    currentY += CGRectGetHeight([_timeZoneNote frame]) + (gapY - fieldHeight);
 
     [paperLabel setFrameOrigin:CGPointMake(innerX, currentY + FLOOR((fieldHeight - paperLabelSize.height) / 2.0))];
     [specialContent addSubview:paperLabel];
 
-    var paperComboBox = [[CPComboBox alloc] initWithFrame:CGRectMake(paperComboX, currentY, innerX + controlWidth - paperComboX, fieldHeight)];
+    var paperSizes = Object.keys(TextFieldsPaperNotes),
+        paperComboBox = [[CPComboBox alloc] initWithFrame:CGRectMake(comboX, currentY, comboWidth, fieldHeight)];
     [paperComboBox setEditable:NO];
     [paperComboBox setSelectable:YES];
-    [paperComboBox addItemsWithObjectValues:Object.keys(TextFieldsPaperNotes)];
+    [paperComboBox addItemsWithObjectValues:paperSizes];
+    [paperComboBox setNumberOfVisibleItems:paperSizes.length];
+    [paperComboBox setHasVerticalScroller:NO];
     [paperComboBox setStringValue:@"A4"];
     [paperComboBox setToolTip:@"Choose a paper size from the list."];
     [paperComboBox setTarget:self];
@@ -230,8 +276,13 @@ var TextFieldsNarrowestNoteWidth = 190.0;
     [specialContent addSubview:paperComboBox];
     currentY += gapY;
 
+    var paperTexts = paperSizes.map(function(aSize)
+    {
+        return TextFieldsPaperNotes[aSize];
+    });
+
     _paperNote = [self _wrappingNote];
-    [_paperNote setFrame:CGRectMake(innerX, currentY, controlWidth, [self _heightOfPaperNotesForWidth:TextFieldsNarrowestNoteWidth])];
+    [_paperNote setFrame:CGRectMake(innerX, currentY, controlWidth, [self _heightOfNotes:paperTexts forWidth:TextFieldsNarrowestNoteWidth])];
     [_paperNote setSelectable:YES];
     [_paperNote setToolTip:@"This text can be selected and copied."];
     [_paperNote setAutoresizingMask:CPViewWidthSizable];
@@ -340,17 +391,17 @@ var TextFieldsNarrowestNoteWidth = 190.0;
 }
 
 /*
-    Returns the height that the tallest of the paper notes needs in aWidth. A label measures
-    them, so that the height is the one a label wraps them to.
+    Returns the height that the tallest of someTexts needs in aWidth. A label measures them, so
+    that the height is the one a label wraps them to.
 */
-- (float)_heightOfPaperNotesForWidth:(float)aWidth
+- (float)_heightOfNotes:(CPArray)someTexts forWidth:(float)aWidth
 {
     var note = [self _wrappingNote],
         height = 0.0;
 
-    for (var size in TextFieldsPaperNotes)
+    for (var i = 0; i < someTexts.length; i++)
     {
-        [note setStringValue:TextFieldsPaperNotes[size]];
+        [note setStringValue:someTexts[i]];
         [note setFrameSize:CGSizeMake(aWidth, 0.0)];
         [note sizeToFit];
 
@@ -359,6 +410,100 @@ var TextFieldsNarrowestNoteWidth = 190.0;
 
     return height;
 }
+
+// MARK: The Time Zone combo box
+
+- (int)numberOfItemsInComboBox:(CPComboBox)aComboBox
+{
+    return [_timeZoneNames count];
+}
+
+- (id)comboBox:(CPComboBox)aComboBox objectValueForItemAtIndex:(int)anIndex
+{
+    return [_timeZoneNames objectAtIndex:anIndex];
+}
+
+- (int)comboBox:(CPComboBox)aComboBox indexOfItemWithStringValue:(CPString)aString
+{
+    return [_timeZoneNames indexOfObject:aString];
+}
+
+/*
+    Compares the time in the chosen zone with the local time, or, if no zone is chosen, shows
+    how to choose one.
+*/
+- (void)timeZoneChanged:(id)sender
+{
+    var name = [sender stringValue];
+
+    if (![_timeZoneNames containsObject:name])
+    {
+        [self _showTimeZoneText:TextFieldsTimeZoneHint isProblem:NO];
+        return;
+    }
+
+    var now = [CPDate date],
+        localOffset = [[CPTimeZone localTimeZone] secondsFromGMTForDate:now],
+        offset = [[CPTimeZone timeZoneWithName:name] secondsFromGMTForDate:now],
+        sign = offset < 0 ? @"-" : @"+",
+        text = [CPString stringWithFormat:TextFieldsTimeZoneFormat,
+                                          [self _clockTimeOfDate:now offset:localOffset],
+                                          [self _clockTimeOfDate:now offset:offset],
+                                          sign + [self _clockTimeOfSeconds:ABS(offset)]];
+
+    [self _showTimeZoneText:text isProblem:NO];
+}
+
+/*
+    Returns the hours and minutes of aDate where the clocks are anOffset seconds ahead of GMT.
+*/
+- (CPString)_clockTimeOfDate:(CPDate)aDate offset:(int)anOffset
+{
+    var secondsPerDay = 86400,
+        seconds = (FLOOR([aDate timeIntervalSince1970]) + anOffset) % secondsPerDay;
+
+    return [self _clockTimeOfSeconds:seconds];
+}
+
+- (CPString)_clockTimeOfSeconds:(int)seconds
+{
+    var hours = FLOOR(seconds / 3600),
+        minutes = FLOOR(seconds / 60) % 60;
+
+    return (hours < 10 ? @"0" : @"") + hours + @":" + (minutes < 10 ? @"0" : @"") + minutes;
+}
+
+- (void)_showTimeZoneText:(CPString)aText isProblem:(BOOL)isProblem
+{
+    [_timeZoneNote setStringValue:aText];
+    [_timeZoneNote setTextColor:isProblem ? [CPColor systemRedColor] : [CPColor secondaryLabelColor]];
+}
+
+/*
+    An edit of the time zone ends only with a zone from the list, or with no text.
+*/
+- (BOOL)control:(CPControl)aControl textShouldEndEditing:(CPText)aFieldEditor
+{
+    var string = [aFieldEditor string],
+        isAccepted = !string || [_timeZoneNames containsObject:string];
+
+    if (!isAccepted)
+        [self _showTimeZoneText:TextFieldsTimeZoneProblem isProblem:YES];
+
+    return isAccepted;
+}
+
+- (void)controlTextDidChange:(CPNotification)aNotification
+{
+    [self _showTimeZoneText:TextFieldsTimeZoneHint isProblem:NO];
+}
+
+- (void)controlTextDidEndEditing:(CPNotification)aNotification
+{
+    [self timeZoneChanged:[aNotification object]];
+}
+
+// MARK: The Paper Size combo box
 
 - (void)paperSizeChanged:(id)sender
 {

@@ -72,8 +72,25 @@ var DropInTextBackgroundColor = "CPColor:rgba(255, 255, 255, 1)",
     a CPTextField. Canonical AppKit has no such method on either class. The
     class of the field now answers the question:
     [aField isKindOfClass:[CPSecureTextField class]].
+
+    2026-12-22: The items, the list and the completion of a combo box belong
+    to its cell, as in canonical AppKit, and the combo box has only the
+    methods of NSComboBox. Gone are -setForceSelection:, for which a delegate
+    refuses the text in -control:textShouldEndEditing:, and the methods
+    between the combo box and its list, which were public. The list is now
+    private to the cell. -completedString: is a method of the cell.
 */
 var DropInRemovedInstanceMethods = {
+        "CPComboBox":           ["comboBoxCompletedString:", "comboBoxSelectionDidChange:",
+                                 "comboBoxSelectionIsChanging:", "comboBoxWillDismiss:",
+                                 "comboBoxWillPopUp:", "completedString:", "forceSelection",
+                                 "itemWasClicked:", "list:displayValueForObjectValue:",
+                                 "list:objectValueForItemAtIndex:", "list:stringValueForObjectValue:",
+                                 "listDelegate", "listDidDismiss:", "listIsVisible",
+                                 "numberOfItemsInList:", "numberOfVisibleItemsInList:", "popUpList",
+                                 "popupButtonRectForBounds:", "reloadDataSourceForSelector:",
+                                 "setContent:", "setContentValues:", "setForceSelection:",
+                                 "setListDelegate:", "takeStringValueFromList"],
         "CPSecureTextField":    ["isSecure"],
         "CPTextField":          ["isSecure", "setSecure:"]
     };

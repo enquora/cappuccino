@@ -149,7 +149,6 @@
     [self makeCheckBoxWithTitle:@"Button bordered" defaultState:CPOnState];
     [self makeCheckBoxWithTitle:@"Bold" defaultState:CPOffState];
     [self makeCheckBoxWithTitle:@"Completes" defaultState:CPOnState];
-    [self makeCheckBoxWithTitle:@"Force selection" defaultState:CPOffState];
     [self makeCheckBoxWithTitle:@"Vertical scrollbar" defaultState:CPOnState];
     [self makeCheckBoxWithTitle:@"Big item height" defaultState:CPOffState];
     [self makeCheckBoxWithTitle:@"More visible items" defaultState:CPOffState];
@@ -213,8 +212,6 @@
     }
     else if (title === @"Completes")
         [combo setCompletes:state];
-    else if (title === @"Force selection")
-        [combo setForceSelection:state];
     else if (title === @"Vertical scroller")
         [combo setHasVerticalScroller:state];
     else if (title === @"Big item height")

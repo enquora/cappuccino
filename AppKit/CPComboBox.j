@@ -22,7 +22,7 @@
 
 @import "CPText.j"
 @import "CPTextField.j"
-@import "_CPPopUpList.j"
+@import "CPComboBoxCell.j"
 
 
 // TODO : should conform to protocol CPTextFieldDelegate
@@ -51,35 +51,30 @@ CPComboBoxSelectionIsChangingNotification = @"CPComboBoxSelectionIsChangingNotif
 CPComboBoxWillDismissNotification         = @"CPComboBoxWillDismissNotification";
 CPComboBoxWillPopUpNotification           = @"CPComboBoxWillPopUpNotification";
 
-CPComboBoxStateButtonBordered = CPThemeState("button-bordered");
 
-var CPComboBoxDelegate_comboBoxSelectionIsChanging_ = 1 << 0,
-    CPComboBoxDelegate_comboBoxSelectionDidChange_  = 1 << 1,
-    CPComboBoxDelegate_comboBoxWillPopUp_           = 1 << 2,
-    CPComboBoxDelegate_comboBoxWillDismiss_         = 1 << 3;
+/*!
+    @ingroup appkit
+    @class CPComboBox
 
-var CPComboBoxTextSubview = @"text",
-    CPComboBoxButtonSubview = @"button",
-    CPComboBoxDefaultNumberOfVisibleItems = 5,
-    CPComboBoxFocusRingWidth = -1;
+    A text field with a pop-up list of items: the user types a value or
+    chooses it from the list. The items, the list and the completion of a
+    typed text are those of its cell; see CPComboBoxCell, which describes the
+    methods that the combo box shares with it.
 
-
+    To let the user enter only an item, refuse any other text in the
+    delegate's -control:textShouldEndEditing:.
+*/
+/*
+    2026-12-22: The combo box had a setting of its own, -setForceSelection:,
+    that put the last item back in place of any other text. Canonical AppKit
+    has no such setting: NSComboBox leaves the question to the delegate, as
+    every text field does. The setting is gone, and with it the methods that
+    canonical AppKit keeps private.
+*/
 @implementation CPComboBox : CPTextField
 {
-    BOOL                        _completes;
-    BOOL                        _forceSelection;
-    BOOL                        _hasVerticalScroller;
-    BOOL                        _isGivingUpFocus;
-    BOOL                        _usesDataSource;
-    CGSize                      _intercellSpacing;
-    CPArray                     _items;
-    id <CPComboBoxDataSource>   _dataSource;
-    CPInteger                   _implementedDelegateComboBoxMethods;
-    CPString                    _selectedStringValue;
-    CPString                    _stringToComplete;
-    float                       _itemHeight;
-    int                         _numberOfVisibleItems;
-    _CPPopUpList                _listDelegate;
+    BOOL        _isGivingUpFocus;
+    CPString    _stringToComplete;
 }
 
 + (CPString)defaultThemeClass
@@ -103,521 +98,275 @@ var CPComboBoxTextSubview = @"text",
     return [super _binderClassForBinding:aBinding];
 }
 
+/*!
+    Returns the class of the cell that a new combo box uses: CPComboBoxCell.
+*/
++ (Class)cellClass
+{
+    return [CPComboBoxCell class];
+}
+
+/*
+    2026-12-01: The initializer set the active theme on the receiver, which
+    already had it. A theme set on a view is now kept, not inherited, so the
+    call would fix the combo box to the theme in force when it was made,
+    through every later theme switch. The receiver inherits its theme.
+*/
 - (id)initWithFrame:(CGRect)aFrame
 {
     self = [super initWithFrame:aFrame];
 
     if (self)
-        [self _initComboBox];
+    {
+        [self setBezeled:YES];
+        [self setEditable:YES];
+    }
 
     return self;
-}
-
-- (void)_initComboBox
-{
-    _items = [CPArray array];
-//    _listClass = [_CPPopUpList class];
-    _usesDataSource = NO;
-    _completes = NO;
-    _numberOfVisibleItems = CPComboBoxDefaultNumberOfVisibleItems;
-    _forceSelection = NO;
-    _hasVerticalScroller = YES;
-    _selectedStringValue = @"";
-
-    /*
-        2026-12-01: this method set the active theme on the receiver, which already had it. A
-        theme set on a view is now kept, not inherited, so the call would fix the combo box to
-        the theme in force when it was made, through every later theme switch. The receiver
-        inherits its theme.
-    */
-    [self setBordered:YES];
-    [self setBezeled:YES];
-    [self setEditable:YES];
-    [self setThemeState:CPComboBoxStateButtonBordered];
 }
 
 // MARK: Setting Display Attributes
 
 - (BOOL)hasVerticalScroller
 {
-    return _hasVerticalScroller;
+    return [_cell hasVerticalScroller];
 }
 
 - (void)setHasVerticalScroller:(BOOL)flag
 {
-    flag = !!flag;
-
-    if (_hasVerticalScroller === flag)
-        return;
-
-    _hasVerticalScroller = flag;
-
-    if (_listDelegate)
-        [[_listDelegate scrollView] setHasVerticalScroller:_hasVerticalScroller];
+    [_cell setHasVerticalScroller:flag];
 }
 
 - (CGSize)intercellSpacing
 {
-    return [[_listDelegate tableView] intercellSpacing];
+    return [_cell intercellSpacing];
 }
 
 - (void)setIntercellSpacing:(CGSize)aSize
 {
-    if (_intercellSpacing && CGSizeEqualToSize(aSize, _intercellSpacing))
-        return;
-
-    _intercellSpacing = aSize;
-
-    if (_listDelegate)
-        [[_listDelegate tableView] setIntercellSpacing:_intercellSpacing];
+    [_cell setIntercellSpacing:aSize];
 }
 
 - (BOOL)isButtonBordered
 {
-    return [self hasThemeState:CPComboBoxStateButtonBordered];
+    return [_cell isButtonBordered];
 }
 
 - (void)setButtonBordered:(BOOL)flag
 {
-    if (!!flag)
+    [_cell setButtonBordered:flag];
+}
+
+- (float)itemHeight
+{
+    return [_cell itemHeight];
+}
+
+- (void)setItemHeight:(float)itemHeight
+{
+    [_cell setItemHeight:itemHeight];
+}
+
+- (int)numberOfVisibleItems
+{
+    return [_cell numberOfVisibleItems];
+}
+
+- (void)setNumberOfVisibleItems:(int)visibleItems
+{
+    [_cell setNumberOfVisibleItems:visibleItems];
+}
+
+/*
+    The theme gives the button its size and its look by a theme state of the
+    control, which follows the cell's setting.
+*/
+- (void)_takeButtonStateFromCell
+{
+    if ([_cell isButtonBordered])
         [self setThemeState:CPComboBoxStateButtonBordered];
     else
         [self unsetThemeState:CPComboBoxStateButtonBordered];
 }
 
-- (float)itemHeight
+- (void)_takeThemeStatesFromCell
 {
-    return [[_listDelegate tableView] rowHeight];
+    [super _takeThemeStatesFromCell];
+    [self _takeButtonStateFromCell];
 }
 
-- (void)setItemHeight:(float)itemHeight
+/*! @ignore */
+- (void)updateCell:(CPCell)aCell
 {
-    if (itemHeight === _itemHeight)
-        return;
-
-    _itemHeight = itemHeight;
-
-    if (_listDelegate)
-    {
-        [[_listDelegate tableView] setRowHeight:_itemHeight];
-
-        // FIXME: This shouldn't be necessary, but CPTableView does not tile after setRowHeight
-        [[_listDelegate tableView] reloadData];
-    }
-}
-
-- (int)numberOfVisibleItems
-{
-    return _numberOfVisibleItems;
-}
-
-- (void)setNumberOfVisibleItems:(int)visibleItems
-{
-    // There should always be at least 1 visible item!
-    _numberOfVisibleItems = MAX(visibleItems, 1);
-}
-
-// MARK: Setting a Delegate
-
-- (id <CPComboBoxDelegate>)delegate
-{
-    return [super delegate];
-}
-
-/*!
-    Sets the CPComboBox delegate. Note that although the Cocoa
-    docs say that the delegate must conform to the NSComboBoxDelegate
-    protocol, in actual fact it doesn't. Also note that the same
-    delegate may conform to the NSTextFieldDelegate protocol.
-*/
-- (void)setDelegate:(id <CPComboBoxDelegate>)aDelegate
-{
-    var delegate = [self delegate];
-
-    if (aDelegate === delegate)
-        return;
-
-    _implementedDelegateComboBoxMethods = 0;
-
-    if (aDelegate)
-    {
-        if ([aDelegate respondsToSelector:@selector(comboBoxSelectionIsChanging:)])
-            _implementedDelegateComboBoxMethods |= CPComboBoxDelegate_comboBoxSelectionIsChanging_;
-
-        if ([aDelegate respondsToSelector:@selector(comboBoxSelectionDidChange:)])
-            _implementedDelegateComboBoxMethods |= CPComboBoxDelegate_comboBoxSelectionDidChange_;
-
-        if ([aDelegate respondsToSelector:@selector(comboBoxWillPopUp:)])
-            _implementedDelegateComboBoxMethods |= CPComboBoxDelegate_comboBoxWillPopUp_;
-
-        if ([aDelegate respondsToSelector:@selector(comboBoxWillDismiss:)])
-            _implementedDelegateComboBoxMethods |= CPComboBoxDelegate_comboBoxWillDismiss_;
-    }
-
-    [super setDelegate:aDelegate];
+    [self _takeButtonStateFromCell];
+    [super updateCell:aCell];
 }
 
 // MARK: Setting a Data Source
 
 - (id <CPComboBoxDataSource>)dataSource
 {
-    if (!_usesDataSource)
-        [self _dataSourceWarningForMethod:_cmd condition:NO];
-
-    return _dataSource;
+    return [_cell dataSource];
 }
 
+/*!
+    Sets the object that gives the combo box its items while -usesDataSource
+    is YES. Of the methods of CPComboBoxDataSource it needs
+    -numberOfItemsInComboBox: and -comboBox:objectValueForItemAtIndex:.
+*/
 - (void)setDataSource:(id <CPComboBoxDataSource>)aSource
 {
-    if (!_usesDataSource)
-    {
-        [self _dataSourceWarningForMethod:_cmd condition:NO];
-    }
-    else if (_dataSource !== aSource)
-    {
-        if (![aSource respondsToSelector:@selector(numberOfItemsInComboBox:)] ||
-            ![aSource respondsToSelector:@selector(comboBox:objectValueForItemAtIndex:)])
-        {
-            CPLog.warn("Illegal %s data source (%s). Must implement numberOfItemsInComboBox: and comboBox:objectValueForItemAtIndex:", [self className], [aSource description]);
-        }
-        else
-        {
-            _dataSource = aSource;
-        }
-    }
+    [_cell setDataSource:aSource];
 }
 
 - (BOOL)usesDataSource
 {
-    return _usesDataSource;
+    return [_cell usesDataSource];
 }
 
 - (void)setUsesDataSource:(BOOL)flag
 {
-    flag = !!flag;
-
-    if (_usesDataSource === flag)
-        return;
-
-    _usesDataSource = flag;
-
-    // Cocoa empties the internal item list if usesDataSource is YES
-    if (_usesDataSource)
-        [_items removeAllObjects];
-
-    [self reloadData];
+    [_cell setUsesDataSource:flag];
 }
 
 // MARK: Working with an Internal List
 
 - (void)addItemsWithObjectValues:(CPArray)objects
 {
-    [_items addObjectsFromArray:objects];
-
-    [self reloadDataSourceForSelector:_cmd];
+    [_cell addItemsWithObjectValues:objects];
 }
 
 - (void)addItemWithObjectValue:(id)anObject
 {
-    [_items addObject:anObject];
-
-    [self reloadDataSourceForSelector:_cmd];
+    [_cell addItemWithObjectValue:anObject];
 }
 
 - (void)insertItemWithObjectValue:(id)anObject atIndex:(int)anIndex
 {
-    // Issue the warning first, because removeObjectAtIndex may raise
-    if (_usesDataSource)
-        [self _dataSourceWarningForMethod:_cmd condition:YES];
-
-    [_items insertObject:anObject atIndex:anIndex];
-    [self reloadData];
+    [_cell insertItemWithObjectValue:anObject atIndex:anIndex];
 }
 
-/*!
-    Returns the internal array of items. NOTE: Unlike Cocoa the array is mutable,
-    since all arrays in Objective-J are mutable. But you should treat it as
-    an immutable array. Do <b>NOT</b> attempt to change the returned array in any way.
-
-    If usesDataSource is YES, a warning is logged and an empty array is returned.
-*/
 - (CPArray)objectValues
 {
-    if (_usesDataSource)
-        [self _dataSourceWarningForMethod:_cmd condition:YES];
-
-    return _items;
+    return [_cell objectValues];
 }
 
 - (void)removeAllItems
 {
-    [_items removeAllObjects];
-
-    [self reloadDataSourceForSelector:_cmd];
+    [_cell removeAllItems];
 }
 
 - (void)removeItemAtIndex:(int)index
 {
-    // Issue the warning first, because removeObjectAtIndex may raise
-    if (_usesDataSource)
-        [self _dataSourceWarningForMethod:_cmd condition:YES];
-
-    [_items removeObjectAtIndex:index];
-    [self reloadData];
+    [_cell removeItemAtIndex:index];
 }
 
 - (void)removeItemWithObjectValue:(id)anObject
 {
-    [_items removeObject:anObject];
-
-    [self reloadDataSourceForSelector:_cmd];
+    [_cell removeItemWithObjectValue:anObject];
 }
 
 - (int)numberOfItems
 {
-    if (_usesDataSource)
-        return [_dataSource numberOfItemsInComboBox:self];
-    else
-        return _items.length;
+    return [_cell numberOfItems];
 }
 
 // MARK: Manipulating the Displayed List
 
-/*!
-    Returns the delegate to be used when creating the pop up list.
-*/
-- (_CPPopUpList)listDelegate
-{
-    return _listDelegate;
-}
-
-/*!
-    Sets the delegate to be used when creating the pop up list.
-    By default this is _CPPopUpList. If you are using a subclass
-    of _CPPopUpList, call this method with your subclass.
-*/
-- (void)setListDelegate:(_CPPopUpList)aDelegate
-{
-    if (_listDelegate === aDelegate)
-        return;
-
-    [self _removeObserversForListDelegate:_listDelegate];
-
-    _listDelegate = aDelegate;
-
-    // We only add the observers if the CPComboBox is displayed
-    if ([self window])
-        [self _addObserversForListDelegate:_listDelegate]
-
-    // Apply our text style to the list
-    [_listDelegate setFont:[self font]];
-    [_listDelegate setAlignment:[self alignment]];
-
-    [[_listDelegate scrollView] setHasVerticalScroller:_hasVerticalScroller];
-
-    if (_intercellSpacing)
-        [[_listDelegate tableView] setIntercellSpacing:_intercellSpacing];
-
-    if (_itemHeight)
-        [[_listDelegate tableView] setRowHeight:_itemHeight];
-}
-
-- (void)_addObserversForListDelegate:(_CPPopUpList)aDelegate
-{
-    if (!aDelegate)
-        return;
-
-    var defaultCenter = [CPNotificationCenter defaultCenter];
-
-    [defaultCenter addObserver:self
-                      selector:@selector(comboBoxWillPopUp:)
-                          name:_CPPopUpListWillPopUpNotification
-                        object:aDelegate];
-
-    [defaultCenter addObserver:self
-                      selector:@selector(comboBoxWillDismiss:)
-                          name:_CPPopUpListWillDismissNotification
-                        object:aDelegate];
-
-    [defaultCenter addObserver:self
-                      selector:@selector(listDidDismiss:)
-                          name:_CPPopUpListDidDismissNotification
-                        object:aDelegate];
-
-    [defaultCenter addObserver:self
-                      selector:@selector(itemWasClicked:)
-                          name:_CPPopUpListItemWasClickedNotification
-                        object:aDelegate];
-
-    [[aDelegate scrollView] setHasVerticalScroller:_hasVerticalScroller];
-
-    var tableView = [aDelegate tableView];
-
-    [defaultCenter addObserver:self
-                      selector:@selector(comboBoxSelectionIsChanging:)
-                          name:CPTableViewSelectionIsChangingNotification
-                        object:tableView];
-
-    [defaultCenter addObserver:self
-                      selector:@selector(comboBoxSelectionDidChange:)
-                          name:CPTableViewSelectionDidChangeNotification
-                        object:tableView];
-}
-
-- (void)_removeObserversForListDelegate:(_CPPopUpList)aDelegate
-{
-    if (!aDelegate)
-        return;
-
-    var defaultCenter = [CPNotificationCenter defaultCenter];
-
-    [defaultCenter removeObserver:self name:_CPPopUpListWillPopUpNotification object:aDelegate];
-    [defaultCenter removeObserver:self name:_CPPopUpListWillDismissNotification object:aDelegate];
-    [defaultCenter removeObserver:self name:_CPPopUpListDidDismissNotification object:aDelegate];
-    [defaultCenter removeObserver:self name:_CPPopUpListItemWasClickedNotification object:aDelegate];
-
-    var oldTableView = [aDelegate tableView];
-
-    if (oldTableView)
-    {
-        [defaultCenter removeObserver:self name:CPTableViewSelectionIsChangingNotification object:oldTableView];
-        [defaultCenter removeObserver:self name:CPTableViewSelectionDidChangeNotification object:oldTableView];
-    }
-}
-
 - (int)indexOfItemWithObjectValue:(id)anObject
 {
-    if (_usesDataSource)
-        [self _dataSourceWarningForMethod:_cmd condition:YES];
-
-    return [_items indexOfObject:anObject];
+    return [_cell indexOfItemWithObjectValue:anObject];
 }
 
 - (id)itemObjectValueAtIndex:(int)index
 {
-    if (_usesDataSource)
-        [self _dataSourceWarningForMethod:_cmd condition:YES];
-
-    return [_items objectAtIndex:index];
+    return [_cell itemObjectValueAtIndex:index];
 }
 
 - (void)noteNumberOfItemsChanged
 {
-    [[_listDelegate tableView] noteNumberOfRowsChanged];
-}
-
-- (void)scrollItemAtIndexToTop:(int)index
-{
-    [_listDelegate scrollItemAtIndexToTop:index];
-}
-
-- (void)scrollItemAtIndexToVisible:(int)index
-{
-    [[_listDelegate tableView] scrollRowToVisible:index];
+    [_cell noteNumberOfItemsChanged];
 }
 
 - (void)reloadData
 {
-    [[_listDelegate tableView] reloadData];
+    [_cell reloadData];
 }
 
-/*! @ignore */
-- (void)popUpList
+- (void)scrollItemAtIndexToTop:(int)index
 {
-    if (!_listDelegate)
-        [self setListDelegate:[[_CPPopUpList alloc] initWithDataSource:self]];
+    [_cell scrollItemAtIndexToTop:index];
+}
 
-    // Note the offset here is 1 less than the focus ring width because the outer edge
-    // of the focus ring is very transparent and it looks better if the list is closer.
-    if (CPComboBoxFocusRingWidth < 0)
-    {
-        var inset = [self currentValueForThemeAttribute:@"border-inset"];
+- (void)scrollItemAtIndexToVisible:(int)index
+{
+    [_cell scrollItemAtIndexToVisible:index];
+}
 
-        CPComboBoxFocusRingWidth = inset.bottom;
-    }
+// MARK: Manipulating the Selection
 
+- (void)deselectItemAtIndex:(int)index
+{
+    [_cell deselectItemAtIndex:index];
+}
+
+- (int)indexOfSelectedItem
+{
+    return [_cell indexOfSelectedItem];
+}
+
+- (id)objectValueOfSelectedItem
+{
+    return [_cell objectValueOfSelectedItem];
+}
+
+- (void)selectItemAtIndex:(int)index
+{
+    [_cell selectItemAtIndex:index];
+}
+
+- (void)selectItemWithObjectValue:(id)anObject
+{
+    [_cell selectItemWithObjectValue:anObject];
+}
+
+// MARK: Completing the Text Field
+
+- (BOOL)completes
+{
+    return [_cell completes];
+}
+
+- (void)setCompletes:(BOOL)flag
+{
+    [_cell setCompletes:flag];
+}
+
+// MARK: Opening and Closing the List
+
+/*
+    Opens the list at the item of the text. Without a text it opens at the
+    item that is selected, for example in code.
+
+    2026-12-22: The text of the field editor is read from the editor:
+    -stringValue would make the typed text the value, and abortEditing could
+    no longer discard it.
+
+    Note the offset is 1 less than the width of the border, because the outer
+    edge of the focus ring there is very transparent and it looks better if
+    the list is closer.
+*/
+- (void)_popUpList
+{
     _isGivingUpFocus = NO;
 
-    [_listDelegate popUpRelativeToRect:[self bounds] view:self offset:CPComboBoxFocusRingWidth - 1];
-    [self _selectMatchingItem];
-}
+    [_cell _popUpListRelativeToRect:[self bounds] inView:self offset:[self currentValueForThemeAttribute:@"border-inset"].bottom - 1];
 
-/*! @ignore */
-- (BOOL)listIsVisible
-{
-    return _listDelegate ? [_listDelegate isVisible] : NO;
-}
+    var editor = [self currentEditor],
+        string = editor ? [editor string] : [self stringValue];
 
-/*! @ignore */
-- (void)reloadDataSourceForSelector:(SEL)cmd
-{
-    if (_usesDataSource)
-        [self _dataSourceWarningForMethod:cmd condition:YES]
-    else
-        [self reloadData];
-}
-
-/*!
-    If the list is non-empty, sets the value of the field from the currently selected value of the list
-    and returns YES. If the list is empty or the list has no selected item, returns NO.
-
-    2026-12-21: While the combo box is edited, the item goes into the field
-    editor, with its text selected, and becomes the value from there: setting
-    the value itself would end the editing, and the next key would have
-    nowhere to go.
-    @ignore
-*/
-- (BOOL)takeStringValueFromList
-{
-    if (_usesDataSource && _dataSource && [_dataSource numberOfItemsInComboBox:self] === 0)
-        return NO;
-
-    var selectedStringValue = [_listDelegate selectedStringValue];
-
-    if (selectedStringValue == nil)
-        return NO;
-
-    _selectedStringValue = selectedStringValue;
-
-    var editor = [self currentEditor];
-
-    if (editor)
-    {
-        /*
-            2026-12-21: The text is taken here, not by -validateEditing, which
-            takes nothing from a field that is not editable. The user chooses
-            items in such a combo box all the same.
-        */
-        [self _setEditedString:_selectedStringValue];
-        [editor selectAll:nil];
-        [self _takeStringFromFieldEditor];
-    }
-    else
-        [self setStringValue:_selectedStringValue];
-
-    [self _reverseSetBinding];
-
-    return YES;
-}
-
-/*!
-    The receiver receives this notification when the list is closed. The
-    combo box then has the focus, unless the list closed because the combo
-    box is giving it up.
-
-    2026-12-21: While the combo box is edited, the focus is the field
-    editor's. Making the combo box the first responder would end the editing
-    and start it again.
-    @ignore
-*/
-- (void)listDidDismiss:(CPNotification)aNotification
-{
-    var isGivingUpFocus = _isGivingUpFocus;
-
-    _isGivingUpFocus = NO;
-
-    if (!isGivingUpFocus)
-        [[self window] makeFirstResponder:[self currentEditor] || self];
+    if (string)
+        [_cell _selectItemWithString:string];
 }
 
 /*
@@ -630,133 +379,133 @@ var CPComboBoxTextSubview = @"text",
 */
 - (void)_closeListGivingUpFocus
 {
-    if (![self listIsVisible])
+    if (![_cell _isListVisible])
         return;
+
+    var list = [_cell _list];
 
     _isGivingUpFocus = YES;
 
-    [_listDelegate setListWasClicked:NO];
-    [_listDelegate setItemWasClicked:NO];
-    [_listDelegate close];
+    [list setListWasClicked:NO];
+    [list setItemWasClicked:NO];
+    [list close];
 }
 
 /*
-    Closes the list without choosing an item. If only an item may be
-    entered, the last one comes back in place of any other text.
+    Opens or closes the list. Opening it gives the combo box the focus, and a
+    session with the field editor that is going on goes on.
 */
-- (void)_cancelList
+- (void)_popUpButtonWasClicked
 {
-    [self _restoreSelectedString];
-    [_listDelegate close];
-}
-
-/*!
-    The receiver receives this notification when an item in the list is clicked.
-    @ignore
-*/
-- (void)itemWasClicked:(CPNotification)aNotification
-{
-    [self takeStringValueFromList];
-    [self sendAction:[self action] to:[self target]];
-}
-
-// MARK: Manipulating the Selection
-
-- (void)deselectItemAtIndex:(int)index
-{
-    var table = [_listDelegate tableView],
-        row = [table selectedRow];
-
-    if (row !== index)
+    if (![self isEnabled])
         return;
 
-    [table deselectRow:index];
-}
-
-- (int)indexOfSelectedItem
-{
-    return [[_listDelegate tableView] selectedRow];
-}
-
-- (id)objectValueOfSelectedItem
-{
-    var row = [[_listDelegate tableView] selectedRow];
-
-    if (row >= 0)
-    {
-        if (_usesDataSource)
-            [self _dataSourceWarningForMethod:_cmd condition:YES];
-
-        return _items[row];
-    }
-
-    return nil;
-}
-
-- (void)selectItemAtIndex:(int)index
-{
-    var table = [_listDelegate tableView],
-        row = [table selectedRow];
-
-    if (row === index)
-        return;
-
-    [table selectRowIndexes:[CPIndexSet indexSetWithIndex:index] byExtendingSelection:NO];
-}
-
-- (void)selectItemWithObjectValue:(id)anObject
-{
-    var index = [self indexOfItemWithObjectValue:anObject];
-
-    if (index !== CPNotFound)
-        [self selectItemAtIndex:index];
-}
-
-// MARK: Completing the Text Field
-
-- (BOOL)completes
-{
-    return _completes;
-}
-
-- (void)setCompletes:(BOOL)flag
-{
-    _completes = !!flag;
-}
-
-- (CPString)completedString:(CPString)substring
-{
-    if (_usesDataSource)
-        return [self comboBoxCompletedString:substring];
+    if ([_cell _isListVisible])
+        [[_cell _list] close];
     else
     {
-        var index = [_items indexOfObjectPassingTest:CPComboBoxCompletionTest context:substring];
+        if (![self currentEditor])
+            [[self window] makeFirstResponder:self];
 
-        return index !== CPNotFound ? _items[index] : nil;
+        [self _popUpList];
     }
 }
 
-/*!
-    Returns whether the combo box forces the user to enter or select
-    an item that is in the item list.
+/*
+    Makes the selected item of the list the value of the combo box. Returns NO
+    if none is selected.
+
+    2026-12-21: While the combo box is edited, the item goes into the field
+    editor, with its text selected, and becomes the value from there: setting
+    the value itself would end the editing, and the next key would have
+    nowhere to go.
 */
-- (BOOL)forceSelection
+- (BOOL)_takeStringValueFromList
 {
-    return _forceSelection;
+    var string = [_cell _stringOfSelectedItem],
+        editor = [self currentEditor];
+
+    if (string === nil)
+        return NO;
+
+    if (editor)
+    {
+        /*
+            2026-12-21: The text is taken here, not by -validateEditing, which
+            takes nothing from a field that is not editable. The user chooses
+            items in such a combo box all the same.
+        */
+        [self _setEditedString:string];
+        [editor selectAll:nil];
+        [self _takeStringFromFieldEditor];
+    }
+    else
+        [self setStringValue:string];
+
+    [self _reverseSetBinding];
+
+    return YES;
 }
 
-/*!
-    Sets whether the combo box forces the user to enter or select
-    an item that is in the item list. If \c flag is \c YES and the user enters a value
-    that is not in the list, when editing ends, with Return or as the field loses focus,
-    it will revert to the previous value. If \c flag is \c NO, the user can enter any value they wish.
+// MARK: What the Cell Tells of Its List
 
-    Note that this flag is ignored if \ref setStringValue or \ref setObjectValue are
-    called directly.
+/*
+    Tells the delegate, if it has the method aSelector, and then the
+    observers of aName.
 */
-- (void)setForceSelection:(BOOL)flag
+- (void)_postNotificationName:(CPString)aName delegateSelector:(SEL)aSelector
 {
-    _forceSelection = !!flag;
+    if ([_delegate respondsToSelector:aSelector])
+        [_delegate performSelector:aSelector withObject:[[CPNotification alloc] initWithName:aName object:self userInfo:nil]];
+
+    [[CPNotificationCenter defaultCenter] postNotificationName:aName object:self];
+}
+
+- (void)_listSelectionIsChanging
+{
+    [self _postNotificationName:CPComboBoxSelectionIsChangingNotification delegateSelector:@selector(comboBoxSelectionIsChanging:)];
+}
+
+- (void)_listSelectionDidChange
+{
+    [self _postNotificationName:CPComboBoxSelectionDidChangeNotification delegateSelector:@selector(comboBoxSelectionDidChange:)];
+}
+
+- (void)_listWillPopUp
+{
+    [self _postNotificationName:CPComboBoxWillPopUpNotification delegateSelector:@selector(comboBoxWillPopUp:)];
+}
+
+- (void)_listWillDismiss
+{
+    [self _postNotificationName:CPComboBoxWillDismissNotification delegateSelector:@selector(comboBoxWillDismiss:)];
+}
+
+/*
+    The list has closed. The combo box then has the focus, unless the list
+    closed because the combo box is giving it up.
+
+    2026-12-21: While the combo box is edited, the focus is the field
+    editor's. Making the combo box the first responder would end the editing
+    and start it again.
+*/
+- (void)_listDidDismiss
+{
+    var isGivingUpFocus = _isGivingUpFocus;
+
+    _isGivingUpFocus = NO;
+
+    if (!isGivingUpFocus)
+        [[self window] makeFirstResponder:[self currentEditor] || self];
+}
+
+/*
+    The user chose an item.
+*/
+- (void)_listItemWasClicked
+{
+    [self _takeStringValueFromList];
+    [self sendAction:[self action] to:[self target]];
 }
 
 // MARK: CPTextField Delegate Methods and Overrides
@@ -765,13 +514,31 @@ var CPComboBoxTextSubview = @"text",
     Returns NO: in a table view the combo box becomes first responder and
     edits for itself.
 
-    2026-12-22: The list and the completion of the text belong to the
-    control, not to its cell, so a table view that edited the cell would
-    show a combo box without them.
+    2026-12-22: The cell has the items, the list and the completion of the
+    text, but the pop-up button is a view of the control, and the keys of the
+    list come through the control. A table view that edited the cell would
+    show a combo box whose list does not open.
 */
 - (BOOL)_isEditedByTableView
 {
     return NO;
+}
+
+/*
+    The field editor asks whether to keep the text out of the browser's
+    AutoFill.
+
+    2026-12-22: Problem: Safari showed its password button in a combo box and
+    offered to suggest a password. Cause: Safari guesses from the page which
+    <input> elements belong to a sign-in form, and the text was edited in
+    one; see -[_CPFieldEditor _inputElementTagName]. In canonical AppKit a
+    combo box holds a user name or a password only if its contentType says so
+    (NSTextContent), which is nil by default. Cappuccino has no contentType
+    yet; once it has, that decides here.
+*/
+- (BOOL)_excludesTextFromAutoFill
+{
+    return YES;
 }
 
 /*! @ignore */
@@ -781,21 +548,13 @@ var CPComboBoxTextSubview = @"text",
     // This covers the case where the action is triggered by pressing a key
     // that triggers the text field action.
 
-    if ([self listIsVisible])
+    if ([_cell _isListVisible])
     {
-        [self takeStringValueFromList];
-        [_listDelegate close];
+        [self _takeStringValueFromList];
+        [[_cell _list] close];
     }
 
     return [super sendAction:anAction to:anObject];
-}
-
-/*! @ignore */
-- (void)setObjectValue:(id)object
-{
-    [super setObjectValue:object];
-
-    _selectedStringValue = [self stringValue];
 }
 
 /*!
@@ -819,15 +578,15 @@ var CPComboBoxTextSubview = @"text",
 
     var string = [aTextView string];
 
-    if (_completes && aString.length > 0 && CPMaxRange(aRange) === string.length)
+    if ([self completes] && aString.length > 0 && CPMaxRange(aRange) === string.length)
         _stringToComplete = string.substring(0, aRange.location) + aString;
 
     return YES;
 }
 
 /*!
-    Completes the text and selects its item in the list, before the delegate
-    and the value binding get the change.
+    Completes the text and, while the list shows, selects its item there,
+    before the delegate and the value binding get the change.
     @ignore
 */
 - (void)textDidChange:(CPNotification)aNotification
@@ -835,7 +594,9 @@ var CPComboBoxTextSubview = @"text",
     if ([self _isNotificationFromCurrentEditor:aNotification])
     {
         [self _completeEditedString];
-        [self _selectMatchingItem];
+
+        if ([_cell _isListVisible])
+            [_cell _selectItemWithString:[[self currentEditor] string]];
     }
 
     [super textDidChange:aNotification];
@@ -843,6 +604,9 @@ var CPComboBoxTextSubview = @"text",
 
 /*!
     The delegate gets a command of the field editor first, then the list.
+
+    2026-12-21: Down opens the list. The other commands are the list's only
+    while it shows.
     @ignore
 */
 - (BOOL)textView:(CPText)aTextView doCommandBySelector:(SEL)aSelector
@@ -850,7 +614,15 @@ var CPComboBoxTextSubview = @"text",
     if ([super textView:aTextView doCommandBySelector:aSelector])
         return YES;
 
-    return [self _performListCommand:aSelector];
+    if ([_cell _isListVisible])
+        return [_cell _performListCommand:aSelector];
+
+    if (aSelector !== @selector(moveDown:))
+        return NO;
+
+    [self _popUpList];
+
+    return YES;
 }
 
 /*!
@@ -865,53 +637,19 @@ var CPComboBoxTextSubview = @"text",
 {
     var editor = [self currentEditor];
 
-    if ([self listIsVisible] && [[self window] firstResponder] === (editor || self))
+    if ([_cell _isListVisible] && [[self window] firstResponder] === (editor || self))
     {
-        switch ([anEvent charactersIgnoringModifiers])
+        if (editor && [anEvent charactersIgnoringModifiers] === CPCarriageReturnCharacter)
         {
-            case CPEscapeFunctionKey:
-                [self _cancelList];
-                return YES;
-
-            case CPCarriageReturnCharacter:
-                if (editor)
-                {
-                    [editor doCommandBySelector:@selector(insertNewline:)];
-                    return YES;
-                }
-                break;
+            [editor doCommandBySelector:@selector(insertNewline:)];
+            return YES;
         }
 
-        if ([_listDelegate performKeyEquivalent:anEvent])
+        if ([[_cell _list] performKeyEquivalent:anEvent])
             return YES;
     }
 
     return [super performKeyEquivalent:anEvent];
-}
-
-/*!
-    If only an item may be entered, puts the last one back in place of any
-    other text before super judges the text. No text is always allowed.
-
-    2026-12-21: This was done when the combo box resigned first responder
-    status. Return ends editing without that, so the action saw the unknown
-    text.
-    @ignore
-*/
-- (BOOL)textShouldEndEditing:(CPText)textObject
-{
-    var isEmpty = [textObject string].length === 0;
-
-    if (!isEmpty)
-        [self _restoreSelectedString];
-
-    if (![super textShouldEndEditing:textObject])
-        return NO;
-
-    if (isEmpty)
-        _selectedStringValue = @"";
-
-    return YES;
 }
 
 /*! @ignore */
@@ -924,8 +662,7 @@ var CPComboBoxTextSubview = @"text",
 }
 
 /*!
-    Closes the list as well, and forgets an item that was typed and is now
-    discarded.
+    Closes the list as well.
     @ignore
 */
 - (BOOL)abortEditing
@@ -935,80 +672,7 @@ var CPComboBoxTextSubview = @"text",
 
     [self _closeListGivingUpFocus];
 
-    var isAborted = [super abortEditing];
-
-    _selectedStringValue = [self stringValue];
-
-    return isAborted;
-}
-
-- (void)setFont:(CPFont)aFont
-{
-    [super setFont:aFont];
-
-    if (_listDelegate)
-        [_listDelegate setFont:aFont];
-}
-
-- (void)setAlignment:(CPTextAlignment)alignment
-{
-    [super setAlignment:alignment];
-
-    if (_listDelegate)
-        [_listDelegate setAlignment:alignment];
-}
-
-// MARK: Pop Up Button Layout
-
-- (CGRect)popupButtonRectForBounds:(CGRect)bounds
-{
-    var borderInset = [self currentValueForThemeAttribute:@"border-inset"],
-        buttonSize = [self currentValueForThemeAttribute:@"popup-button-size"];
-
-    bounds.origin.x = CGRectGetMaxX(bounds) - borderInset.right - buttonSize.width;
-    bounds.origin.y += borderInset.top;
-
-    bounds.size.width = buttonSize.width;
-    bounds.size.height = buttonSize.height;
-
-    return bounds;
-}
-
-- (CGRect)rectForEphemeralSubviewNamed:(CPString)aName
-{
-    if (aName === "popup-button-view")
-        return [self popupButtonRectForBounds:[self bounds]];
-
-    return [super rectForEphemeralSubviewNamed:aName];
-}
-
-- (CPView)createEphemeralSubviewNamed:(CPString)aName
-{
-    if (aName === "popup-button-view")
-    {
-        var view = [[_CPComboBoxPopUpButton alloc] initWithFrame:CGRectMakeZero() comboBox:self];
-
-        return view;
-    }
-
-    return [super createEphemeralSubviewNamed:aName];
-}
-
-- (void)layoutSubviews
-{
-    [super layoutSubviews];
-
-    var popupButtonView = [self layoutEphemeralSubviewNamed:@"popup-button-view"
-                                                 positioned:CPWindowAbove
-                            relativeToEphemeralSubviewNamed:@"content-view"];
-}
-
-// MARK: Internal Helpers
-
-/*! @ignore */
-- (void)_dataSourceWarningForMethod:(SEL)cmd condition:(CPString)flag
-{
-    CPLog.warn("-[%s %s] should not be called when usesDataSource is set to %s", [self className], cmd, flag ? "YES" : "NO");
+    return [super abortEditing];
 }
 
 /*
@@ -1039,7 +703,7 @@ var CPComboBoxTextSubview = @"text",
     if (!isCompletable)
         return;
 
-    var completedString = [self completedString:string];
+    var completedString = [_cell completedString:string];
 
     if (!completedString || !(completedString.length > string.length))
         return;
@@ -1048,325 +712,73 @@ var CPComboBoxTextSubview = @"text",
     [editor setSelectedRange:CPMakeRange(string.length, completedString.length - string.length)];
 }
 
-/*
-    If only an item may be entered, puts the last one back in place of a text
-    that is not an item.
-*/
-- (void)_restoreSelectedString
+// MARK: Pop Up Button Layout
+
+- (CGRect)_popUpButtonRectForBounds:(CGRect)bounds
 {
-    var editor = [self currentEditor];
+    var borderInset = [self currentValueForThemeAttribute:@"border-inset"],
+        buttonSize = [self currentValueForThemeAttribute:@"popup-button-size"];
 
-    if (!_forceSelection || !editor)
-        return;
+    bounds.origin.x = CGRectGetMaxX(bounds) - borderInset.right - buttonSize.width;
+    bounds.origin.y += borderInset.top;
 
-    var string = [editor string];
+    bounds.size.width = buttonSize.width;
+    bounds.size.height = buttonSize.height;
 
-    if (string === _selectedStringValue)
-        return;
-
-    if ([self _indexOfItemWithString:string] !== CPNotFound)
-    {
-        _selectedStringValue = string;
-        return;
-    }
-
-    [self _setEditedString:_selectedStringValue];
-    [editor selectAll:nil];
+    return bounds;
 }
 
-/*
-    Performs a command of the keyboard that is for the list. Returns NO if
-    the list has no use for it.
-
-    2026-12-21: Down opens the list. The other commands are the list's only
-    while it shows. Return with no item selected closes the list and then
-    ends editing with the typed text, as it does without a list.
-*/
-- (BOOL)_performListCommand:(SEL)aSelector
+- (CGRect)rectForEphemeralSubviewNamed:(CPString)aName
 {
-    if (![self listIsVisible])
-    {
-        if (aSelector !== @selector(moveDown:))
-            return NO;
+    if (aName === "popup-button-view")
+        return [self _popUpButtonRectForBounds:[self bounds]];
 
-        [self popUpList];
-        return YES;
-    }
-
-    if (aSelector === @selector(moveDown:))
-        [_listDelegate selectNextItem];
-    else if (aSelector === @selector(moveUp:))
-        [_listDelegate selectPreviousItem];
-    else if (aSelector === @selector(cancelOperation:))
-        [self _cancelList];
-    else if (aSelector === @selector(insertNewline:))
-    {
-        if ([_listDelegate selectedRow] === CPNotFound)
-        {
-            [_listDelegate close];
-            return NO;
-        }
-
-        [_listDelegate closeListAfterItemClick];
-    }
-    else
-        return NO;
-
-    return YES;
+    return [super rectForEphemeralSubviewNamed:aName];
 }
 
-/*
-    Returns the index of the item with the string aString, or CPNotFound.
-*/
-- (CPInteger)_indexOfItemWithString:(CPString)aString
+- (CPView)createEphemeralSubviewNamed:(CPString)aName
 {
-    if (!_usesDataSource)
-        return [self indexOfItemWithObjectValue:aString];
+    if (aName === "popup-button-view")
+        return [[_CPComboBoxPopUpButton alloc] initWithFrame:CGRectMakeZero() comboBox:self];
 
-    if ([_dataSource respondsToSelector:@selector(comboBox:indexOfItemWithStringValue:)])
-        return [_dataSource comboBox:self indexOfItemWithStringValue:aString];
-
-    return CPNotFound;
+    return [super createEphemeralSubviewNamed:aName];
 }
 
-/*!
-    Select the item that matches the text of the combo box.
-
-    2026-12-21: While the combo box is edited, its text is read from the
-    field editor. -stringValue would make the typed text the value, and
-    abortEditing could no longer discard it.
-    @ignore
-*/
-- (void)_selectMatchingItem
+- (void)layoutSubviews
 {
-    var editor = [self currentEditor],
-        stringValue = editor ? [editor string] : [self stringValue],
-        index = [self _indexOfItemWithString:stringValue];
+    [super layoutSubviews];
 
-    [_listDelegate selectRow:index];
-
-    // selectRow scrolls the row to visible, if a row is selected scroll it to the top
-    if (index !== CPNotFound)
-    {
-        [_listDelegate scrollItemAtIndexToTop:index];
-        _selectedStringValue = stringValue;
-    }
-}
-
-/*
-    Opens or closes the list. Opening it gives the combo box the focus, and a
-    session with the field editor that is going on goes on.
-    @ignore
-*/
-- (void)_popUpButtonWasClicked
-{
-    if (![self isEnabled])
-        return;
-
-    if ([self listIsVisible])
-        [_listDelegate close];
-    else
-    {
-        if (![self currentEditor])
-            [[self window] makeFirstResponder:self];
-
-        [self popUpList];
-    }
-}
-
-
-// MARK: -
-// MARK: Observers method
-
-- (void)_addObservers
-{
-    if (_isObserving)
-        return;
-
-    [super _addObservers];
-    [self _addObserversForListDelegate:_listDelegate];
-}
-
-- (void)_removeObservers
-{
-    if (!_isObserving)
-        return;
-
-    [super _removeObservers];
-    [self _removeObserversForListDelegate:_listDelegate];
-}
-
-@end
-
-@implementation CPComboBox (CPComboBoxDelegate)
-
-/*! @ignore */
-- (void)comboBoxSelectionIsChanging:(CPNotification)aNotification
-{
-    if (_implementedDelegateComboBoxMethods & CPComboBoxDelegate_comboBoxSelectionIsChanging_)
-        [_delegate comboBoxSelectionIsChanging:[[CPNotification alloc] initWithName:CPComboBoxSelectionIsChangingNotification object:self userInfo:nil]];
-
-    [[CPNotificationCenter defaultCenter] postNotificationName:CPComboBoxSelectionIsChangingNotification object:self];
-}
-
-/*! @ignore */
-- (void)comboBoxSelectionDidChange:(CPNotification)aNotification
-{
-    if (_implementedDelegateComboBoxMethods & CPComboBoxDelegate_comboBoxSelectionDidChange_)
-        [_delegate comboBoxSelectionDidChange:[[CPNotification alloc] initWithName:CPComboBoxSelectionDidChangeNotification object:self userInfo:nil]];
-
-    [[CPNotificationCenter defaultCenter] postNotificationName:CPComboBoxSelectionDidChangeNotification object:self];
-}
-
-/*! @ignore */
-- (void)comboBoxWillPopUp:(CPNotification)aNotification
-{
-    if (_implementedDelegateComboBoxMethods & CPComboBoxDelegate_comboBoxWillPopUp_)
-        [_delegate comboBoxWillPopUp:[[CPNotification alloc] initWithName:CPComboBoxWillPopUpNotification object:self userInfo:nil]];
-
-    [[CPNotificationCenter defaultCenter] postNotificationName:CPComboBoxWillPopUpNotification object:self];
-}
-
-/*! @ignore */
-- (void)comboBoxWillDismiss:(CPNotification)aNotification
-{
-    if (_implementedDelegateComboBoxMethods & CPComboBoxDelegate_comboBoxWillDismiss_)
-        [_delegate comboBoxWillDismiss:[[CPNotification alloc] initWithName:CPComboBoxWillDismissNotification object:self userInfo:nil]];
-
-    [[CPNotificationCenter defaultCenter] postNotificationName:CPComboBoxWillDismissNotification object:self];
-}
-
-@end
-
-@implementation CPComboBox (CPComboBoxDataSource)
-
-/*! @ignore */
-- (CPString)comboBoxCompletedString:(CPString)uncompletedString
-{
-    if ([_dataSource respondsToSelector:@selector(comboBox:completedString:)])
-        return [_dataSource comboBox:self completedString:uncompletedString];
-    else
-        return nil;
-}
-
-@end
-
-@implementation CPComboBox (_CPPopUpListDataSource)
-
-- (int)numberOfItemsInList:(_CPPopUpList)aList
-{
-    return [self numberOfItems];
-}
-
-- (int)numberOfVisibleItemsInList:(_CPPopUpList)aList
-{
-    return [self numberOfVisibleItems];
-}
-
-- (id)list:(_CPPopUpList)aList objectValueForItemAtIndex:(int)index
-{
-    if (_usesDataSource)
-        return [_dataSource comboBox:self objectValueForItemAtIndex:index];
-    else
-        return _items[index];
-}
-
-- (id)list:(_CPPopUpList)aList displayValueForObjectValue:(id)aValue
-{
-    return aValue || @"";
-}
-
-- (CPString)list:(_CPPopUpList)aList stringValueForObjectValue:(id)aValue
-{
-   return String(aValue);
+    [self layoutEphemeralSubviewNamed:@"popup-button-view"
+                           positioned:CPWindowAbove
+      relativeToEphemeralSubviewNamed:@"content-view"];
 }
 
 @end
 
 @implementation CPComboBox (Bindings)
 
-/*! @ignore */
-- (void)setContentValues:(CPArray)anArray
+/*
+    Sets the items for the content values binding, which takes the place of a
+    data source.
+*/
+- (void)_setContentValues:(CPArray)anArray
 {
     [self setUsesDataSource:NO];
-    [self removeAllItems];
-    [self addItemsWithObjectValues:anArray];
+    [_cell _setItems:anArray];
 }
 
-/*! @ignore */
-- (void)setContent:(CPArray)anArray
+/*
+    Sets the items for the content binding: the descriptions of its objects.
+*/
+- (void)_setContent:(CPArray)anArray
 {
-    [self setUsesDataSource:NO];
-
-    // Directly nuke _items, [_items removeAll] will trigger an extra call to setContent
-    _items = [];
-
-    var values = [anArray arrayByApplyingBlock:function(object)
+    [self _setContentValues:[anArray arrayByApplyingBlock:function(object)
     {
         return [object description];
-    }];
-
-    [self addItemsWithObjectValues:values];
+    }]];
 }
 
 @end
-
-var CPComboBoxItemsKey                  = @"CPComboBoxItemsKey",
-    CPComboBoxListKey                   = @"CPComboBoxListKey",
-    CPComboBoxDelegateKey               = @"CPComboBoxDelegateKey",
-    CPComboBoxDataSourceKey             = @"CPComboBoxDataSourceKey",
-    CPComboBoxUsesDataSourceKey         = @"CPComboBoxUsesDataSourceKey",
-    CPComboBoxCompletesKey              = @"CPComboBoxCompletesKey",
-    CPComboBoxNumberOfVisibleItemsKey   = @"CPComboBoxNumberOfVisibleItemsKey",
-    CPComboBoxHasVerticalScrollerKey    = @"CPComboBoxHasVerticalScrollerKey",
-    CPComboBoxButtonBorderedKey         = @"CPComboBoxButtonBorderedKey";
-
-@implementation CPComboBox (CPCoding)
-
-- (id)initWithCoder:(CPCoder)aCoder
-{
-    self = [super initWithCoder:aCoder];
-
-    if (self)
-    {
-        [self _initComboBox];
-
-        _items = [aCoder decodeObjectForKey:CPComboBoxItemsKey];
-        _listDelegate = [aCoder decodeObjectForKey:CPComboBoxListKey];
-        _delegate = [aCoder decodeObjectForKey:CPComboBoxDelegateKey];
-        _dataSource = [aCoder decodeObjectForKey:CPComboBoxDataSourceKey];
-        _usesDataSource = [aCoder decodeBoolForKey:CPComboBoxUsesDataSourceKey];
-        _completes = [aCoder decodeBoolForKey:CPComboBoxCompletesKey];
-        _numberOfVisibleItems = [aCoder decodeIntForKey:CPComboBoxNumberOfVisibleItemsKey];
-        _hasVerticalScroller = [aCoder decodeBoolForKey:CPComboBoxHasVerticalScrollerKey];
-        [self setButtonBordered:[aCoder decodeBoolForKey:CPComboBoxButtonBorderedKey]];
-    }
-
-    return self;
-}
-
-- (void)encodeWithCoder:(CPCoder)aCoder
-{
-    [super encodeWithCoder:aCoder];
-
-    [aCoder encodeObject:_items forKey:CPComboBoxItemsKey];
-    [aCoder encodeObject:_listDelegate forKey:CPComboBoxListKey];
-    [aCoder encodeObject:_delegate forKey:CPComboBoxDelegateKey];
-    [aCoder encodeObject:_dataSource forKey:CPComboBoxDataSourceKey];
-    [aCoder encodeBool:_usesDataSource forKey:CPComboBoxUsesDataSourceKey];
-    [aCoder encodeBool:_completes forKey:CPComboBoxCompletesKey];
-    [aCoder encodeInt:_numberOfVisibleItems forKey:CPComboBoxNumberOfVisibleItemsKey];
-    [aCoder encodeBool:_hasVerticalScroller forKey:CPComboBoxHasVerticalScrollerKey];
-    [aCoder encodeBool:[self isButtonBordered] forKey:CPComboBoxButtonBorderedKey];
-}
-
-@end
-
-
-var CPComboBoxCompletionTest = function(object, index, context)
-{
-    return object.toString().indexOf(context) === 0;
-};
 
 
 /*
@@ -1419,11 +831,11 @@ var CPComboBoxCompletionTest = function(object, index, context)
     switch (aBinding)
     {
         case CPContentBinding:
-            [_source setContent:newValue];
+            [_source _setContent:newValue];
             break;
 
         case CPContentValuesBinding:
-            [_source setContentValues:newValue];
+            [_source _setContentValues:newValue];
             break;
     }
 }

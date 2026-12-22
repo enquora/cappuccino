@@ -22,15 +22,18 @@
 
 /*
     Tests of a combo box that is edited with the window's field editor: the
-    keys of its list, the completion of typed text, the choice of an item,
-    forced selection, and the end of editing while the list shows. The tests
-    need no DOM. A window shows only with a DOM, so the list's panel here
-    keeps for itself whether it shows.
+    keys of its list, the completion of typed text, the selection that
+    follows the text, the choice of an item, a delegate that refuses text
+    that is not an item, and the end of editing while the list shows. The
+    tests need no DOM. A window shows only with a DOM, so the list's panel
+    here keeps for itself whether it shows.
 */
 
 @import <AppKit/AppKit.j>
 
+@class _CPComboBoxEditingTestDataSource
 @class _CPComboBoxEditingTestDelegate
+@class _CPComboBoxEditingTestFindingDataSource
 @class _CPComboBoxEditingTestList
 @class _CPComboBoxEditingTestModel
 @class _CPComboBoxEditingTestPanel
@@ -67,8 +70,8 @@
     [otherField setStringValue:@"Other"];
     [[theWindow contentView] addSubview:otherField];
 
-    list = [[_CPComboBoxEditingTestList alloc] initWithDataSource:comboBox];
-    [comboBox setListDelegate:list];
+    list = [[_CPComboBoxEditingTestList alloc] initWithDataSource:[comboBox cell]];
+    [[comboBox cell] _setList:list];
 
     delegate = [_CPComboBoxEditingTestDelegate new];
     [comboBox setDelegate:delegate];
@@ -129,6 +132,23 @@
     [self assertSelectedRange:CPMakeRange(0, 5)];
 }
 
+/*
+    Safari offered passwords in a combo box. A <textarea> gets no such offer.
+*/
+- (void)testAComboBoxIsEditedInAnElementWithoutAutoFill
+{
+    [self startEditing];
+    [self assert:@"textarea" equals:[editor _inputElementTagName]];
+
+    [theWindow makeFirstResponder:otherField];
+    [self assert:@"input" equals:[editor _inputElementTagName] message:@"the next field decides for itself"];
+
+    [comboBox setEditable:NO];
+    [comboBox setSelectable:YES];
+    [self startEditing];
+    [self assert:@"textarea" equals:[editor _inputElementTagName]];
+}
+
 - (void)testReturnMakesTheTypedTextTheValueAndSendsTheAction
 {
     [self startEditing];
@@ -148,7 +168,7 @@
     [self replaceTextWith:@"Beta"];
     [self pressKey:CPDownArrowFunctionKey];
 
-    [self assertTrue:[comboBox listIsVisible]];
+    [self assertTrue:[list isVisible]];
     [self assert:1 equals:[comboBox indexOfSelectedItem]];
     [self assert:@"Beta" equals:[editor string]];
     [self assertEditingGoesOn];
@@ -176,7 +196,7 @@
     [self pressKey:CPDownArrowFunctionKey];
     [self pressKey:CPCarriageReturnCharacter];
 
-    [self assertFalse:[comboBox listIsVisible]];
+    [self assertFalse:[list isVisible]];
     [self assert:@"Beta" equals:[comboBox stringValue]];
     [self assert:1 equals:[target actionCount]];
     [self assert:@"Beta" equals:[target valueAtAction]];
@@ -192,7 +212,7 @@
     [self pressKey:CPDownArrowFunctionKey];
     [self pressKey:CPEnterCharacter];
 
-    [self assertFalse:[comboBox listIsVisible]];
+    [self assertFalse:[list isVisible]];
     [self assert:@"Beta" equals:[comboBox stringValue]];
     [self assert:1 equals:[target actionCount]];
 }
@@ -214,7 +234,7 @@
 
     [self pressKey:CPCarriageReturnCharacter];
 
-    [self assertFalse:[comboBox listIsVisible]];
+    [self assertFalse:[list isVisible]];
     [self assert:1 equals:[target actionCount]];
     [self assert:@"New" equals:[target valueAtAction]];
     [self assert:@"New" equals:[model name]];
@@ -235,7 +255,7 @@
     [self pressKey:CPDownArrowFunctionKey];
     [self pressKey:CPCarriageReturnCharacter];
 
-    [self assertFalse:[comboBox listIsVisible]];
+    [self assertFalse:[list isVisible]];
     [self assert:0 equals:[target buttonCount]];
 }
 
@@ -247,7 +267,7 @@
     [self pressKey:CPDownArrowFunctionKey];
     [self pressKey:CPEscapeFunctionKey];
 
-    [self assertFalse:[comboBox listIsVisible]];
+    [self assertFalse:[list isVisible]];
     [self assert:@"New" equals:[editor string]];
     [self assert:0 equals:[target actionCount]];
     [self assertEditingGoesOn];
@@ -262,7 +282,7 @@
     [self startEditing];
 
     [editor doCommandBySelector:@selector(moveDown:)];
-    [self assertTrue:[comboBox listIsVisible]];
+    [self assertTrue:[list isVisible]];
 
     [editor doCommandBySelector:@selector(moveDown:)];
     [editor doCommandBySelector:@selector(moveDown:)];
@@ -270,12 +290,12 @@
     [self assert:1 equals:[comboBox indexOfSelectedItem]];
 
     [editor doCommandBySelector:@selector(insertNewline:)];
-    [self assertFalse:[comboBox listIsVisible]];
+    [self assertFalse:[list isVisible]];
     [self assert:@"Beta" equals:[comboBox stringValue]];
 
     [editor doCommandBySelector:@selector(moveDown:)];
     [editor doCommandBySelector:@selector(cancelOperation:)];
-    [self assertFalse:[comboBox listIsVisible]];
+    [self assertFalse:[list isVisible]];
     [self assertEditingGoesOn];
 }
 
@@ -286,7 +306,7 @@
     [self startEditing];
     [self pressKey:CPDownArrowFunctionKey];
 
-    [self assertFalse:[comboBox listIsVisible]];
+    [self assertFalse:[list isVisible]];
 }
 
 - (void)testTheDelegateGetsReturnBeforeTheList
@@ -298,7 +318,7 @@
     [self pressKey:CPDownArrowFunctionKey];
     [self pressKey:CPCarriageReturnCharacter];
 
-    [self assertTrue:[comboBox listIsVisible]];
+    [self assertTrue:[list isVisible]];
     [self assert:0 equals:[target actionCount]];
 }
 
@@ -424,12 +444,134 @@
     [self assert:@"Alpha" equals:[comboBox stringValue]];
 }
 
+/*
+    The data source does not complete texts itself, so its items do.
+*/
+- (void)testTypingCompletesTheTextWithAnItemOfTheDataSource
+{
+    [self useDataSourceOfClass:_CPComboBoxEditingTestDataSource];
+    [comboBox setCompletes:YES];
+
+    [self startEditing];
+    [self replaceTextWith:@"Tw"];
+
+    [self assert:@"Two" equals:[editor string]];
+    [self assertSelectedRange:CPMakeRange(2, 1)];
+}
+
+// MARK: - Selection and text
+
+- (_CPComboBoxEditingTestDataSource)useDataSourceOfClass:(Class)aClass
+{
+    var dataSource = [aClass new];
+
+    [comboBox setUsesDataSource:YES];
+    [comboBox setDataSource:dataSource];
+
+    return dataSource;
+}
+
+- (void)testTypingSelectsTheMatchingItemWhileTheListShows
+{
+    [self startEditing];
+    [self pressKey:CPDownArrowFunctionKey];
+
+    [self replaceTextWith:@"Gamma"];
+    [self assert:2 equals:[comboBox indexOfSelectedItem]];
+
+    [self replaceTextWith:@"Gam"];
+    [self assert:CPNotFound equals:[comboBox indexOfSelectedItem]];
+}
+
+- (void)testTypingLeavesTheSelectionAloneWhileTheListIsClosed
+{
+    [comboBox selectItemAtIndex:2];
+
+    [self startEditing];
+    [self replaceTextWith:@"Beta"];
+
+    [self assert:2 equals:[comboBox indexOfSelectedItem]];
+}
+
+/*
+    An item that is selected in code, before there is any text, is the one
+    at which the list opens.
+*/
+- (void)testTheListOpensAtTheItemSelectedInCodeIfThereIsNoText
+{
+    [comboBox setStringValue:@""];
+    [comboBox selectItemAtIndex:2];
+
+    [self startEditing];
+    [self pressKey:CPDownArrowFunctionKey];
+    [self assert:2 equals:[comboBox indexOfSelectedItem]];
+    [self assert:@"" equals:[editor string]];
+
+    [self pressKey:CPCarriageReturnCharacter];
+    [self assert:@"Gamma" equals:[comboBox stringValue]];
+    [self assert:@"Gamma" equals:[target valueAtAction]];
+}
+
+- (void)testTheListOpensWithNoItemSelectedIfNoneMatchesTheText
+{
+    [comboBox selectItemAtIndex:2];
+
+    [self startEditing];
+    [self replaceTextWith:@"New"];
+    [self pressKey:CPDownArrowFunctionKey];
+
+    [self assert:CPNotFound equals:[comboBox indexOfSelectedItem]];
+}
+
+- (void)testDeletingTheTextDeselectsTheItemWhileTheListShows
+{
+    [self startEditing];
+    [self pressKey:CPDownArrowFunctionKey];
+    [self assert:0 equals:[comboBox indexOfSelectedItem]];
+
+    [editor selectAll:nil];
+    [editor deleteBackward:nil];
+
+    [self assert:CPNotFound equals:[comboBox indexOfSelectedItem]];
+}
+
+/*
+    Without -comboBox:indexOfItemWithStringValue: the combo box does not
+    synchronize the selection with the text.
+*/
+- (void)testTheSelectionIgnoresTheTextIfTheDataSourceFindsNoItems
+{
+    [self useDataSourceOfClass:_CPComboBoxEditingTestDataSource];
+    [comboBox selectItemAtIndex:1];
+
+    [self startEditing];
+    [self pressKey:CPDownArrowFunctionKey];
+    [self assert:1 equals:[comboBox indexOfSelectedItem]];
+
+    [self replaceTextWith:@"Three"];
+    [self assert:1 equals:[comboBox indexOfSelectedItem]];
+}
+
+- (void)testTheDataSourceIsAskedForTheItemOfTheCompletedText
+{
+    var dataSource = [self useDataSourceOfClass:_CPComboBoxEditingTestFindingDataSource];
+
+    [comboBox setCompletes:YES];
+
+    [self startEditing];
+    [self pressKey:CPDownArrowFunctionKey];
+    [self replaceTextWith:@"Tw"];
+
+    [self assert:@"Two" equals:[dataSource lastString]];
+    [self assert:1 equals:[comboBox indexOfSelectedItem]];
+}
+
 // MARK: - Choosing an item
 
 - (void)testPressingAnItemChoosesItWhileEditingGoesOn
 {
     [self startEditing];
-    [comboBox popUpList];
+    [comboBox _popUpList];
     [comboBox selectItemAtIndex:2];
     [list closeListAfterItemClick];
 
@@ -444,7 +586,7 @@
 {
     [self startEditing];
     [self replaceTextWith:@"Typed"];
-    [comboBox popUpList];
+    [comboBox _popUpList];
     [comboBox selectItemAtIndex:1];
     [list closeListAfterItemClick];
 
@@ -454,7 +596,7 @@
 
 - (void)testPressingAnItemGivesTheComboBoxTheFocus
 {
-    [comboBox popUpList];
+    [comboBox _popUpList];
     [comboBox selectItemAtIndex:1];
     [list closeListAfterItemClick];
 
@@ -470,7 +612,7 @@
     [comboBox bind:CPValueBinding toObject:model withKeyPath:@"name" options:nil];
 
     [self startEditing];
-    [comboBox popUpList];
+    [comboBox _popUpList];
     [comboBox selectItemAtIndex:1];
     [list closeListAfterItemClick];
 
@@ -486,7 +628,7 @@
 {
     [comboBox _popUpButtonWasClicked];
 
-    [self assertTrue:[comboBox listIsVisible]];
+    [self assertTrue:[list isVisible]];
     [self assertEditingGoesOn];
 }
 
@@ -496,121 +638,120 @@
     [self replaceTextWith:@"Typed"];
 
     [comboBox _popUpButtonWasClicked];
-    [self assertTrue:[comboBox listIsVisible]];
+    [self assertTrue:[list isVisible]];
     [self assert:@"Typed" equals:[editor string]];
 
     [comboBox _popUpButtonWasClicked];
-    [self assertFalse:[comboBox listIsVisible]];
+    [self assertFalse:[list isVisible]];
     [self assert:@"Typed" equals:[editor string]];
     [self assertEditingGoesOn];
-}
-
-// MARK: - Forced selection
-
-- (void)testForcedSelectionPutsTheLastItemBackWhenEditingEnds
-{
-    [comboBox setForceSelection:YES];
-
-    [self startEditing];
-    [self replaceTextWith:@"Unknown"];
-    [self pressKey:CPCarriageReturnCharacter];
-
-    [self assert:@"Alpha" equals:[comboBox stringValue]];
-    [self assert:@"Alpha" equals:[target valueAtAction] message:@"the action does not see the unknown text"];
-}
-
-- (void)testForcedSelectionAcceptsATypedItem
-{
-    [comboBox setForceSelection:YES];
-
-    [self startEditing];
-    [self replaceTextWith:@"Beta"];
-    [theWindow makeFirstResponder:otherField];
-
-    [self assert:@"Beta" equals:[comboBox stringValue]];
-}
-
-- (void)testForcedSelectionAllowsNoText
-{
-    [comboBox setForceSelection:YES];
-
-    [self startEditing];
-    [editor deleteBackward:nil];
-    [theWindow makeFirstResponder:otherField];
-
-    [self assert:@"" equals:[comboBox stringValue]];
-
-    [self startEditing];
-    [self replaceTextWith:@"Unknown"];
-    [theWindow makeFirstResponder:otherField];
-
-    [self assert:@"" equals:[comboBox stringValue] message:@"no text is what there was before"];
-}
-
-- (void)testEscapeInTheListPutsTheLastItemBack
-{
-    [comboBox setForceSelection:YES];
-
-    [self startEditing];
-    [self replaceTextWith:@"Unknown"];
-    [self pressKey:CPDownArrowFunctionKey];
-    [self pressKey:CPEscapeFunctionKey];
-
-    [self assertFalse:[comboBox listIsVisible]];
-    [self assert:@"Alpha" equals:[editor string]];
-    [self assertEditingGoesOn];
-}
-
-- (void)testReturnInTheListPutsTheLastItemBackIfNoneIsSelected
-{
-    [comboBox setForceSelection:YES];
-
-    [self startEditing];
-    [self replaceTextWith:@"Unknown"];
-    [self pressKey:CPDownArrowFunctionKey];
-    [self pressKey:CPCarriageReturnCharacter];
-
-    [self assertFalse:[comboBox listIsVisible]];
-    [self assert:@"Alpha" equals:[comboBox stringValue]];
-    [self assert:1 equals:[target actionCount]];
-    [self assert:@"Alpha" equals:[target valueAtAction]];
 }
 
 /*
     The cell draws the placeholder under an empty field editor, so it must
-    be drawn again when the last item takes the place of no text.
+    be drawn again when an item takes the place of no text.
 */
-- (void)testPuttingTheLastItemBackHidesThePlaceholder
+- (void)testChoosingAnItemHidesThePlaceholder
 {
     [comboBox setPlaceholderString:@"Choose"];
-    [comboBox setForceSelection:YES];
+    [comboBox setStringValue:@""];
 
     [self startEditing];
-    [editor deleteBackward:nil];
+    [self pressKey:CPDownArrowFunctionKey];
     [self pressKey:CPDownArrowFunctionKey];
     [comboBox setNeedsLayout:NO];
-    [self pressKey:CPEscapeFunctionKey];
+    [self pressKey:CPCarriageReturnCharacter];
 
     [self assert:@"Alpha" equals:[editor string]];
     [self assertTrue:[comboBox needsLayout]];
 }
 
+// MARK: - A delegate that accepts only items
+
 /*
-    An item that was typed and then discarded with the editing is not the
-    last item.
+    The user may enter only an item, or nothing, if the delegate refuses to
+    end the editing of any other text.
 */
-- (void)testForcedSelectionForgetsADiscardedItem
+- (void)testTheDelegateKeepsAnUnlistedTextEditingAtReturn
 {
-    [comboBox setForceSelection:YES];
+    [delegate setAcceptsOnlyItems:YES];
+
+    [self startEditing];
+    [self replaceTextWith:@"Unknown"];
+    [self pressKey:CPCarriageReturnCharacter];
+
+    [self assertEditingGoesOn];
+    [self assert:@"Unknown" equals:[editor string]];
+    [self assert:0 equals:[target actionCount]];
+}
+
+- (void)testTheDelegateKeepsAnUnlistedTextEditingAsTheFocusMoves
+{
+    [delegate setAcceptsOnlyItems:YES];
+
+    [self startEditing];
+    [self replaceTextWith:@"Unknown"];
+    [theWindow makeFirstResponder:otherField];
+
+    [self assertEditingGoesOn];
+    [self assert:@"Unknown" equals:[editor string]];
+    [self assertNull:[otherField currentEditor]];
+}
+
+- (void)testTheDelegateKeepsAnUnlistedTextEditingWithNoItemSelected
+{
+    [delegate setAcceptsOnlyItems:YES];
+
+    [self startEditing];
+    [self replaceTextWith:@"Unknown"];
+    [self pressKey:CPDownArrowFunctionKey];
+    [self pressKey:CPCarriageReturnCharacter];
+
+    [self assertFalse:[list isVisible]];
+    [self assertEditingGoesOn];
+    [self assert:0 equals:[target actionCount]];
+}
+
+- (void)testTheDelegateAcceptsATypedItem
+{
+    [delegate setAcceptsOnlyItems:YES];
 
     [self startEditing];
     [self replaceTextWith:@"Beta"];
-    [comboBox abortEditing];
-
-    [self startEditing];
     [theWindow makeFirstResponder:otherField];
 
+    [self assertNull:[comboBox currentEditor]];
+    [self assert:@"Beta" equals:[comboBox stringValue]];
+}
+
+- (void)testTheDelegateAcceptsNoText
+{
+    [delegate setAcceptsOnlyItems:YES];
+
+    [self startEditing];
+    [editor deleteBackward:nil];
+    [theWindow makeFirstResponder:otherField];
+
+    [self assertNull:[comboBox currentEditor]];
+    [self assert:@"" equals:[comboBox stringValue]];
+}
+
+- (void)testChoosingAnItemReplacesARefusedText
+{
+    [delegate setAcceptsOnlyItems:YES];
+
+    [self startEditing];
+    [self replaceTextWith:@"Unknown"];
+    [self pressKey:CPCarriageReturnCharacter];
+    [self pressKey:CPDownArrowFunctionKey];
+    [self pressKey:CPDownArrowFunctionKey];
+    [self pressKey:CPCarriageReturnCharacter];
+
     [self assert:@"Alpha" equals:[comboBox stringValue]];
+    [self assert:1 equals:[target actionCount]];
+
+    [theWindow makeFirstResponder:otherField];
+    [self assertNull:[comboBox currentEditor]];
 }
 
 // MARK: - Ending editing while the list shows
@@ -618,10 +759,10 @@
 - (void)testMovingToAnotherFieldClosesTheList
 {
     [self startEditing];
-    [comboBox popUpList];
+    [comboBox _popUpList];
     [theWindow makeFirstResponder:otherField];
 
-    [self assertFalse:[comboBox listIsVisible]];
+    [self assertFalse:[list isVisible]];
     [self assertNull:[comboBox currentEditor]];
     [self assert:editor same:[otherField currentEditor]];
     [self assert:editor same:[theWindow firstResponder]];
@@ -634,12 +775,12 @@
 - (void)testEndingEditingClosesAPressedListAtOnce
 {
     [self startEditing];
-    [comboBox popUpList];
+    [comboBox _popUpList];
     [list setListWasClicked:YES];
     [list setItemWasClicked:YES];
     [theWindow makeFirstResponder:otherField];
 
-    [self assertFalse:[comboBox listIsVisible]];
+    [self assertFalse:[list isVisible]];
 }
 
 /*
@@ -651,11 +792,11 @@
     [delegate setResponderAtDismiss:otherField];
 
     [self startEditing];
-    [comboBox popUpList];
+    [comboBox _popUpList];
     [self pressKey:CPEscapeFunctionKey];
 
     [self assert:1 equals:[delegate dismissCount]];
-    [self assertFalse:[comboBox listIsVisible]];
+    [self assertFalse:[list isVisible]];
     [self assertNull:[comboBox currentEditor]];
     [self assert:editor same:[otherField currentEditor]];
     [self assert:editor same:[theWindow firstResponder]];
@@ -664,10 +805,10 @@
 - (void)testSettingTheValueClosesTheList
 {
     [self startEditing];
-    [comboBox popUpList];
+    [comboBox _popUpList];
     [comboBox setStringValue:@"Gamma"];
 
-    [self assertFalse:[comboBox listIsVisible]];
+    [self assertFalse:[list isVisible]];
     [self assertNull:[comboBox currentEditor]];
     [self assert:@"Gamma" equals:[comboBox stringValue]];
 }
@@ -681,12 +822,12 @@
     [theWindow makeFirstResponder:comboBox];
 
     [self pressKey:CPDownArrowFunctionKey];
-    [self assertTrue:[comboBox listIsVisible]];
+    [self assertTrue:[list isVisible]];
 
     [self pressKey:CPDownArrowFunctionKey];
     [self pressKey:CPCarriageReturnCharacter];
 
-    [self assertFalse:[comboBox listIsVisible]];
+    [self assertFalse:[list isVisible]];
     [self assert:@"Beta" equals:[comboBox stringValue]];
     [self assert:@"Beta" equals:[target valueAtAction]];
     [self assert:1 equals:[target actionCount]];
@@ -714,10 +855,10 @@
     [comboBox setEditable:NO];
     [comboBox setSelectable:YES];
     [theWindow makeFirstResponder:comboBox];
-    [comboBox popUpList];
+    [comboBox _popUpList];
     [theWindow makeFirstResponder:otherField];
 
-    [self assertFalse:[comboBox listIsVisible]];
+    [self assertFalse:[list isVisible]];
     [self assert:editor same:[otherField currentEditor]];
 }
 
@@ -768,11 +909,12 @@
 
 /*
     Records the changes that a combo box reports and how often its list
-    closes. If a test asks for it, handles a command, or moves the focus
-    when the list closes.
+    closes. If a test asks for it, handles a command, moves the focus when
+    the list closes, or ends editing only with an item or no text.
 */
 @implementation _CPComboBoxEditingTestDelegate : CPObject
 {
+    BOOL        _acceptsOnlyItems @accessors(setter=setAcceptsOnlyItems:);
     int         _changeCount @accessors(readonly, property=changeCount);
     int         _dismissCount @accessors(readonly, property=dismissCount);
     BOOL        _readsValueAtChange @accessors(setter=setReadsValueAtChange:);
@@ -814,6 +956,60 @@
 - (BOOL)control:(CPControl)aControl textView:(CPText)aFieldEditor doCommandBySelector:(SEL)aSelector
 {
     return aSelector === _handledCommand;
+}
+
+- (BOOL)control:(CPControl)aControl textShouldEndEditing:(CPText)aFieldEditor
+{
+    var string = [aFieldEditor string];
+
+    return !_acceptsOnlyItems || string.length === 0 || [aControl indexOfItemWithObjectValue:string] !== CPNotFound;
+}
+
+@end
+
+/*
+    A data source that provides items, and leaves completing a text and
+    finding its item to the combo box.
+*/
+@implementation _CPComboBoxEditingTestDataSource : CPObject
+{
+    CPArray _items @accessors(readonly, property=items);
+}
+
+- (id)init
+{
+    self = [super init];
+
+    if (self)
+        _items = [@"One", @"Two", @"Three"];
+
+    return self;
+}
+
+- (int)numberOfItemsInComboBox:(CPComboBox)aComboBox
+{
+    return _items.length;
+}
+
+- (id)comboBox:(CPComboBox)aComboBox objectValueForItemAtIndex:(int)anIndex
+{
+    return _items[anIndex];
+}
+
+@end
+
+/*
+    A data source that also finds the item of a text, and records the text.
+*/
+@implementation _CPComboBoxEditingTestFindingDataSource : _CPComboBoxEditingTestDataSource
+{
+    CPString    _lastString @accessors(readonly, property=lastString);
+}
+
+- (int)comboBox:(CPComboBox)aComboBox indexOfItemWithStringValue:(CPString)aString
+{
+    _lastString = aString;
+    return [[self items] indexOfObject:aString];
 }
 
 @end

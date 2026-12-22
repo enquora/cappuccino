@@ -56,6 +56,7 @@
 @import "CPColorSpace.j"
 @import "CPColorWell.j"
 @import "CPComboBox.j"
+@import "CPComboBoxCell.j"
 @import "CPCompatibility.j"
 @import "CPControl.j"
 @import "CPController.j"

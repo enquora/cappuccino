@@ -91,19 +91,8 @@
                             <binding destination="450" name="value" keyPath="cibCombo.completes" id="535"/>
                         </connections>
                     </button>
-                    <button id="536">
-                        <rect key="frame" x="247" y="43" width="117" height="18"/>
-                        <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
-                        <buttonCell key="cell" type="check" title="Force selection" bezelStyle="regularSquare" imagePosition="left" alignment="left" inset="2" id="537">
-                            <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
-                            <font key="font" metaFont="system"/>
-                        </buttonCell>
-                        <connections>
-                            <binding destination="450" name="value" keyPath="cibCombo.forceSelection" id="548"/>
-                        </connections>
-                    </button>
                     <button id="539">
-                        <rect key="frame" x="247" y="18" width="129" height="18"/>
+                        <rect key="frame" x="247" y="43" width="129" height="18"/>
                         <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
                         <buttonCell key="cell" type="check" title="Vertical scrollbar" bezelStyle="regularSquare" imagePosition="left" alignment="left" state="on" inset="2" id="540">
                             <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>

@@ -35,15 +35,20 @@
     return [super NS_initWithCoder:aCoder];
 }
 
+/*
+    2026-12-22: The items and the settings of the list belong to the cell,
+    which the combo box passes them to. The items come after
+    -setUsesDataSource:, which can empty them.
+*/
 - (void)NS_initWithCell:(NSCell)cell
 {
     [super NS_initWithCell:cell];
 
-    _items = [cell itemList];
-    _usesDataSource = [cell usesDataSource];
-    _completes = [cell completes];
-    _numberOfVisibleItems = [cell visibleItemCount];
-    _hasVerticalScroller = [cell hasVerticalScroller];
+    [self setUsesDataSource:[cell usesDataSource]];
+    [[self cell] _setItems:[cell itemList]];
+    [self setCompletes:[cell completes]];
+    [self setNumberOfVisibleItems:[cell visibleItemCount]];
+    [self setHasVerticalScroller:[cell hasVerticalScroller]];
     [self setButtonBordered:[cell borderedButton]];
     [self setEnabled:[cell isEnabled]];
 }
