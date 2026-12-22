@@ -117,6 +117,18 @@
     [self assert:@"21.5" equals:[editor string] message:@"the editor gets the editing string"];
 }
 
+- (void)testTheEditorOfACellThatCanOnlyBeSelectedGetsTheStringTheCellShows
+{
+    var cell = [[CPCell alloc] initTextCell:@""];
+
+    [cell setFormatter:[_CPCellEditingTestUnitFormatter new]];
+    [cell setObjectValue:21.5];
+    [cell setSelectable:YES];
+    [cell editWithFrame:frame inView:view editor:editor delegate:nil event:nil];
+
+    [self assert:@"21.5 °C" equals:[editor string]];
+}
+
 - (void)testWithoutAFormatterTheEditorGetsTheCellsString
 {
     var cell = [[CPCell alloc] initTextCell:@"Plain"];

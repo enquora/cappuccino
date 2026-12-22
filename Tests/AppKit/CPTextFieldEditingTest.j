@@ -36,7 +36,10 @@
 @class _CPTextFieldEditingTestTarget
 @class _CPTextFieldEditingTestModel
 @class _CPTextFieldEditingTestUppercaseFormatter
+@class _CPTextFieldEditingTestWeightFormatter
 @class _CPTextFieldEditingTestResponderView
+@class _CPTextFieldEditingTestWindowDelegate
+@class _CPTextFieldEditingTestMeasuringEditor
 
 @implementation CPTextFieldEditingTest : OJTestCase
 {
@@ -1143,6 +1146,300 @@
     [self assert:0 equals:[target actionCount]];
 }
 
+// MARK: - A field that can be selected but not edited
+
+- (void)makeFieldSelectable
+{
+    [field setEditable:NO];
+    [field setSelectable:YES];
+}
+
+- (void)testASelectableFieldIsGivenTheFieldEditor
+{
+    [self makeFieldSelectable];
+    [theWindow makeFirstResponder:field];
+
+    [self assert:editor same:[theWindow firstResponder]];
+    [self assert:editor same:[field currentEditor]];
+    [self assertTrue:[editor isSelectable]];
+    [self assertFalse:[editor isEditable]];
+    [self assert:@"Original" equals:[editor string]];
+    [self assertTrue:CPEqualRanges(CPMakeRange(0, 8), [editor selectedRange])];
+}
+
+- (void)testAPressGivesASelectableFieldTheFieldEditor
+{
+    [self makeFieldSelectable];
+    [field mouseDown:[self mouseEvent:CPLeftMouseDown atX:20.0]];
+
+    [self assert:editor same:[theWindow firstResponder]];
+    [self assert:editor same:[field currentEditor]];
+}
+
+- (void)testAFieldThatIsNotSelectableIsNotGivenTheFieldEditor
+{
+    [field setSelectable:NO];
+    [theWindow makeFirstResponder:field];
+    [field selectText:nil];
+
+    [self assertNull:[field currentEditor]];
+    [self assertNull:[editor superview]];
+}
+
+- (void)testASelectableFieldDoesNotShowThatItIsEdited
+{
+    [self makeFieldSelectable];
+    [theWindow makeFirstResponder:field];
+
+    [self assertTrue:[theWindow isKeyWindow]];
+    [self assertFalse:[field hasThemeState:CPThemeStateEditing] message:@"no focus ring"];
+}
+
+- (void)testTypingInASelectableFieldChangesNothing
+{
+    [self makeFieldSelectable];
+    [theWindow makeFirstResponder:field];
+    [self replaceTextWith:@"Typed"];
+    [editor deleteBackward:nil];
+
+    [self assert:@"Original" equals:[editor string]];
+    [self assert:@"Original" equals:[field stringValue]];
+    [self assert:[] equals:[delegate messages]];
+}
+
+/*
+    The end is reported although nothing was edited, because the field
+    editor left the field. Nothing can need validating, and there is no
+    edited value to send an action for.
+*/
+- (void)testLeavingASelectableFieldIsReportedButSendsNoAction
+{
+    [self makeFieldSelectable];
+    [field setSendsActionOnEndEditing:YES];
+    [delegate setShouldEndEditing:NO];
+    [theWindow makeFirstResponder:field];
+    [theWindow makeFirstResponder:nil];
+
+    [self assertNull:[field currentEditor]];
+    [self assert:[@"controlTextDidEndEditing:"] equals:[delegate messages]];
+    [self assert:[CPControlTextDidEndEditingNotification] equals:[self observedNames]];
+    [self assert:1 equals:[delegate focusCount]];
+    [self assert:1 equals:[delegate blurCount]];
+    [self assert:0 equals:[target actionCount]];
+    [self assert:@"Original" equals:[field stringValue]];
+}
+
+- (void)testReturnInASelectableFieldDoesNothing
+{
+    [self makeFieldSelectable];
+    [theWindow makeFirstResponder:field];
+    [editor setSelectedRange:CPMakeRange(2, 3)];
+    [editor doCommandBySelector:@selector(insertNewline:)];
+
+    [self assert:editor same:[field currentEditor]];
+    [self assertTrue:CPEqualRanges(CPMakeRange(2, 3), [editor selectedRange])];
+    [self assert:0 equals:[target actionCount]];
+    [self assert:[] equals:[self observedNames]];
+}
+
+- (void)testTabLeavesASelectableField
+{
+    var nextField = [self otherField];
+
+    [self makeFieldSelectable];
+    [field setNextKeyView:nextField];
+    [theWindow makeFirstResponder:field];
+    [editor doCommandBySelector:@selector(insertTab:)];
+
+    [self assertNull:[field currentEditor]];
+    [self assert:editor same:[nextField currentEditor]];
+    [self assertTrue:[editor isEditable] message:@"the next field can be edited"];
+}
+
+/*
+    A label can show a value that its model only computes, and has no way
+    to set.
+*/
+- (void)testSelectingDoesNotSetTheBoundValue
+{
+    var model = [_CPTextFieldEditingTestModel new];
+
+    [model setName:@"Bound"];
+    [field bind:CPValueBinding toObject:model withKeyPath:@"name" options:nil];
+    [self makeFieldSelectable];
+    [model addObserver:self forKeyPath:@"name" options:CPKeyValueObservingOptionOld | CPKeyValueObservingOptionNew context:nil];
+
+    [theWindow makeFirstResponder:field];
+    [self assert:@"Bound" equals:[editor string]];
+    [theWindow makeFirstResponder:nil];
+
+    [model removeObserver:self forKeyPath:@"name"];
+    [field unbind:CPValueBinding];
+
+    [self assert:[] equals:observedChanges];
+}
+
+- (void)testASelectableFieldKeepsShowingItsFormattedValue
+{
+    [field setFormatter:[_CPTextFieldEditingTestWeightFormatter new]];
+    [field setObjectValue:21.5];
+    [self makeFieldSelectable];
+    [theWindow makeFirstResponder:field];
+
+    [self assert:@"21.5 kg" equals:[editor string]];
+    [self assert:21.5 equals:[field objectValue] message:@"while it is selected"];
+
+    [theWindow makeFirstResponder:nil];
+
+    [self assert:21.5 equals:[field objectValue] message:@"afterwards"];
+    [self assert:@"21.5 kg" equals:[field stringValue]];
+}
+
+- (void)testASelectableFieldThatBecomesEditableIsEditedAtOnce
+{
+    [field setFormatter:[_CPTextFieldEditingTestWeightFormatter new]];
+    [field setObjectValue:21.5];
+    [self makeFieldSelectable];
+    [theWindow makeFirstResponder:field];
+    [field setEditable:YES];
+
+    [self assert:editor same:[field currentEditor]];
+    [self assert:editor same:[theWindow firstResponder]];
+    [self assertTrue:[editor isEditable]];
+    [self assert:@"21.5" equals:[editor string] message:@"the text to edit has no unit"];
+    [self assertTrue:[field hasThemeState:CPThemeStateEditing]];
+
+    [self replaceTextWith:@"22"];
+    [editor insertNewline:nil];
+
+    [self assert:22 equals:[field objectValue]];
+    [self assert:1 equals:[target actionCount]];
+}
+
+- (void)testASelectableFieldThatStopsBeingSelectableLosesTheFieldEditor
+{
+    [self makeFieldSelectable];
+    [theWindow makeFirstResponder:field];
+    [field setSelectable:NO];
+
+    [self assertNull:[field currentEditor]];
+    [self assert:theWindow same:[theWindow firstResponder]];
+}
+
+- (void)testSettingTheValueOfASelectableFieldTakesTheFieldEditorAway
+{
+    [self makeFieldSelectable];
+    [theWindow makeFirstResponder:field];
+    [field setStringValue:@"Changed"];
+
+    [self assertNull:[field currentEditor]];
+    [self assert:@"Changed" equals:[field stringValue]];
+}
+
+- (void)testASelectableFieldOffersAndCopiesItsSelection
+{
+    var item = [[CPMenuItem alloc] initWithTitle:@"" action:@selector(copy:) keyEquivalent:nil];
+
+    [self makeFieldSelectable];
+    [self assertFalse:!![field validateUserInterfaceItem:item] message:@"nothing is selected yet"];
+
+    [theWindow makeFirstResponder:field];
+    [field setSelectedRange:CPMakeRange(0, 4)];
+
+    [self assertTrue:CPEqualRanges(CPMakeRange(0, 4), [field selectedRange])];
+    [self assertTrue:!![field validateUserInterfaceItem:item]];
+
+    /* The menu keeps the selection from when it opened, and Copy uses it. */
+    var menu = [field menuForEvent:nil];
+
+    [editor setSelectedRange:CPMakeRange(8, 0)];
+    [field copy:[menu itemAtIndex:1]];
+
+    [self assert:@"Orig" equals:[[CPPasteboard generalPasteboard] stringForType:CPStringPboardType]];
+
+    var refusedActions = [@selector(cut:), @selector(paste:), @selector(delete:)];
+
+    for (var i = 0; i < refusedActions.length; i++)
+    {
+        [item setAction:refusedActions[i]];
+        [self assertFalse:!![field validateUserInterfaceItem:item] message:CPStringFromSelector(refusedActions[i])];
+    }
+}
+
+// MARK: - Dragging from the first press
+
+/*
+    Returns a mouse event at aX in the window.
+*/
+- (CPEvent)mouseEvent:(CPEventType)aType atX:(float)aX
+{
+    return [CPEvent mouseEventWithType:aType location:CGPointMake(aX, 20.0) modifierFlags:0 timestamp:0 windowNumber:[theWindow windowNumber] context:nil eventNumber:0 clickCount:1 pressure:0];
+}
+
+/*
+    The press that gives a field the field editor goes to the field, and so
+    does the drag that follows it.
+*/
+- (void)assertDraggingSelectsText
+{
+    var windowDelegate = [_CPTextFieldEditingTestWindowDelegate new],
+        measuringEditor = [[_CPTextFieldEditingTestMeasuringEditor alloc] initWithFrame:CGRectMakeZero()];
+
+    [windowDelegate setEditor:measuringEditor];
+    [theWindow setDelegate:windowDelegate];
+
+    [field mouseDown:[self mouseEvent:CPLeftMouseDown atX:20.0]];
+    [self assert:measuringEditor same:[field currentEditor]];
+
+    [field mouseDragged:[self mouseEvent:CPLeftMouseDragged atX:60.0]];
+    [self assertTrue:CPEqualRanges(CPMakeRange(2, 4), [measuringEditor selectedRange])];
+
+    [field mouseUp:[self mouseEvent:CPLeftMouseUp atX:60.0]];
+    [field mouseDragged:[self mouseEvent:CPLeftMouseDragged atX:80.0]];
+    [self assertTrue:CPEqualRanges(CPMakeRange(2, 4), [measuringEditor selectedRange]) message:@"the drag is over"];
+
+    [theWindow setDelegate:nil];
+}
+
+- (void)testDraggingInASelectableFieldSelectsText
+{
+    [self makeFieldSelectable];
+    [self assertDraggingSelectsText];
+}
+
+- (void)testDraggingInAnEditableFieldSelectsText
+{
+    [self assertDraggingSelectsText];
+}
+
+@end
+
+/*
+    Gives every object in the window the test's field editor.
+*/
+@implementation _CPTextFieldEditingTestWindowDelegate : CPObject
+{
+    CPText  _editor @accessors(property=editor);
+}
+
+- (CPText)windowWillReturnFieldEditor:(CPWindow)aWindow toObject:(id)anObject
+{
+    return _editor;
+}
+
+@end
+
+/*
+    A field editor whose characters are all 10 points wide, starting at the
+    left edge of the window. Text cannot be measured without a DOM.
+*/
+@implementation _CPTextFieldEditingTestMeasuringEditor : _CPFieldEditor
+
+- (CPInteger)_characterIndexForEvent:(CPEvent)anEvent
+{
+    return MIN(ROUND([anEvent locationInWindow].x / 10.0), [self string].length);
+}
+
 @end
 
 /*
@@ -1314,6 +1611,33 @@
 
     @deref(aNewString) = capitals;
     return NO;
+}
+
+@end
+
+/*
+    Shows a number with its unit, and gives the number alone as the editing
+    string. It reads only a number without a unit.
+*/
+@implementation _CPTextFieldEditingTestWeightFormatter : CPFormatter
+
+- (CPString)stringForObjectValue:(id)anObject
+{
+    return [anObject isKindOfClass:[CPNumber class]] ? [anObject description] + @" kg" : nil;
+}
+
+- (CPString)editingStringForObjectValue:(id)anObject
+{
+    return [anObject isKindOfClass:[CPNumber class]] ? [anObject description] : nil;
+}
+
+- (BOOL)getObjectValue:(idRef)anObjectRef forString:(CPString)aString errorDescription:(CPStringRef)anErrorRef
+{
+    if (!/^[0-9.]+$/.test(aString))
+        return NO;
+
+    @deref(anObjectRef) = parseFloat(aString);
+    return YES;
 }
 
 @end

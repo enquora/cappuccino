@@ -35,9 +35,14 @@
 /*
     The Text Fields tab shows the text field family: editable text fields with and without a
     placeholder, a secure text field, a notes field of several lines whose text wraps, a search
-    field, a token field and a combo box
-    (CPSecureTextField, CPSearchField, CPTokenField and CPComboBox are text fields). Every field is editable, so the tab checks typing, selection,
+    field, a token field and a combo box (CPSecureTextField, CPSearchField, CPTokenField and
+    CPComboBox are text fields). These fields are editable, so the tab checks typing, selection,
     tokenizing and completion.
+
+    The Paper Size combo box is not editable: a size is chosen from its list, with the pointer
+    or with the arrow keys and Return. The note below it describes the size. It is a label
+    whose text wraps, and which can be selected and copied. The text of the combo box can be
+    selected and copied too.
 
     Below the fields, a rich text editor fills the rest of the tab. It is a CPTextView in a
     scroll view that shows a horizontal ruler. Its sample text has one paragraph for each
@@ -74,8 +79,26 @@
 */
 var TextFieldsPageWidth = 720.0;
 
+/*
+    The items of the Paper Size combo box, each with the note that describes it.
+*/
+var TextFieldsPaperNotes = {
+        "A3": @"A3 is 297 × 420 mm (11.69 × 16.54 in), twice the size of A4. It is used for drawings, posters and large tables.",
+        "A4": @"A4 is 210 × 297 mm (8.27 × 11.69 in). It is the usual size for letters and documents outside North America.",
+        "A5": @"A5 is 148 × 210 mm (5.83 × 8.27 in), half the size of A4. It is used for notebooks, leaflets and small booklets.",
+        "US Letter": @"US Letter is 8.5 × 11 in (216 × 279 mm). It is the usual size for letters and documents in North America.",
+        "US Legal": @"US Legal is 8.5 × 14 in (216 × 356 mm), as wide as US Letter but longer. It is used for contracts in the United States."
+    };
+
+/*
+    The width of the note at the window's smallest width, where it has the most lines. The box
+    is high enough for them.
+*/
+var TextFieldsNarrowestNoteWidth = 190.0;
+
 @implementation TextFieldsTabViewController : KitchenSinkTabViewController
 {
+    CPTextField     _paperNote;
     CPTextView      _textView;
     CPScrollView    _editorScrollView;
     CPCheckBox      _rulerCheckBox;
@@ -188,6 +211,34 @@ var TextFieldsPageWidth = 720.0;
     [specialContent addSubview:comboBox];
     currentY += gapY;
 
+    var paperLabel = [CPTextField labelWithTitle:@"Paper Size:"],
+        paperLabelSize = [paperLabel frameSize],
+        paperComboX = innerX + paperLabelSize.width + 8.0;
+
+    [paperLabel setFrameOrigin:CGPointMake(innerX, currentY + FLOOR((fieldHeight - paperLabelSize.height) / 2.0))];
+    [specialContent addSubview:paperLabel];
+
+    var paperComboBox = [[CPComboBox alloc] initWithFrame:CGRectMake(paperComboX, currentY, innerX + controlWidth - paperComboX, fieldHeight)];
+    [paperComboBox setEditable:NO];
+    [paperComboBox setSelectable:YES];
+    [paperComboBox addItemsWithObjectValues:Object.keys(TextFieldsPaperNotes)];
+    [paperComboBox setStringValue:@"A4"];
+    [paperComboBox setToolTip:@"Choose a paper size from the list."];
+    [paperComboBox setTarget:self];
+    [paperComboBox setAction:@selector(paperSizeChanged:)];
+    [paperComboBox setAutoresizingMask:CPViewWidthSizable];
+    [specialContent addSubview:paperComboBox];
+    currentY += gapY;
+
+    _paperNote = [self _wrappingNote];
+    [_paperNote setFrame:CGRectMake(innerX, currentY, controlWidth, [self _heightOfPaperNotesForWidth:TextFieldsNarrowestNoteWidth])];
+    [_paperNote setSelectable:YES];
+    [_paperNote setToolTip:@"This text can be selected and copied."];
+    [_paperNote setAutoresizingMask:CPViewWidthSizable];
+    [specialContent addSubview:_paperNote];
+    [self paperSizeChanged:paperComboBox];
+    currentY += CGRectGetHeight([_paperNote frame]);
+
     var boxHeight = MAX(textBoxHeight, currentY + 15.0);
     [textBox setFrameSize:CGSizeMake(boxWidth, boxHeight)];
     [specialBox setFrameSize:CGSizeMake(boxWidth, boxHeight)];
@@ -272,6 +323,46 @@ var TextFieldsPageWidth = 720.0;
     [self setView:containerView];
 
     [self synchronizeDependentControlStates];
+}
+
+/*
+    Returns a label in small text that wraps.
+*/
+- (CPTextField)_wrappingNote
+{
+    var note = [CPTextField labelWithTitle:@""];
+
+    [note setFont:[CPFont systemFontOfSize:11.0]];
+    [note setTextColor:[CPColor secondaryLabelColor]];
+    [note setLineBreakMode:CPLineBreakByWordWrapping];
+
+    return note;
+}
+
+/*
+    Returns the height that the tallest of the paper notes needs in aWidth. A label measures
+    them, so that the height is the one a label wraps them to.
+*/
+- (float)_heightOfPaperNotesForWidth:(float)aWidth
+{
+    var note = [self _wrappingNote],
+        height = 0.0;
+
+    for (var size in TextFieldsPaperNotes)
+    {
+        [note setStringValue:TextFieldsPaperNotes[size]];
+        [note setFrameSize:CGSizeMake(aWidth, 0.0)];
+        [note sizeToFit];
+
+        height = MAX(height, CGRectGetHeight([note frame]));
+    }
+
+    return height;
+}
+
+- (void)paperSizeChanged:(id)sender
+{
+    [_paperNote setStringValue:TextFieldsPaperNotes[[sender stringValue]]];
 }
 
 - (CPCheckBox)_optionCheckBoxWithTitle:(CPString)aTitle action:(SEL)anAction

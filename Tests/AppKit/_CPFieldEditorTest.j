@@ -30,6 +30,7 @@
 @import <AppKit/AppKit.j>
 
 @class _CPFieldEditorTestDelegate
+@class _CPFieldEditorTestMeasuringEditor
 @class _CPFieldEditorTestResponder
 
 @implementation _CPFieldEditorTest : OJTestCase
@@ -330,6 +331,153 @@
     [self assert:[@"textDidEndEditing:"] equals:[delegate messages]];
 }
 
+/*
+    The delegate can have a use for Return, as a combo box has for its list,
+    so it is still asked.
+*/
+- (void)testTheReturnKeyDoesNotEndAFieldEditorThatIsNotEditable
+{
+    [editor setEditable:NO];
+    [editor doCommandBySelector:@selector(insertNewline:)];
+
+    [self assert:[] equals:[delegate messages]];
+
+    [delegate setHandledCommand:@selector(insertNewline:)];
+    [editor doCommandBySelector:@selector(insertNewline:)];
+
+    [self assert:[@"textView:doCommandBySelector: insertNewline:"] equals:[delegate messages]];
+}
+
+- (void)testTheTabKeyEndsAFieldEditorThatIsNotEditable
+{
+    [editor setEditable:NO];
+    [editor doCommandBySelector:@selector(insertTab:)];
+
+    [self assert:[@"textDidEndEditing:"] equals:[delegate messages]];
+    [self assert:CPTabTextMovement equals:[delegate lastTextMovement]];
+}
+
+// MARK: - Pointer
+
+/*
+    Returns a mouse event at aX in the window. The measuring editor's
+    characters are 10 points wide.
+*/
+- (CPEvent)mouseEvent:(CPEventType)aType atX:(float)aX
+{
+    return [CPEvent mouseEventWithType:aType location:CGPointMake(aX, 5.0) modifierFlags:0 timestamp:0 windowNumber:[theWindow windowNumber] context:nil eventNumber:0 clickCount:1 pressure:0];
+}
+
+- (_CPFieldEditor)measuringEditor
+{
+    var measuringEditor = [[_CPFieldEditorTestMeasuringEditor alloc] initWithFrame:CGRectMake(0.0, 0.0, 100.0, 20.0)];
+
+    [[theWindow contentView] addSubview:measuringEditor];
+    [measuringEditor setString:@"Some text"];
+
+    return measuringEditor;
+}
+
+- (void)testAPressPlacesTheInsertionPointAndADragSelects
+{
+    var measuringEditor = [self measuringEditor];
+
+    [measuringEditor mouseDown:[self mouseEvent:CPLeftMouseDown atX:30.0]];
+    [self assertTrue:CPEqualRanges(CPMakeRange(3, 0), [measuringEditor selectedRange])];
+
+    [measuringEditor mouseDragged:[self mouseEvent:CPLeftMouseDragged atX:70.0]];
+    [self assertTrue:CPEqualRanges(CPMakeRange(3, 4), [measuringEditor selectedRange]) message:@"to the right"];
+
+    [measuringEditor mouseDragged:[self mouseEvent:CPLeftMouseDragged atX:10.0]];
+    [self assertTrue:CPEqualRanges(CPMakeRange(1, 2), [measuringEditor selectedRange]) message:@"back past the press"];
+
+    [measuringEditor mouseUp:[self mouseEvent:CPLeftMouseUp atX:10.0]];
+    [measuringEditor mouseDragged:[self mouseEvent:CPLeftMouseDragged atX:90.0]];
+    [self assertTrue:CPEqualRanges(CPMakeRange(1, 2), [measuringEditor selectedRange]) message:@"after the release"];
+}
+
+/*
+    The platform window leaves a press on an input element to the browser.
+    The press it sends the application has no browser event.
+*/
+- (void)testAPressOnTheFocusedInputElementIsLeftToTheBrowser
+{
+    var measuringEditor = [self measuringEditor],
+        element = [self installInputElementInEditor:measuringEditor];
+
+    element.selectionStart = 2;
+    element.selectionEnd = 5;
+
+    [measuringEditor mouseDown:[self mouseEvent:CPLeftMouseDown atX:70.0]];
+    [measuringEditor mouseUp:[self mouseEvent:CPLeftMouseUp atX:70.0]];
+
+    [self assertTrue:CPEqualRanges(CPMakeRange(2, 3), [measuringEditor selectedRange]) message:@"the browser extends this selection with Shift"];
+
+    /* A press beside the element is the editor's own. */
+    var press = [self mouseEvent:CPLeftMouseDown atX:70.0];
+
+    press._DOMEvent = { target: {} };
+    [measuringEditor mouseDown:press];
+
+    [self assertTrue:CPEqualRanges(CPMakeRange(7, 0), [measuringEditor selectedRange])];
+}
+
+/*
+    Three lines of characters 10 points wide and 20 high: "one ", which
+    wraps at its space, "two" with a line break after it, and "six".
+*/
+- (void)testAPointInWrappedTextIsFoundOnItsLine
+{
+    var string = @"one two\nsix",
+        lineStarts = [0, 4, 8],
+        frames = [],
+        cases = [
+            [2.0, 10.0, 0],
+            [13.0, 10.0, 1],
+            [90.0, 10.0, 3],
+            [2.0, 30.0, 4],
+            [22.0, 30.0, 6],
+            [90.0, 30.0, 7],
+            [2.0, 50.0, 8],
+            [90.0, 50.0, 11],
+            [2.0, 90.0, 11],
+            [13.0, -5.0, 1]
+        ];
+
+    [editor setString:string];
+
+    for (var i = 0, line = 0; i < string.length; i++)
+    {
+        if (i === lineStarts[line + 1])
+            line++;
+
+        frames.push(CGRectMake((i - lineStarts[line]) * 10.0, line * 20.0, string.charAt(i) === "\n" ? 0.0 : 10.0, 20.0));
+    }
+
+    for (var i = 0; i < cases.length; i++)
+        [self assert:cases[i][2] equals:[editor _characterIndexAtPoint:CGPointMake(cases[i][0], cases[i][1]) inCharacterFrames:frames] message:cases[i][0] + ", " + cases[i][1]];
+
+    [editor setString:@""];
+    [self assert:0 equals:[editor _characterIndexAtPoint:CGPointMake(5.0, 5.0) inCharacterFrames:[]] message:@"no text"];
+}
+
+- (void)testTheInputElementCanBeChangedOnlyWhileTheTextIsEditable
+{
+    var element = [self installInputElement];
+
+    [editor setEditable:NO];
+    [self assertTrue:element.readOnly];
+
+    [editor setEditable:YES];
+    [self assertFalse:element.readOnly];
+
+    [editor setSelectable:NO];
+    [self assertTrue:element.readOnly];
+
+    editor._DOMInputElement = nil;
+    editor._isInputFocused = NO;
+}
+
 // MARK: - First responder
 
 - (void)testASelectableFieldEditorAcceptsFirstResponder
@@ -511,10 +659,15 @@
 */
 - (JSObject)installInputElement
 {
-    var range = [editor selectedRange],
+    return [self installInputElementInEditor:editor];
+}
+
+- (JSObject)installInputElementInEditor:(_CPFieldEditor)anEditor
+{
+    var range = [anEditor selectedRange],
         element = {
             nodeName: "INPUT",
-            value: [editor string],
+            value: [anEditor string],
             selectionStart: range.location,
             selectionEnd: CPMaxRange(range),
             style: {},
@@ -524,8 +677,8 @@
             setSelectionRange: function(start, end) { this.selectionStart = start; this.selectionEnd = end; }
         };
 
-    editor._DOMInputElement = element;
-    editor._isInputFocused = YES;
+    anEditor._DOMInputElement = element;
+    anEditor._isInputFocused = YES;
 
     return element;
 }
@@ -822,6 +975,19 @@
 
     [_messages addObject:@"textView:doCommandBySelector: " + CPStringFromSelector(aSelector)];
     return YES;
+}
+
+@end
+
+/*
+    A field editor whose characters are all 10 points wide, starting at the
+    left edge of the window. Text cannot be measured without a DOM.
+*/
+@implementation _CPFieldEditorTestMeasuringEditor : _CPFieldEditor
+
+- (CPInteger)_characterIndexForEvent:(CPEvent)anEvent
+{
+    return MIN(ROUND([anEvent locationInWindow].x / 10.0), [self string].length);
 }
 
 @end

@@ -680,7 +680,7 @@
     [comboBox setSelectable:YES];
     [theWindow makeFirstResponder:comboBox];
 
-    [comboBox doCommandBySelector:@selector(moveDown:)];
+    [self pressKey:CPDownArrowFunctionKey];
     [self assertTrue:[comboBox listIsVisible]];
 
     [self pressKey:CPDownArrowFunctionKey];
@@ -688,8 +688,25 @@
 
     [self assertFalse:[comboBox listIsVisible]];
     [self assert:@"Beta" equals:[comboBox stringValue]];
+    [self assert:@"Beta" equals:[target valueAtAction]];
     [self assert:1 equals:[target actionCount]];
-    [self assert:comboBox same:[theWindow firstResponder]];
+    [self assertEditingGoesOn];
+}
+
+- (void)testTypingInAComboBoxThatIsNotEditableChangesNothing
+{
+    [comboBox setEditable:NO];
+    [comboBox setSelectable:YES];
+    [theWindow makeFirstResponder:comboBox];
+    [self replaceTextWith:@"Typed"];
+
+    [self assert:@"Alpha" equals:[editor string]];
+
+    [self pressKey:CPCarriageReturnCharacter];
+
+    [self assert:@"Alpha" equals:[comboBox stringValue]];
+    [self assert:0 equals:[target actionCount]];
+    [self assertEditingGoesOn];
 }
 
 - (void)testMovingToAnotherFieldClosesTheListOfAComboBoxThatIsNotEditable

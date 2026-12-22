@@ -297,9 +297,9 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     Returns YES if the text field edits through its cell and the window's
     field editor, and NO if it edits in a DOM input element of its own.
 
-    2026-12-21: As in canonical AppKit, an editable text field gives its
-    text to the field editor while it is edited. The subclasses that do not
-    draw through a cell yet keep their own editing.
+    2026-12-21: As in canonical AppKit, a text field gives its text to the
+    field editor while it is edited, or selected if it cannot be edited. The
+    subclasses that do not draw through a cell yet keep their own editing.
 */
 + (BOOL)_editsWithFieldEditor
 {
@@ -315,17 +315,27 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 }
 
 /*
-    Returns YES if the field's text is edited in the field editor, which
-    then holds the selection and takes the keys and the clipboard commands.
+    Returns YES if the field's text is edited or selected in the field
+    editor, which then holds the selection and takes the keys and the
+    clipboard commands.
 
     2026-12-21: Canonical AppKit gives a text field no selection of its own:
     an application asks its -currentEditor. CPTextField has long had
     -selectedRange, -copy: and the like, and applications call them, so
     while the field is edited they act on the editor.
+
+    2026-12-21: Problem: a field whose text could be selected but not edited
+    had no selection that the application could read: -selectedRange was
+    always empty, -currentEditor was nil, and Copy was offered with nothing
+    selected. Cause: the browser selected in the field's own element, where
+    nothing said which characters were selected. Such a field now gets the
+    field editor, which is then not editable. GNUstep's NSTextField shows
+    it: a press, and first responder status, give the field editor to any
+    field that is selectable.
 */
 - (BOOL)_editsTextInFieldEditor
 {
-    return [self _usesFieldEditor] && [self isEditable];
+    return [self _usesFieldEditor] && ([self isEditable] || [self isSelectable]);
 }
 
 /*
@@ -633,7 +643,8 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     Sets whether or not the receiver text field can be edited. If NO, any
     ongoing edit is ended. An editable field is also selectable; a field
     that stops being editable gets back the selectable setting it had
-    before, as its cell does.
+    before, as its cell does. A field that becomes editable while its text
+    is being selected is edited at once, with the same selection.
 */
 - (void)setEditable:(BOOL)shouldBeEditable
 {
@@ -647,6 +658,21 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 
     [_cell setEditable:shouldBeEditable];
     [self _takeThemeStatesFromCell];
+
+    /*
+        2026-12-21: The cell takes over its own session, which gives the
+        editor the text to edit. It can differ from the text the field
+        shows; see -[CPCell _stringForEditing].
+    */
+    var editor = [self currentEditor];
+
+    if (editor)
+    {
+        var range = [editor selectedRange];
+
+        [_cell selectWithFrame:[self bounds] inView:self editor:editor delegate:self start:range.location length:range.length];
+        [self _updateEditingStateForKeyWindow];
+    }
 
     // We only allow first responder status if the field is enabled, and editable or selectable.
     if (!(shouldBeEditable && ![self isSelectable]) && [[self window] firstResponder] === self)
@@ -846,11 +872,11 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
         return NO;
 
     /*
-        2026-12-21: An editable field that edits through the field editor
-        selects its text, which gives the field editor first responder
-        status, as NSTextField does.
+        2026-12-21: A field that edits through the field editor selects its
+        text, which gives the field editor first responder status, as
+        NSTextField does.
     */
-    if ([self _usesFieldEditor] && [self isEditable])
+    if ([self _editsTextInFieldEditor])
     {
         [self selectText:self];
         return YES;
@@ -1160,7 +1186,7 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
         responder only while it passes the status on to the editor, which
         ends the editing itself.
     */
-    if ([self _usesFieldEditor] && [self isEditable])
+    if ([self _editsTextInFieldEditor])
         return [super resignFirstResponder];
 
     if (CPDOMAvailable)
@@ -1406,11 +1432,12 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
         return [[self nextResponder] mouseDown:anEvent];
 
     /*
-        2026-12-21: A press in an editable field that edits through the field
-        editor starts a session, or goes on with the field's own, and
-        places the insertion point under the pointer.
+        2026-12-21: A press in a field that edits through the field editor
+        starts a session, or goes on with the field's own, and places the
+        insertion point under the pointer. The drag that follows it comes to
+        the field too, and goes on to the editor, which selects.
     */
-    if ([self _usesFieldEditor] && [self isEditable])
+    if ([self _editsTextInFieldEditor])
         return [self _editWithFieldEditorForEvent:anEvent];
 
     // Don't track! (ever?)
@@ -1440,6 +1467,13 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 {
     if (![self isEnabled] || !([self isSelectable] || [self isEditable]))
         [[self nextResponder] mouseUp:anEvent];
+    else if ([self _editsTextInFieldEditor])
+    {
+        [[self currentEditor] mouseUp:anEvent];
+
+        if ([[CPApp currentEvent] clickCount] === 3)
+            [self selectText:nil];
+    }
     else if ([self isSelectable])
     {
         if (document.attachEvent)
@@ -1506,7 +1540,7 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
         Copy found an empty selection and copied nothing, though the menu had enabled it. The
         selection is kept here and restored before Cut or Copy.
     */
-    _contextMenuSelectedRange = [self isEditable] ? CPMakeRangeCopy([self selectedRange]) : nil;
+    _contextMenuSelectedRange = ([self isEditable] || [self _editsTextInFieldEditor]) ? CPMakeRangeCopy([self selectedRange]) : nil;
 
     /*
         The items are enabled here, not by automatic validation, because Cut and Copy also need
@@ -1576,6 +1610,8 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 {
     if (![self isEnabled] || !([self isSelectable] || [self isEditable]))
         [[self nextResponder] mouseDragged:anEvent];
+    else if ([self _editsTextInFieldEditor])
+        [[self currentEditor] mouseDragged:anEvent];
     else if ([self isSelectable])
         return [[[anEvent window] platformWindow] _propagateCurrentDOMEvent:YES];
 }
@@ -1795,15 +1831,15 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
         2026-12-21: While a field editor edits the field, the editor's text
         is the field's text. The DOM input element below is the field's own
         way of editing, which a session with the field editor replaces.
+
+        2026-12-21: In a field that can only be selected, the user cannot
+        have changed the text. Its value stays as it is: the text shown for
+        it can be one that the formatter cannot read back.
     */
-    var editor = [self currentEditor];
-
-    if (editor)
+    if ([self currentEditor])
     {
-        var string = [editor string];
-
-        if (string !== _stringValue)
-            [self _setStringValue:string];
+        if ([self isEditable])
+            [self _takeStringFromFieldEditor];
 
         return;
     }
@@ -1815,6 +1851,17 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 
     if (element && element.value !== _stringValue)
         [self _setStringValue:element.value isNewValue:YES errorDescription:nil];
+}
+
+/*
+    Makes the field editor's text the field's value, if it is another text.
+*/
+- (void)_takeStringFromFieldEditor
+{
+    var string = [[self currentEditor] string];
+
+    if (string !== _stringValue)
+        [self _setStringValue:string];
 }
 
 - (void)textDidBeginEditing:(CPNotification)note
@@ -2031,20 +2078,31 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     editor without a delegate and is not asked again whether editing may
     end. Return always sends the action; any other end sends it only if
     the field sends its action on end editing.
+
+    2026-12-21: A field that can only be selected has no edited value: its
+    binding is not set, which could be to a value that its model only
+    computes, and no action is sent. The end is still posted, because Apple
+    documents that a text object posts it whenever focus leaves, whether or
+    not anything changed. Whether the field is editable is noted first: a
+    table view makes its field uneditable again when it is told of the end.
 */
 - (void)_fieldEditorDidEndEditing:(CPNotification)aNotification
 {
     var editor = [aNotification object],
         movement = [[aNotification userInfo] objectForKey:@"CPTextMovement"],
-        window = [self window];
+        window = [self window],
+        wasEditable = [self isEditable];
 
     [self validateEditing];
     [[self _editingCell] endEditing:editor];
     [self _fieldEditorSessionDidEnd];
-    [self _reverseSetBinding];
+
+    if (wasEditable)
+        [self _reverseSetBinding];
+
     [self _sendControlTextNotificationNamed:CPControlTextDidEndEditingNotification fieldEditor:editor movement:movement];
 
-    if (movement === CPReturnTextMovement || [self sendsActionOnEndEditing])
+    if (wasEditable && (movement === CPReturnTextMovement || [self sendsActionOnEndEditing]))
         [self sendAction:[self action] to:[self target]];
 
     if (movement === CPTabTextMovement)
@@ -2415,7 +2473,7 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 */
 - (void)selectText:(id)sender
 {
-    if ([self _usesFieldEditor] && [self isEditable])
+    if ([self _editsTextInFieldEditor])
         return [self _editWithFieldEditorForEvent:nil];
 
     [self _selectText:sender immediately:NO];
@@ -2503,11 +2561,12 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     2026-12-21: As before the field editor, the field shows that it is
     being edited (the focus ring) only while its window is key: a window
     that is not key shows no focus ring. The field editor keeps the text
-    and the selection meanwhile.
+    and the selection meanwhile. A field that can only be selected shows no
+    focus ring either, as before.
 */
 - (void)_updateEditingStateForKeyWindow
 {
-    if ([self currentEditor] && [[self window] isKeyWindow])
+    if ([self currentEditor] && [self isEditable] && [[self window] isKeyWindow])
         [self setThemeState:CPThemeStateEditing];
     else
         [self unsetThemeState:CPThemeStateEditing];
@@ -3315,8 +3374,11 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     if (![self isEditable] && (theAction == @selector(cut:) || theAction == @selector(paste:) || theAction == @selector(delete:)))
         return NO;
 
-    // FIXME - [self selectedRange] is always empty if we're not an editable field, so we must assume yes here.
-    if (![self isEditable])
+    /*
+        A field that can only be selected and has no field editor does not know its selection, so
+        its commands are always offered.
+    */
+    if (![self isEditable] && ![self _editsTextInFieldEditor])
         return YES;
 
     if (theAction == @selector(copy:) || theAction == @selector(cut:) || theAction == @selector(delete:))

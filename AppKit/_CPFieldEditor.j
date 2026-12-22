@@ -54,6 +54,10 @@
     browser's focus and takes the typing: keys are let through to it, and
     its input events bring the text back into the editor's state.
 
+    A field whose text can be selected but not edited uses the editor too,
+    which is then selectable but not editable, and its input element is
+    read-only: the browser selects and copies in it, and changes nothing.
+
     Sources: Apple's NSText, NSTextView and NSWindow documentation; GNUstep's
     NSTextView for the behaviour that Apple's documentation leaves open,
     noted where it applies.
@@ -78,6 +82,7 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
     BOOL                _allowsUndo;
     CPWritingDirection  _baseWritingDirection;
     BOOL                _wrapsLines;
+    CPInteger           _selectionAnchor;
 
     DOMElement          _DOMInputElement;
     BOOL                _isInputActive;
@@ -101,6 +106,7 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
         _alignment = CPNaturalTextAlignment;
         _allowsUndo = YES;
         _baseWritingDirection = CPWritingDirectionNatural;
+        _selectionAnchor = CPNotFound;
 
         [self setFieldEditor:YES];
         [self setEditable:YES];
@@ -143,6 +149,21 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 - (BOOL)_wrapsLines
 {
     return _wrapsLines;
+}
+
+/*!
+    Sets whether the user can change the text.
+
+    2026-12-21: While the text can only be selected, the input element is
+    read-only: the browser then shows no insertion point in it, and a mobile
+    browser does not bring up its keyboard.
+*/
+- (void)setEditable:(BOOL)flag
+{
+    [super setEditable:flag];
+
+    if (_DOMInputElement)
+        _DOMInputElement.readOnly = !flag;
 }
 
 // MARK: - Text and selection
@@ -881,6 +902,13 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
     the next responder. The next responder is the control being edited,
     which must not take the field editor's commands. A command the delegate
     handles does not reach the input element either.
+
+    2026-12-21: Return accepts the text that was typed. In an editor that is
+    not editable there is none, so Return does nothing there, and the
+    selection stays. GNUstep's NSTextView does not interpret keys at all
+    while it is not editable; here Tab and Escape still end the session, and
+    the delegate is asked about every command, because a combo box that is
+    not editable has a use for the arrow keys and Return.
 */
 - (void)doCommandBySelector:(SEL)aSelector
 {
@@ -893,6 +921,9 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
     }
 
     if (![self respondsToSelector:aSelector])
+        return;
+
+    if (aSelector === @selector(insertNewline:) && ![self isEditable])
         return;
 
     _isPerformingCommand = YES;
@@ -949,37 +980,69 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
     A press on the input element places the insertion point or starts a
     selection, as the browser does it. The press that starts editing, which
     the cell passes on from the control, places the insertion point under
-    the pointer.
+    the pointer, and the control passes on the drag that follows it.
 */
 - (void)mouseDown:(CPEvent)anEvent
 {
+    _selectionAnchor = CPNotFound;
+
     if ([self _isNativeEvent:anEvent])
         return [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
 
-    [self _placeInsertionPointAtEvent:anEvent];
+    _selectionAnchor = [self _characterIndexForEvent:anEvent];
+
+    if (_selectionAnchor !== CPNotFound)
+        [self setSelectedRange:CPMakeRange(_selectionAnchor, 0)];
 }
 
+/*!
+    Selects from the press to the pointer.
+
+    2026-12-21: The browser selects by dragging only if the press was on its
+    input element. The press that starts a session comes before there is
+    one, so the editor makes that selection itself. Without it, the first
+    drag over a field selected nothing.
+*/
 - (void)mouseDragged:(CPEvent)anEvent
 {
-    if ([self _isNativeEvent:anEvent])
-        [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
+    if (_selectionAnchor === CPNotFound)
+    {
+        if ([self _isNativeEvent:anEvent])
+            [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
+
+        return;
+    }
+
+    var index = [self _characterIndexForEvent:anEvent];
+
+    if (index !== CPNotFound)
+        [self setSelectedRange:CPMakeRange(MIN(index, _selectionAnchor), ABS(index - _selectionAnchor))];
 }
 
 - (void)mouseUp:(CPEvent)anEvent
 {
+    _selectionAnchor = CPNotFound;
+
     if ([self _isNativeEvent:anEvent])
         [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
 }
 
 /*
-    Returns YES if anEvent comes from the browser and is aimed at the input
-    element while it has the focus.
+    Returns YES if the browser handles anEvent itself, because it is aimed
+    at the input element while that has the focus.
+
+    2026-12-21: Problem: Shift and a press did not extend the selection.
+    Cause: the platform window leaves a press on an input element to the
+    browser, and sends the application a press of its own making, which has
+    no browser event. The editor took that for a press beside the element
+    and moved the selection to the pointer, just before the browser extended
+    it from there.
 */
 - (BOOL)_isNativeEvent:(CPEvent)anEvent
 {
     var domEvent = anEvent._DOMEvent;
 
-    return _isInputFocused && !!domEvent && domEvent.target === _DOMInputElement;
+    return _isInputFocused && (!domEvent || domEvent.target === _DOMInputElement);
 }
 
 /*
@@ -991,18 +1054,29 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 }
 
 /*
-    Places the insertion point at the character under the pointer.
+    Returns the index of the character at the pointer, where the insertion
+    point goes, or CPNotFound if the text cannot be measured.
 
-    2026-12-21: As the text field placed it in its own input element: the
-    offset of the press in the line of text, allowing for the alignment,
-    measured in the editor's font.
+    2026-12-21: In one line of text, as the text field placed the insertion
+    point in its own input element: the offset of the pointer in the line,
+    allowing for the alignment, measured in the editor's font.
+
+    2026-12-21: Problem: a press on a lower line of a field of several lines
+    put the insertion point in the first line. Cause: the offset was
+    measured as if the text were one line. Wrapped text is now searched line
+    by line.
 */
-- (void)_placeInsertionPointAtEvent:(CPEvent)anEvent
+- (CPInteger)_characterIndexForEvent:(CPEvent)anEvent
 {
     if (!CPDOMAvailable || !anEvent || !_font)
-        return;
+        return CPNotFound;
 
-    var x = [self convertPoint:[anEvent locationInWindow] fromView:nil].x,
+    var point = [self convertPoint:[anEvent locationInWindow] fromView:nil];
+
+    if (_wrapsLines)
+        return [self _characterIndexAtPoint:point inCharacterFrames:[self _characterFrames]];
+
+    var x = point.x,
         width = CGRectGetWidth([self bounds]),
         shownString = [self _shownString],
         textWidth = [shownString sizeWithFont:_font].width;
@@ -1012,7 +1086,113 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
     else if (_alignment === CPRightTextAlignment)
         x -= width - textWidth;
 
-    [self setSelectedRange:CPMakeRange([CPPlatformString charPositionOfString:shownString withFont:_font forPoint:CGPointMake(x, 0.0)], 0)];
+    return [CPPlatformString charPositionOfString:shownString withFont:_font forPoint:CGPointMake(x, 0.0)];
+}
+
+/*
+    Returns the index of the character at aPoint in text of several lines.
+    someFrames holds the frame of each character, or nil for one that has
+    none.
+
+    2026-12-21: To the right of a line's end, the insertion point goes
+    before the space or the line break that ends the line: after it, the
+    insertion point would show at the start of the next line. A point above
+    the text counts as one in the first line, and a point below the text is
+    after its last character.
+*/
+- (CPInteger)_characterIndexAtPoint:(CGPoint)aPoint inCharacterFrames:(CPArray)someFrames
+{
+    var y = aPoint.y,
+        lastIndex = CPNotFound,
+        isOnLine = NO,
+        hasLineBelow = NO;
+
+    for (var i = 0, count = someFrames.length; i < count; i++)
+    {
+        var frame = someFrames[i];
+
+        if (!frame)
+            continue;
+
+        if (lastIndex === CPNotFound)
+            y = MAX(y, CGRectGetMinY(frame));
+
+        if (CGRectGetMinY(frame) > y)
+        {
+            hasLineBelow = YES;
+            break;
+        }
+
+        isOnLine = CGRectGetMaxY(frame) > y;
+
+        if (isOnLine && aPoint.x < CGRectGetMidX(frame))
+            return i;
+
+        lastIndex = i;
+    }
+
+    if (lastIndex === CPNotFound)
+        return 0;
+
+    var character = _string.charAt(lastIndex),
+        endsLine = isOnLine && (character === CPNewlineCharacter || (hasLineBelow && character === " "));
+
+    return endsLine ? lastIndex : lastIndex + 1;
+}
+
+/*
+    Returns the frame of each character of wrapped text in the editor's
+    coordinates, one line high, or nil for a character that has none.
+
+    2026-12-21: A <textarea> does not tell where its characters are. The
+    text is laid out for a moment in an element that is not visible and has
+    the style of the <textarea>, whose characters can be measured.
+*/
+- (CPArray)_characterFrames
+{
+    var inputElement = [self _inputElement];
+
+    [self _updateInputElementStyle];
+
+    var theDocument = inputElement.ownerDocument,
+        element = theDocument.createElement("div"),
+        textNode = theDocument.createTextNode(_string),
+        style = element.style,
+        lineHeight = ROUND([_font defaultLineHeightForFont]),
+        frames = [];
+
+    style.position = @"absolute";
+    style.left = @"0px";
+    style.top = @"0px";
+    style.width = @"100%";
+    style.visibility = @"hidden";
+    style.font = inputElement.style.font;
+    style.lineHeight = inputElement.style.lineHeight;
+    style.textAlign = inputElement.style.textAlign;
+    style.whiteSpace = inputElement.style.whiteSpace;
+    style.overflowWrap = @"break-word";
+
+    element.appendChild(textNode);
+    _DOMElement.appendChild(element);
+
+    var origin = element.getBoundingClientRect(),
+        range = theDocument.createRange();
+
+    for (var i = 0, count = _string.length; i < count; i++)
+    {
+        range.setStart(textNode, i);
+        range.setEnd(textNode, i + 1);
+
+        /* A character that starts a line can also have an empty rectangle at the end of the line before. */
+        var rects = range.getClientRects(),
+            rect = rects[rects.length - 1];
+
+        frames.push(rect ? CGRectMake(rect.left - origin.left, (rect.top + rect.bottom - lineHeight) / 2.0 - origin.top - inputElement.scrollTop, rect.width, lineHeight) : nil);
+    }
+
+    _DOMElement.removeChild(element);
+
+    return frames;
 }
 
 /*
@@ -1082,6 +1262,7 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
         element.type = [self _inputElementType];
 
     element.spellcheck = NO;
+    element.readOnly = ![self isEditable];
 
     style.position = @"absolute";
     style.left = @"0px";

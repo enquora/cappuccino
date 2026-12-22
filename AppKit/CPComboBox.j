@@ -583,9 +583,14 @@ var CPComboBoxTextSubview = @"text",
 
     if (editor)
     {
+        /*
+            2026-12-21: The text is taken here, not by -validateEditing, which
+            takes nothing from a field that is not editable. The user chooses
+            items in such a combo box all the same.
+        */
         [self _setEditedString:_selectedStringValue];
         [editor selectAll:nil];
-        [self validateEditing];
+        [self _takeStringFromFieldEditor];
     }
     else
         [self setStringValue:_selectedStringValue];
@@ -836,17 +841,6 @@ var CPComboBoxTextSubview = @"text",
 }
 
 /*!
-    A combo box that is selectable but not editable has no field editor and
-    gets the commands itself.
-    @ignore
-*/
-- (void)doCommandBySelector:(SEL)aSelector
-{
-    if (![self _performListCommand:aSelector])
-        [super doCommandBySelector:aSelector];
-}
-
-/*!
     While the list shows, its keys go to it before a default button or any
     other view can take them as key equivalents.
 
@@ -933,20 +927,6 @@ var CPComboBoxTextSubview = @"text",
     _selectedStringValue = [self stringValue];
 
     return isAborted;
-}
-
-/*!
-    2026-12-21: An editable combo box passes first responder status on to the
-    field editor and closes its list when editing ends. One that is only
-    selectable keeps the status itself, and closes its list here.
-    @ignore
-*/
-- (BOOL)resignFirstResponder
-{
-    if (![self isEditable])
-        [self _closeListGivingUpFocus];
-
-    return [super resignFirstResponder];
 }
 
 - (void)setFont:(CPFont)aFont

@@ -281,12 +281,17 @@ function _CPCellSendIfImplemented(anObject, aSelector, anArgument)
     edited as the number alone. NSFormatter's default editing string is
     the string shown, so a formatter that does not distinguish them edits
     what it shows.
+
+    2026-12-21: A cell whose text can be selected but not edited gives the
+    string it shows. The user reads and copies it there, and it must not
+    change because it is selected.
 */
 - (CPString)_stringForEditing
 {
-    var formatter = [self formatter];
+    var formatter = [self formatter],
+        canOnlySelect = [self isSelectable] && ![self isEditable];
 
-    if (formatter && [self hasValidObjectValue])
+    if (formatter && !canOnlySelect && [self hasValidObjectValue])
     {
         var string = [formatter editingStringForObjectValue:[self objectValue]];
 

@@ -88,11 +88,10 @@
 
 /*
     2026-12-21: The user can neither copy nor cut the text of a secure
-    field, whether or not it is being edited. While it is edited, the
-    secure field editor sees to that. CPTextField also answers -copy: and
-    -cut: itself, which NSTextField does not: from its context menu, and for
-    a field that can be selected but not edited, which has no field editor.
-    The field therefore refuses them too.
+    field, whether or not it is being edited. While it is edited or
+    selected, the secure field editor sees to that. CPTextField also answers
+    -copy: and -cut: itself, which NSTextField does not, for its context
+    menu. The field therefore refuses them too.
 */
 - (void)copy:(id)sender
 {
