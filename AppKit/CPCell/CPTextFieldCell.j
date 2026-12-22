@@ -34,12 +34,6 @@
 @global CPTextDidChangeNotification
 
 /*
-    The character drawn in place of each character of the text of a secure
-    field: U+2022 BULLET, as CPTextField draws it.
-*/
-var CPTextFieldCellSecureTextBullet = "\u2022";
-
-/*
     Puts the background element of a text field cell in the bezel element
     while the bezel shows, and back in the view's element, just above the
     bezel, when it does not. Without a DOM the elements have no parents.
@@ -98,8 +92,7 @@ function _CPTextFieldCellPlaceBackground(aBackground, aBezel, isInBezel)
     /* The control view that edits the text itself, without a field editor */
     CPView                  _textEditingControlView;
 
-    /* Settings from CPTextField; see -_setDrawsSecureText: */
-    BOOL                    _drawsSecureText;
+    /* Setting from CPTextField; see -_setFontFollowsControlSize: */
     BOOL                    _fontFollowsControlSize;
 }
 
@@ -315,9 +308,6 @@ function _CPTextFieldCellPlaceBackground(aBackground, aBezel, isInBezel)
     if ([self _showsPlaceholder])
         return [self _placeholderText];
 
-    if (_drawsSecureText)
-        return Array(([self stringValue] || @"").length + 1).join(CPTextFieldCellSecureTextBullet);
-
     return [super _titleString];
 }
 
@@ -351,21 +341,6 @@ function _CPTextFieldCellPlaceBackground(aBackground, aBezel, isInBezel)
 }
 
 // MARK: - Settings from CPTextField
-
-/*
-    Sets whether the cell draws a bullet for each character of its text,
-    for -[CPTextField setSecure:].
-
-    2026-12-17: CPTextField can hide the text of any field with -setSecure:,
-    which canonical AppKit's NSTextField does not have; canonical AppKit
-    hides text with NSSecureTextField and its cell. A text field that draws
-    through its cell keeps that setting working through this one.
-*/
-- (void)_setDrawsSecureText:(BOOL)flag
-{
-    _drawsSecureText = !!flag;
-    [self _updateControlView];
-}
 
 /*
     Sets whether the font that the cell falls back on, when neither the

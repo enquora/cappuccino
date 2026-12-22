@@ -564,10 +564,9 @@
         [apiKeyLabel setAlignment:CPRightTextAlignment];
         [sheetContentView addSubview:apiKeyLabel];
 
-        _apiKeyField = [[CPTextField alloc] initWithFrame:CGRectMake(135, 142, CGRectGetWidth(sheetBounds) - 155, 27)];
+        _apiKeyField = [[CPSecureTextField alloc] initWithFrame:CGRectMake(135, 142, CGRectGetWidth(sheetBounds) - 155, 27)];
         [_apiKeyField setEditable:YES];
         [_apiKeyField setBezeled:YES];
-        [_apiKeyField setSecure:YES];
         [sheetContentView addSubview:_apiKeyField];
 
         var btnY = CGRectGetHeight(sheetBounds) - 45;

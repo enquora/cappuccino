@@ -157,7 +157,6 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 
     BOOL                        _isEditing;
 
-    BOOL                        _isSecure;
     BOOL                        _willBecomeFirstResponderByClick;
     BOOL                        _invokedByUserEvent;
     CPRange                     _contextMenuSelectedRange;
@@ -541,7 +540,6 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     [_cell setEnabled:[self isEnabled]];
     [_cell setControlSize:[self controlSize]];
     [_cell _setFontFollowsControlSize:YES];
-    [_cell _setDrawsSecureText:[self isSecure]];
 
     if ([self hasThemeState:CPThemeStateEditing])
         [_cell _setTextEditingControlView:self];
@@ -729,21 +727,15 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 }
 
 /*!
-    Sets whether the field's text is secure.
-    @param aFlag \c YES makes the text secure
-*/
-- (void)setSecure:(BOOL)aFlag
-{
-    _isSecure = aFlag;
-    [_cell _setDrawsSecureText:[self isSecure]];
-}
+    Returns \c YES if the field's text is secure (password entry). A plain
+    text field returns \c NO, and CPSecureTextField \c YES.
 
-/*!
-    Returns \c YES if the field's text is secure (password entry).
+    2026-12-21: A plain field can no longer be made secure; see
+    CPSecureTextField for the reason.
 */
 - (BOOL)isSecure
 {
-    return _isSecure;
+    return NO;
 }
 
 // MARK: Target and action

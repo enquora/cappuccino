@@ -57,6 +57,21 @@ var DropInTextBackgroundColor = "CPColor:rgba(255, 255, 255, 1)",
         "CPTokenField":         { "backgroundColor": DropInTextBackgroundColor }
     };
 
+/*
+    Public instance methods removed on purpose, by class. The baseline still
+    lists them, as main had them.
+
+    2026-12-21: -[CPTextField setSecure:] turned a plain text field into a
+    password field. Canonical AppKit's NSTextField has no such method: a
+    password field is an NSSecureTextField, whose cell hides the text. With
+    two ways to make a password field, each had to be kept secure on its own.
+    An application that sent it creates a CPSecureTextField instead; one that
+    still sends it raises an exception, rather than show a password.
+*/
+var DropInRemovedInstanceMethods = {
+        "CPTextField":          ["setSecure:"]
+    };
+
 @implementation DropInBaselineTest : OJTestCase
 
 - (void)setUp
@@ -117,8 +132,9 @@ var DropInTextBackgroundColor = "CPColor:rgba(255, 255, 255, 1)",
 
 /*
     A public method may move to a superclass, since the class still responds to it.
-    It may not disappear. This test cannot detect a method that remains but no
-    longer does its work. Behavior tests cover that.
+    It may not disappear, unless DropInRemovedInstanceMethods lists it. This test
+    cannot detect a method that remains but no longer does its work. Behavior tests
+    cover that.
 */
 - (void)testPublicMethodsExist
 {
@@ -131,9 +147,11 @@ var DropInTextBackgroundColor = "CPColor:rgba(255, 255, 255, 1)",
         if (!aClass)
             return;
 
+        var removedMethods = DropInRemovedInstanceMethods[aName] || [];
+
         DropInBaseline.instanceMethods[aName].forEach(function(aSelector)
         {
-            if (!class_getInstanceMethod(aClass, aSelector))
+            if (!class_getInstanceMethod(aClass, aSelector) && removedMethods.indexOf(aSelector) === -1)
                 differences.push("-[" + aName + " " + aSelector + "]");
         });
 
@@ -143,6 +161,32 @@ var DropInTextBackgroundColor = "CPColor:rgba(255, 255, 255, 1)",
                 differences.push("+[" + aName + " " + aSelector + "]");
         });
     });
+
+    [self assertNoDifferences:differences];
+}
+
+/*
+    The list of removed methods holds only methods that the baseline has and the
+    frameworks no longer do, so it cannot hide a method that disappears later.
+*/
+- (void)testRemovedMethodsAreGone
+{
+    var differences = [];
+
+    for (var className in DropInRemovedInstanceMethods)
+    {
+        var aClass = objj_getClass(className),
+            baselineMethods = DropInBaseline.instanceMethods[className] || [];
+
+        DropInRemovedInstanceMethods[className].forEach(function(aSelector)
+        {
+            if (baselineMethods.indexOf(aSelector) === -1)
+                differences.push("-[" + className + " " + aSelector + "]: not in the baseline");
+
+            if (class_getInstanceMethod(aClass, aSelector))
+                differences.push("-[" + className + " " + aSelector + "]: still exists");
+        });
+    }
 
     [self assertNoDifferences:differences];
 }

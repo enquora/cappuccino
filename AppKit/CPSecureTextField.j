@@ -26,6 +26,51 @@
 
 /*!
     @ingroup appkit
+    @class CPSecureTextField
+
+    A text field that hides the typed text, for a password or any other
+    text that must be kept secret. As in canonical AppKit, it is a class of
+    its own, and its cell, CPSecureTextFieldCell, hides the text.
+*/
+/*
+    2026-12-21: CPTextField had a -setSecure: that turned any text field
+    into a password field. Problem: once text fields were edited in the
+    window's field editor, such a field showed its password while it was
+    typed. Cause: there were two ways to make a password field, and each had
+    to be kept secure on its own. Canonical AppKit's NSTextField has no such
+    method, and nothing in the browser requires one, so it is removed: this
+    class is the only way. For a "Show Password" button, an application puts
+    a CPSecureTextField and a CPTextField in the same place and shows one of
+    them.
+
+    A secure field is edited in the browser's own <input type="password">,
+    not in a plain input that only looks like one. Bullets hide the text on
+    the screen; the element's type also tells the browser that the text is
+    secret:
+
+    - The browser itself obscures the value, as the HTML standard asks, so
+      that people other than the user cannot see it.
+    - On macOS, Safari and Chrome turn on secure event input while a
+      password input has the focus, which keeps other programs from reading
+      the keys that are typed.
+    - Password managers recognise the field and can fill it.
+
+    It does not hide the text from the page. A script that runs in the page
+    can read the value of a password input as easily as that of any other,
+    and this field holds its text as a plain string. An application that
+    lets a hostile script into its page has lost the password, whatever the
+    field does.
+
+    Sources: Apple's NSSecureTextField and NSSecureTextFieldCell
+    documentation; the HTML standard, "Password state (type=password)";
+    updateSecureInputState in WebKit's WebViewImpl.mm and
+    ui/base/cocoa/secure_password_input.mm in Chromium.
+
+    TODO: Audit the security of secure text entry as a whole, in each
+    supported browser: every place that reads, copies, keeps or passes on
+    the text of a secure field. That includes the input element and what
+    remains in it after editing, the pasteboard and dragging, menus, undo,
+    archiving, bindings, notifications, logging, accessibility and autofill.
 */
 @implementation CPSecureTextField : CPTextField
 {

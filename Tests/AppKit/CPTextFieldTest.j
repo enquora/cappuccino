@@ -248,9 +248,8 @@
 
 - (void)testASecureFieldDrawsBullets
 {
-    var field = [self field];
+    var field = [[CPSecureTextField alloc] initWithFrame:CGRectMake(0.0, 0.0, 100.0, 24.0)];
 
-    [field setSecure:YES];
     [field setStringValue:@"abc"];
     [field layoutSubviews];
 
