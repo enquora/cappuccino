@@ -27,11 +27,18 @@
 
 @class CPAttributedString
 
-@global CPTextFieldSquareBezel
-@global CPTextFieldRoundedBezel
 @global CPTextFieldStateRounded
 @global CPTextFieldStatePlaceholder
 @global CPTextDidChangeNotification
+
+/*
+    2026-12-22: Canonical AppKit declares the bezel styles with the cell
+    (NSTextFieldCell.h). They were declared in CPTextField.j, which imports
+    this file, so the type was unknown here and the compiler warned.
+*/
+@typedef CPTextFieldBezelStyle
+CPTextFieldSquareBezel          = 0;    /*! A textfield bezel with squared corners. */
+CPTextFieldRoundedBezel         = 1;    /*! A textfield bezel with rounded corners. */
 
 /*
     Puts the background element of a text field cell in the bezel element

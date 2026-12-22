@@ -52,6 +52,7 @@
 @import "_CPToolTipWindowView.j"
 
 @class CPMenu
+@class CPMenuItem
 @class CPProgressIndicator
 @class CPToolbar
 @class CPViewController

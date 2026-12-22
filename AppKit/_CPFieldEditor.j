@@ -22,11 +22,14 @@
 
 @import "CPText.j"
 
+@class CPFont
 @class CPPlatform
 @class CPPlatformString
 
 @global CPApp
 @global _CPPasteboardWriteStringToSystemClipboard
+
+@global document
 
 /*
     2026-12-21: The window's field editor, which -[CPWindow fieldEditor:forObject:]

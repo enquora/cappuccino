@@ -24,6 +24,8 @@
 @import "CPView.j"
 @import <Foundation/CPGeometry.j>
 
+@global document
+
 // CPBoxType
 @typedef CPBoxType
 CPBoxPrimary    = 0;

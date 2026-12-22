@@ -48,11 +48,6 @@ var CPTextFieldDelegate_controlTextDidBeginEditing_ = 1 << 1,
     CPTextFieldDelegate_controlTextDidFocus_        = 1 << 4,
     CPTextFieldDelegate_controlTextDidBlur_         = 1 << 5;
 
-
-@typedef CPTextFieldBezelStyle
-CPTextFieldSquareBezel          = 0;    /*! A textfield bezel with squared corners. */
-CPTextFieldRoundedBezel         = 1;    /*! A textfield bezel with rounded corners. */
-
 CPTextFieldDidFocusNotification = @"CPTextFieldDidFocusNotification";
 CPTextFieldDidBlurNotification  = @"CPTextFieldDidBlurNotification";
 
