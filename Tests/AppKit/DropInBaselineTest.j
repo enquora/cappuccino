@@ -79,6 +79,17 @@ var DropInTextBackgroundColor = "CPColor:rgba(255, 255, 255, 1)",
     refuses the text in -control:textShouldEndEditing:, and the methods
     between the combo box and its list, which were public. The list is now
     private to the cell. -completedString: is a method of the cell.
+
+    2026-12-22: The search menu and the places of the buttons and the text of
+    a search field belong to its cell, as in canonical AppKit, and the search
+    field has only the methods of NSSearchField for them.
+    -searchTextRectForBounds:, -searchButtonRectForBounds: and
+    -cancelButtonRectForBounds: are methods of the cell; the field has
+    -searchTextBounds, -searchButtonBounds and -cancelButtonBounds.
+    -defaultSearchMenuTemplate made a template with the usual items for the
+    recent searches; an application makes its own, with the documented tags.
+    The other three methods were steps of the field's own drawing and menu,
+    and nothing takes their place.
 */
 var DropInRemovedInstanceMethods = {
         "CPComboBox":           ["comboBoxCompletedString:", "comboBoxSelectionDidChange:",
@@ -91,6 +102,10 @@ var DropInRemovedInstanceMethods = {
                                  "popupButtonRectForBounds:", "reloadDataSourceForSelector:",
                                  "setContent:", "setContentValues:", "setForceSelection:",
                                  "setListDelegate:", "takeStringValueFromList"],
+        "CPSearchField":        ["cancelButtonRectForBounds:", "defaultSearchMenuTemplate",
+                                 "menuWillOpen:", "searchButtonRectForBounds:",
+                                 "searchTextRectForBounds:", "themedLayoutFunctionCompletionHandler",
+                                 "updateSearchButton"],
         "CPSecureTextField":    ["isSecure"],
         "CPTextField":          ["isSecure", "setSecure:"]
     };

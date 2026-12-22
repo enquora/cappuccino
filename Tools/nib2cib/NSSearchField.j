@@ -34,10 +34,17 @@
     return [super NS_initWithCoder:aCoder];
 }
 
+/*
+    2026-12-22: The settings belong to the cell, which the field passes them
+    to. A search field sends its action while the user types, so it is
+    continuous, whatever the flag of the cell in the nib says. The field used
+    to set this each time it was decoded; it now decodes what is set here.
+*/
 - (void)NS_initWithCell:(NSCell)cell
 {
     [super NS_initWithCell:cell];
 
+    [self setContinuous:YES];
     [self setRecentsAutosaveName:[cell recentsAutosaveName]];
     [self setMaximumRecents:[cell maximumRecents]];
     [self setSendsWholeSearchString:[cell sendsWholeSearchString]];

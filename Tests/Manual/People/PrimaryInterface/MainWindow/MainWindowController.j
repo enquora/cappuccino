@@ -106,7 +106,7 @@ var ToolbarSidebarIdentifier    = @"SidebarItem",
     [_searchField setAction:@selector(searchFieldDidChange:)];
     [_searchField setSendsSearchStringImmediately:YES];
     [_searchField setRecentsAutosaveName:@"People.RecentSearches"];
-    [_searchField setSearchMenuTemplate:[_searchField defaultSearchMenuTemplate]];
+    [_searchField setSearchMenuTemplate:[SourceListViewController searchMenuTemplate]];
 
     var toolbar = [[CPToolbar alloc] initWithIdentifier:@"PeopleToolbar"];
     [toolbar setAllowsUserCustomization:YES];

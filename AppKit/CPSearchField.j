@@ -20,62 +20,76 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
+@import "CPArrayController.j"
 @import "CPButton.j"
 @import "CPMenu.j"
 @import "CPMenuItem.j"
+@import "CPSearchFieldCell.j"
 @import "CPTextField.j"
-@import "CPAnimationContext.j"
-@import "CPViewAnimator.j"
-@import "CPArrayController.j"
+@import "CPWorkspace.j"
 
-@class CPUserDefaults
-@class CALayer
+/*!
+    The methods with which the delegate of a CPSearchField follows its
+    searches. Searching starts when the field sends its action with a text
+    for the first time, and ends when the text is cleared.
+*/
+@protocol CPSearchFieldDelegate <CPTextFieldDelegate>
 
-@global CPApp
+@optional
+- (void)searchFieldDidStartSearching:(CPSearchField)sender;
+- (void)searchFieldDidEndSearching:(CPSearchField)sender;
 
-CPSearchFieldRecentsTitleMenuItemTag    = 1000;
-CPSearchFieldRecentsMenuItemTag         = 1001;
-CPSearchFieldClearRecentsMenuItemTag    = 1002;
-CPSearchFieldNoRecentsMenuItemTag       = 1003;
+@end
 
-var CPAutosavedRecentsChangedNotification = @"CPAutosavedRecentsChangedNotification";
+/* How long the search button and the placeholder take to move, in milliseconds. */
+var CPSearchFieldCentringDuration = 200;
 
 /*!
     @ingroup appkit
     @class CPSearchField
-    The CPSearchField class defines the programmatic interface for text fields that are optimized for text-based searches. A CPSearchField object directly inherits from the CPTextField class. The search field implemented by these classes presents a standard user interface for searches, including a search button, a cancel button, and a pop-up icon menu for listing recent search strings and custom search categories.
 
-    When the user types and then pauses, the text field's action message is sent to its target. You can query the text field's string value for the current text to search for. Do not rely on the sender of the action to be an CPMenu object because the menu may change. If you need to change the menu, modify the search menu template and call the setSearchMenuTemplate: method to update.
+    A text field for searching, as canonical AppKit's NSSearchField: it has a
+    search button, a cancel button that shows while there is text, and, if it
+    is given a menu template, a menu with the recent searches and with items
+    of the application's own.
+
+    The field sends its action as the user types: after a short pause, or at
+    each change with -setSendsSearchStringImmediately:. With
+    -setSendsWholeSearchString: it sends it only when the user presses Return
+    or the search button. The action method asks its sender for the
+    -stringValue to search for.
+*/
+/*
+    2026-12-22: The settings, the recent searches, the search menu and the
+    places of the buttons are the cell's, a CPSearchFieldCell. The field
+    passes them on. It keeps the two buttons, which are views, and what needs
+    a control: the text being edited, the pause before a search is sent, and
+    the messages to the delegate.
 */
 @implementation CPSearchField : CPTextField
 {
     CPButton    _searchButton;
     CPButton    _cancelButton;
-    CPMenu      _searchMenuTemplate;
-    CPMenu      _searchMenu;
 
-    CPString    _recentsAutosaveName;
-    CPArray     _recentSearches;
+    /* The images of the theme that the buttons got last; see -_updateButtonImages */
+    CPImage     _searchButtonImage;
+    CPImage     _cancelButtonImage;
+    CPImage     _cancelButtonPressedImage;
 
-    int         _maximumRecents;
-    BOOL        _sendsWholeSearchString;
-    BOOL        _sendsSearchStringImmediately;
-    BOOL        _canResignFirstResponder;
     CPTimer     _partialStringTimer;
-
-    CPView      _contentView;
-    BOOL        _isBecomingFirstResponder;
     BOOL        _centersPlaceholder;
+    BOOL        _isSearching;
+    BOOL        _isCancelling;
+    BOOL        _animatesNextLayout;
 }
 
-/*
-    2026-12-17: CPSearchField keeps the drawing it had before text
-    fields drew through their cells, until it moves onto a cell of its
-    own.
+/*!
+    Returns the class of the cell that a new search field uses:
+    CPSearchFieldCell.
 */
-+ (BOOL)_drawsWithCell
++ (Class)cellClass
 {
-    return NO;
+    return [CPSearchFieldCell class];
 }
 
 + (CPString)defaultThemeClass
@@ -105,100 +119,76 @@ var CPAutosavedRecentsChangedNotification = @"CPAutosavedRecentsChangedNotificat
     return [super _binderClassForBinding:aBinding];
 }
 
-- (id)initWithFrame:(CGRect)frame
+- (id)initWithFrame:(CGRect)aFrame
 {
-    if (self = [super initWithFrame:frame])
+    self = [super initWithFrame:aFrame];
+
+    if (self)
     {
-        _maximumRecents = 10;
-        _sendsWholeSearchString = NO;
-        _sendsSearchStringImmediately = NO;
-        _recentsAutosaveName = nil;
         _centersPlaceholder = YES;
 
         [self setPlaceholderString:@"Search"];
 
-        [self _init];
+        /*
+            2026-12-17: A search field is bezeled with a rounded bezel, as
+            canonical AppKit's NSSearchField is, and has no plain border. A
+            text field has a bezel or a border, not both, so a border set
+            after the bezel would remove it, and the field's bezeled theme
+            values with it.
+        */
+        [self setBezeled:YES];
+        [self setBezelStyle:CPTextFieldRoundedBezel];
+        [self setEditable:YES];
+        [self setContinuous:YES];
+
+        /* The field archives this setting of its cell itself. */
+        [self _setUsesSingleLineMode:YES];
+
+        [self _makeButtons];
     }
 
     return self;
 }
 
-- (void)_init
+/*
+    2026-11-27: a search field had a search and a cancel button only when a DOM was
+    available. Outside the browser (the unit tests, nib2cib, the theme build) it had none,
+    so a decoded field could not cancel its text and its default construction differed
+    from main. Cause: a 2022 change removed both buttons, and a later one restored them
+    for the DOM only. The buttons are created in every environment, as in AppKit.
+*/
+- (void)_makeButtons
 {
-    _recentSearches = [CPArray array];
-
-    /*
-        2026-12-17: A search field is bezeled with a rounded bezel, as
-        canonical AppKit's NSSearchField is, and has no plain border. A text
-        field has a bezel or a border, not both, so a border set after the
-        bezel would remove it, and the field's bezeled theme values with it.
-    */
-    [self setBezeled:YES];
-    [self setBezelStyle:CPTextFieldRoundedBezel];
-    [self setEditable:YES];
-    [self setContinuous:YES];
-
-    /*
-        2026-11-27: a search field had a search and a cancel button only when a DOM was
-        available. Outside the browser (the unit tests, nib2cib, the theme build) it had none,
-        so a decoded field could not cancel its text and its default construction differed
-        from main. Cause: a 2022 change removed both buttons, and a later one restored them
-        for the DOM only. The buttons are created in every environment, as in AppKit.
-    */
-    var bounds = [self bounds],
-        cancelButton = [[CPButton alloc] initWithFrame:[self cancelButtonRectForBounds:bounds]],
-        searchButton = [[CPButton alloc] initWithFrame:[self searchButtonRectForBounds:bounds]];
-
-    [self setCancelButton:cancelButton];
+    [self setCancelButton:[[CPButton alloc] initWithFrame:CGRectMakeZero()]];
     [self resetCancelButton];
 
-    [self setSearchButton:searchButton];
+    [self setSearchButton:[[CPButton alloc] initWithFrame:CGRectMakeZero()]];
     [self resetSearchButton];
-
-    _canResignFirstResponder = YES;
-    _isBecomingFirstResponder = NO;
 }
 
+// MARK: - Buttons
 
-// MARK: -
-// MARK: Override observers
-
-- (void)_removeObservers
-{
-    if (!_isObserving)
-        return;
-
-    [super _removeObservers];
-
-    [[CPNotificationCenter defaultCenter] removeObserver:self name:CPControlTextDidChangeNotification object:self];
-}
-
-- (void)_addObservers
-{
-    if (_isObserving)
-        return;
-
-    [super _addObservers];
-
-    [[CPNotificationCenter defaultCenter] addObserver:self selector:@selector(_searchFieldTextDidChange:) name:CPControlTextDidChangeNotification object:self];
-}
-
-// Managing Buttons
 /*!
     Sets the button used to display the search-button image
-    @param button The search button.
+    @param aButton The search button.
 */
-- (void)setSearchButton:(CPButton)button
+- (void)setSearchButton:(CPButton)aButton
 {
-    if (button != _searchButton)
-    {
-        [_searchButton removeFromSuperview];
-        _searchButton = button;
+    if (aButton === _searchButton)
+        return;
 
-        [_searchButton setFrame:[self searchButtonRectForBounds:[self bounds]]];
+    [_searchButton removeFromSuperview];
+    _searchButton = aButton;
+    _searchButtonImage = nil;
+
+    if (_searchButton)
+    {
         [_searchButton setAutoresizingMask:CPViewMaxXMargin];
         [self addSubview:_searchButton];
     }
+
+    [self _placeButtons];
+    [self setNeedsLayout];
 }
 
 /*!
@@ -216,34 +206,42 @@ var CPAutosavedRecentsChangedNotification = @"CPAutosavedRecentsChangedNotificat
 */
 - (void)resetSearchButton
 {
-    var button = [self searchButton],
-        searchButtonImage = (_searchMenuTemplate == nil) ? [self currentValueForThemeAttribute:@"image-search"] : [self currentValueForThemeAttribute:@"image-find"];
+    [_searchButton setBordered:NO];
+    [_searchButton setImageScaling:CPImageScaleAxesIndependently];
+    [_searchButton setAutoresizingMask:CPViewMaxXMargin];
+    [_searchButton setTarget:nil];
+    [_searchButton setAction:nil];
 
-    [button setBordered:NO];
-    [button setImageScaling:CPImageScaleAxesIndependently];
-    [button setImage:searchButtonImage];
-    [button setAutoresizingMask:CPViewMaxXMargin];
+    _searchButtonImage = [_searchButton image];
+    [self _updateButtonImages];
 }
 
 /*!
     Sets the button object used to display the cancel-button image.
-    @param button The cancel button.
+    @param aButton The cancel button.
 */
-- (void)setCancelButton:(CPButton)button
+- (void)setCancelButton:(CPButton)aButton
 {
-    if (button != _cancelButton)
-    {
-        [_cancelButton removeFromSuperview];
-        _cancelButton = button;
+    if (aButton === _cancelButton)
+        return;
 
-        [_cancelButton setFrame:[self cancelButtonRectForBounds:[self bounds]]];
+    [_cancelButton removeFromSuperview];
+    _cancelButton = aButton;
+    _cancelButtonImage = nil;
+    _cancelButtonPressedImage = nil;
+
+    if (_cancelButton)
+    {
         [_cancelButton setAutoresizingMask:CPViewMinXMargin];
         [_cancelButton setTarget:self];
         [_cancelButton setAction:@selector(cancelOperation:)];
         [_cancelButton setButtonType:CPMomentaryChangeButton];
-        [self _updateCancelButtonVisibility];
+        [_cancelButton setHidden:![self _shownString]];
         [self addSubview:_cancelButton];
     }
+
+    [self _placeButtons];
+    [self setNeedsLayout];
 }
 
 /*!
@@ -261,17 +259,89 @@ var CPAutosavedRecentsChangedNotification = @"CPAutosavedRecentsChangedNotificat
 */
 - (void)resetCancelButton
 {
-    var button = [self cancelButton];
-    [button setBordered:NO];
-    [button setImageScaling:CPImageScaleAxesIndependently];
-    [button setImage:[self currentValueForThemeAttribute:@"image-cancel"]];
-    [button setAlternateImage:[self currentValueForThemeAttribute:@"image-cancel-pressed"]];
-    [button setAutoresizingMask:CPViewMinXMargin];
-    [button setTarget:self];
-    [button setAction:@selector(cancelOperation:)];
+    [_cancelButton setBordered:NO];
+    [_cancelButton setImageScaling:CPImageScaleAxesIndependently];
+    [_cancelButton setAutoresizingMask:CPViewMinXMargin];
+    [_cancelButton setTarget:self];
+    [_cancelButton setAction:@selector(cancelOperation:)];
+
+    _cancelButtonImage = [_cancelButton image];
+    _cancelButtonPressedImage = [_cancelButton alternateImage];
+    [self _updateButtonImages];
 }
 
-// Custom Layout
+/*
+    Gives the buttons the images of the theme for the field's present state.
+
+    2026-12-22: Problem: the search button lost an image that the application
+    had set, and the cancel button kept its first image when the field became
+    small or its window took the HUD look. Cause: the search button got the
+    theme's image at each layout, whatever it showed, and the cancel button
+    only when it was made. A button now follows the theme as long as it shows
+    the image that it got from the theme last.
+*/
+- (void)_updateButtonImages
+{
+    var searchImage = [self currentValueForThemeAttribute:[self searchMenuTemplate] ? @"image-find" : @"image-search"],
+        cancelImage = [self currentValueForThemeAttribute:@"image-cancel"],
+        pressedImage = [self currentValueForThemeAttribute:@"image-cancel-pressed"];
+
+    if ([_searchButton image] == _searchButtonImage && searchImage != _searchButtonImage)
+    {
+        [_searchButton setImage:searchImage];
+        _searchButtonImage = searchImage;
+    }
+
+    if ([_cancelButton image] == _cancelButtonImage && cancelImage != _cancelButtonImage)
+    {
+        [_cancelButton setImage:cancelImage];
+        _cancelButtonImage = cancelImage;
+    }
+
+    if ([_cancelButton alternateImage] == _cancelButtonPressedImage && pressedImage != _cancelButtonPressedImage)
+    {
+        [_cancelButton setAlternateImage:pressedImage];
+        _cancelButtonPressedImage = pressedImage;
+    }
+}
+
+// MARK: - Layout
+
+/*!
+    Returns the rectangle of the text being searched for, in the coordinate
+    system of the field. A subclass can override it for a layout of its own.
+*/
+- (CGRect)searchTextBounds
+{
+    return [_cell _shownSearchTextRectForBounds:[self bounds]];
+}
+
+/*!
+    Returns the rectangle of the search button, in the coordinate system of
+    the field. A subclass can override it for a layout of its own.
+*/
+- (CGRect)searchButtonBounds
+{
+    return [_cell _shownSearchButtonRectForBounds:[self bounds]];
+}
+
+/*!
+    Returns the rectangle of the cancel button, in the coordinate system of
+    the field. A subclass can override it for a layout of its own.
+*/
+- (CGRect)cancelButtonBounds
+{
+    return [_cell cancelButtonRectForBounds:[self bounds]];
+}
+
+/*
+    Returns where the cell draws its text, for the pointer's I-beam.
+*/
+- (CGRect)contentRectForBounds:(CGRect)bounds
+{
+    return [_cell titleRectForBounds:bounds];
+}
+
 /*!
     Returns a Boolean value that indicates whether the receiver centres its placeholder.
     @return \c YES if the search button and the placeholder are centred as one group while the receiver is not editing and has no value; otherwise \c NO. The default value is \c YES.
@@ -293,129 +363,83 @@ var CPAutosavedRecentsChangedNotification = @"CPAutosavedRecentsChangedNotificat
         return;
 
     _centersPlaceholder = shouldCenter;
-    [self _layoutContent];
+    [self setNeedsLayout];
+}
+
+- (void)layoutSubviews
+{
+    var previousX = _searchButton ? CGRectGetMinX([_searchButton frame]) : 0.0;
+
+    [super layoutSubviews];
+    [self _updateButtonImages];
+    [self _placeButtons];
+    [self updateTrackingAreas];
+
+    if (_animatesNextLayout && _searchButton)
+        [self _animateSearchButtonFromX:previousX];
+
+    _animatesNextLayout = NO;
+}
+
+- (void)_placeButtons
+{
+    if (_searchButton)
+        [_searchButton setFrame:[self searchButtonBounds]];
+
+    if (_cancelButton)
+        [_cancelButton setFrame:[self cancelButtonBounds]];
 }
 
 /*
-    The search button and the placeholder are centred as one group only while the receiver is not
-    editing, is not about to edit, and shows a placeholder.
+    Moves the search button and the placeholder from where they were to where
+    they are now.
+
+    2026-12-22: Apple documents that a field that centres its placeholder
+    animates its contents to the edge as it gets the focus. Both are in their
+    new places already, and the browser shows them on their way there, so
+    nothing has to be undone if the animation is cut short.
 */
-- (BOOL)_isPlaceholderCentered
+- (void)_animateSearchButtonFromX:(float)aPreviousX
 {
-    if (!_centersPlaceholder || _isBecomingFirstResponder || [self hasThemeState:CPThemeStateEditing])
-        return NO;
+    var distance = aPreviousX - CGRectGetMinX([_searchButton frame]);
 
-    var placeholder = [self placeholderString];
+    if (!CPDOMAvailable || distance === 0.0 || [[CPWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion])
+        return;
 
-    return [[self stringValue] length] === 0 && [placeholder length] > 0 && placeholder !== @" ";
+    var elements = [_searchButton._DOMElement, [self _cellDrawingElement:@"title" forCell:_cell]];
+
+    for (var i = 0; i < elements.length; i++)
+        if (elements[i] && elements[i].animate)
+            elements[i].animate([{ transform: "translateX(" + distance + "px)" }, { transform: "none" }], { duration: CPSearchFieldCentringDuration, easing: "ease-out" });
 }
 
-/*!
-    Modifies the bounding rectangle for the search-text field.
-    @param rect The current bounding rectangle for the search text field.
-    @return The updated bounding rectangle to use for the search text field. The default value is the value passed into the rect parameter.
-    Subclasses can override this method to return a new bounding rectangle for the text-field object. You might use this method to provide a custom layout for the search field control.
-*/
-- (CGRect)searchTextRectForBounds:(CGRect)rect
-{
-    var leftOffset = 0,
-        width = CGRectGetWidth(rect),
-        bounds = [self bounds];
+// MARK: - Settings of the Cell
 
-    if (_searchButton)
-    {
-        var searchBounds = [self searchButtonRectForBounds:bounds],
-            rightMargin  = [self _potentialCurrentValueForThemeAttribute:@"search-right-margin"];
-        leftOffset = CGRectGetMaxX(searchBounds) + rightMargin;
-    }
-
-    if (_cancelButton)
-    {
-        var cancelRect = [self cancelButtonRectForBounds:bounds];
-        width = CGRectGetMinX(cancelRect) - leftOffset;
-    }
-
-    return CGRectMake(leftOffset, CGRectGetMinY(rect), width, CGRectGetHeight(rect));
-}
-
-/*!
-    Modifies the bounding rectangle for the search button.
-    @param rect The current bounding rectangle for the search button.
-    Subclasses can override this method to return a new bounding rectangle for the search button. You might use this method to provide a custom layout for the search field control.
-*/
-- (CGRect)searchButtonRectForBounds:(CGRect)rect
-{
-    var size = [[self _potentialCurrentValueForThemeAttribute:@"image-search"] size] || CGSizeMakeZero(),
-        inset = [self _potentialCurrentValueForThemeAttribute:@"image-search-inset"],
-        x = inset.left - inset.right,
-        y = inset.top - inset.bottom + (CGRectGetHeight(rect) - size.height) / 2;
-
-    /*
-        Aristo3 stored this placement as JavaScript source in its theme data, and the receiver ran
-        it with objj_eval. The placement is control behaviour, not theme data, so it is here now;
-        the theme gives only the image, its inset and the margin.
-
-        The search button and the placeholder are centred as one group. A placeholder wider than
-        the field put the button at a negative x, outside the field, so a narrow search field
-        showed no button. The button now stays at its leading position when the group does not
-        fit, and the placeholder after it is truncated.
-    */
-    if ([self _isPlaceholderCentered])
-    {
-        var margin = [self _potentialCurrentValueForThemeAttribute:@"search-right-margin"],
-            placeholderSize = [[self placeholderString] sizeWithFont:[self font]];
-
-        x = MAX(x, (CGRectGetWidth(rect) - placeholderSize.width) / 2 - size.width - margin);
-    }
-
-    return CGRectMake(x, y, size.width, size.height);
-}
-
-/*!
-    Modifies the bounding rectangle for the cancel button.
-    @param rect The updated bounding rectangle to use for the cancel button. The default value is the value passed into the rect parameter.
-    Subclasses can override this method to return a new bounding rectangle for the cancel button. You might use this method to provide a custom layout for the search field control.
-*/
-- (CGRect)cancelButtonRectForBounds:(CGRect)rect
-{
-    var size = [[self _potentialCurrentValueForThemeAttribute:@"image-cancel"] size] || CGSizeMakeZero(),
-        inset = [self _potentialCurrentValueForThemeAttribute:@"image-cancel-inset"];
-
-    return CGRectMake(CGRectGetWidth(rect) - size.width + inset.left - inset.right, inset.top - inset.bottom + (CGRectGetHeight(rect) - size.width) / 2, size.height, size.height);
-}
-
-// Managing Menu Templates
 /*!
     Returns the menu template object used to dynamically construct the search pop-up icon menu.
     @return The current menu template.
 */
 - (CPMenu)searchMenuTemplate
 {
-    return _searchMenuTemplate;
+    return [_cell searchMenuTemplate];
 }
 
 /*!
     Sets the menu template object used to dynamically construct the receiver's pop-up icon menu.
-    @param menu The menu template to use.
-    The receiver looks for the tag constants described in ŇMenu tagsÓ to determine how to populate the menu with items related to recent searches. See ŇConfiguring a Search MenuÓ for a sample of how you might set up the search menu template.
+    @param aMenu The menu template to use. See -[CPSearchFieldCell setSearchMenuTemplate:] for the tags of the items that stand for the recent searches.
 */
 - (void)setSearchMenuTemplate:(CPMenu)aMenu
 {
-    _searchMenuTemplate = aMenu;
-
-    [self resetSearchButton];
-    [self _loadRecentSearchList];
-    [self _updateSearchMenu];
+    [_cell setSearchMenuTemplate:aMenu];
 }
 
-// Managing Search Modes
 /*!
     Returns a Boolean value indicating whether the receiver sends the search action message when the user clicks the search button (or presses return) or after each keystroke.
     @return \c YES if the action message is sent all at once when the user clicks the search button or presses return; otherwise, NO if the search string is sent after each keystroke. The default value is NO.
 */
 - (BOOL)sendsWholeSearchString
 {
-    return _sendsWholeSearchString;
+    return [_cell sendsWholeSearchString];
 }
 
 /*!
@@ -424,7 +448,7 @@ var CPAutosavedRecentsChangedNotification = @"CPAutosavedRecentsChangedNotificat
 */
 - (void)setSendsWholeSearchString:(BOOL)flag
 {
-    _sendsWholeSearchString = flag;
+    [_cell setSendsWholeSearchString:flag];
 }
 
 /*!
@@ -433,7 +457,7 @@ var CPAutosavedRecentsChangedNotification = @"CPAutosavedRecentsChangedNotificat
 */
 - (BOOL)sendsSearchStringImmediately
 {
-    return _sendsSearchStringImmediately;
+    return [_cell sendsSearchStringImmediately];
 }
 
 /*!
@@ -442,31 +466,25 @@ var CPAutosavedRecentsChangedNotification = @"CPAutosavedRecentsChangedNotificat
 */
 - (void)setSendsSearchStringImmediately:(BOOL)flag
 {
-    _sendsSearchStringImmediately = flag;
+    [_cell setSendsSearchStringImmediately:flag];
 }
 
-// Managing Recent Search Strings
 /*!
     Returns the maximum number of recent search strings to display in the custom search menu.
     @return The maximum number of search strings that can appear in the menu. This value is between 0 and 254.
 */
 - (int)maximumRecents
 {
-    return _maximumRecents;
+    return [_cell maximumRecents];
 }
 
 /*!
     Sets the maximum number of search strings that can appear in the search menu.
-    @param maxRecents The maximum number of search strings that can appear in the menu. This value can be between 0 and 254. Specifying a value less than 0 sets the value to the default, which is 10. Specifying a value greater than 254 sets the maximum to 254.
+    @param aCount The maximum number of search strings that can appear in the menu. This value can be between 0 and 254. Specifying a value less than 0 sets the value to the default, which is 10. Specifying a value greater than 254 sets the maximum to 254.
 */
-- (void)setMaximumRecents:(int)max
+- (void)setMaximumRecents:(int)aCount
 {
-    if (max > 254)
-        max = 254;
-    else if (max < 0)
-        max = 10;
-
-    _maximumRecents = max;
+    [_cell setMaximumRecents:aCount];
 }
 
 /*!
@@ -475,20 +493,17 @@ var CPAutosavedRecentsChangedNotification = @"CPAutosavedRecentsChangedNotificat
  */
 - (CPArray)recentSearches
 {
-    return _recentSearches;
+    return [_cell recentSearches];
 }
 
 /*!
     Sets the list of recent search strings to list in the pop-up icon menu of the receiver.
-    @param searches An array of CPString objects containing the search strings.
+    @param someSearches An array of CPString objects containing the search strings.
     You might use this method to set the recent list of searches from an archived copy.
 */
-- (void)setRecentSearches:(CPArray)searches
+- (void)setRecentSearches:(CPArray)someSearches
 {
-    var max = MIN([self maximumRecents], [searches count]);
-
-    _recentSearches = [searches subarrayWithRange:CPMakeRange(0, max)];
-    [self _autosaveRecentSearchList];
+    [_cell setRecentSearches:someSearches];
 }
 
 /*!
@@ -497,616 +512,431 @@ var CPAutosavedRecentsChangedNotification = @"CPAutosavedRecentsChangedNotificat
 */
 - (CPString)recentsAutosaveName
 {
-    return _recentsAutosaveName;
+    return [_cell recentsAutosaveName];
 }
 
 /*!
     Sets the autosave name under which the receiver automatically archives the list of recent search strings.
-    @param name The autosave name, which is used as a key in the standard user defaults to save the recent searches. If you specify nil or an empty string for this parameter, no autosave name is set and searches are not autosaved.
+    @param aName The autosave name, which is used as a key in the standard user defaults to save the recent searches. If you specify nil or an empty string for this parameter, no autosave name is set and searches are not autosaved.
 */
-- (void)setRecentsAutosaveName:(CPString)name
+- (void)setRecentsAutosaveName:(CPString)aName
 {
-    if (_recentsAutosaveName != nil)
-        [self _deregisterForAutosaveNotification];
-
-    _recentsAutosaveName = name;
-
-    if (_recentsAutosaveName != nil)
-      [self _registerForAutosaveNotification];
+    [_cell setRecentsAutosaveName:aName];
 }
 
-// Private methods and subclassing
+// MARK: - Text
 
-- (CGRect)contentRectForBounds:(CGRect)bounds
+/*
+    Returns the text that the field shows. While the field is edited, that is
+    the editor's: asking for -stringValue would make the typed text the value,
+    and -abortEditing could no longer discard it.
+*/
+- (CPString)_shownString
 {
-    var superbounds = [super contentRectForBounds:bounds];
-    return [self searchTextRectForBounds:superbounds];
+    var editor = [self currentEditor];
+
+    return (editor ? [editor string] : [self stringValue]) || @"";
 }
+
+/*
+    Shows the cancel button if there is text, and ends the search if there is
+    none.
+*/
+- (void)_updateForText
+{
+    var isEmpty = ![self _shownString];
+
+    if (_cancelButton && [_cancelButton isHidden] !== isEmpty)
+    {
+        [_cancelButton setHidden:isEmpty];
+        [self updateTrackingAreas];
+    }
+
+    if (isEmpty)
+        [self _endSearching];
+}
+
+- (void)setObjectValue:(id)anObject
+{
+    [self _dropPendingSearch];
+    [super setObjectValue:anObject];
+    [self _updateForText];
+}
+
+/*! @ignore */
+- (void)textDidChange:(CPNotification)aNotification
+{
+    var isChangeOfUser = [self _isNotificationFromCurrentEditor:aNotification];
+
+    [super textDidChange:aNotification];
+
+    /* The delegate and the observers know of the change by now, and one can have ended the editing. */
+    if (!isChangeOfUser || ![self currentEditor])
+        return;
+
+    [self _updateForText];
+
+    if (_isCancelling || [self sendsWholeSearchString])
+        return;
+
+    if ([self sendsSearchStringImmediately])
+        [self _sendPartialString];
+    else
+        [self _sendPartialStringAfterPause];
+}
+
+/*!
+    Discards the text typed since the last change of the value, and the
+    search for it.
+    @ignore
+*/
+- (BOOL)abortEditing
+{
+    if (![self currentEditor])
+        return NO;
+
+    [self _dropPendingSearch];
+    [super abortEditing];
+    [self _updateForText];
+
+    return YES;
+}
+
+/*
+    The search button and the placeholder move as editing begins and ends.
+*/
+- (void)_fieldEditorSessionDidBegin
+{
+    _animatesNextLayout = YES;
+    [super _fieldEditorSessionDidBegin];
+}
+
+- (void)_fieldEditorSessionDidEnd
+{
+    _animatesNextLayout = YES;
+    [super _fieldEditorSessionDidEnd];
+}
+
+/*
+    A table view that edits a cell takes the text of its text field into the
+    field editor.
+
+    2026-12-22: A search field in a table row is edited by itself, as it has
+    buttons to press and searches as the user types.
+*/
+- (BOOL)_isEditedByTableView
+{
+    return NO;
+}
+
+/*
+    The field editor asks whether to keep the text out of the browser's
+    AutoFill.
+
+    2026-12-22: Safari guesses from the page which <input> elements belong to
+    a sign-in form, and can offer passwords in them; see
+    -[_CPFieldEditor _inputElementTagName]. What a user searches for is not a
+    user name or a password.
+*/
+- (BOOL)_excludesTextFromAutoFill
+{
+    return YES;
+}
+
+// MARK: - Sending a Search
 
 + (double)_keyboardDelayForPartialSearchString:(CPString)string
 {
     return (6 - MIN([string length], 4)) / 10;
 }
 
-- (CPMenu)menu
-{
-    return _searchMenu;
-}
-
-/*
-    -menu answers the search menu, which opens from the search button. The context menu is the
-    one set with -setMenu:, so that a right click shows the text field's menu, not the search
-    menu. CPTextField's -menuForEvent: asked -menu, got the search menu, often empty, and showed
-    nothing.
+/*!
+    Sends the action for the whole text, when the user presses Return or the
+    search button or chooses a recent search. The text becomes the newest
+    recent search if there is a search menu template.
+    @return YES if the action was sent
 */
-- (CPMenu)_contextMenu
-{
-    return [super menu];
-}
-
-- (BOOL)isOpaque
-{
-  return [super isOpaque] && [_cancelButton isOpaque] && [_searchButton isOpaque];
-}
-
 /*
-    2026-11-27: setting the value of an empty field that centres its placeholder left the search
-    button at its centred place, next to text that now starts at the leading edge. Cause: the
-    button frame was computed only when the button or the placeholder was set, and the centred
-    position depends on the value. The button, the text and the cancel button are now placed
-    again after each value change, without animation, as for any change not made through the
-    animator.
+    2026-12-22: Problem: this method returned nothing. Cause: it had no return
+    statement; -[CPControl sendAction:to:] says whether the action was sent.
 */
-- (void)setObjectValue:(id)anObject
-{
-    [super setObjectValue:anObject];
-    [self _layoutContent];
-    [self _updateCancelButtonVisibility];
-}
-
-- (void)_updateCancelButtonVisibility
-{
-    [_cancelButton setHidden:([[self stringValue] length] === 0)];
-}
-
-- (void)_searchFieldTextDidChange:(CPNotification)aNotification
-{
-    if (![self sendsWholeSearchString])
-    {
-        if ([self sendsSearchStringImmediately])
-            [self _sendPartialString];
-        else
-        {
-            [_partialStringTimer invalidate];
-            var timeInterval = [CPSearchField _keyboardDelayForPartialSearchString:[self stringValue]];
-
-            _partialStringTimer = [CPTimer scheduledTimerWithTimeInterval:timeInterval
-                                                                   target:self
-                                                                 selector:@selector(_sendPartialString)
-                                                                 userInfo:nil
-                                                                  repeats:NO];
-        }
-    }
-
-    [self _updateCancelButtonVisibility];
-}
-
-- (void)_sendAction:(id)sender
-{
-    [self sendAction:[self action] to:[self target]];
-}
-
 - (BOOL)sendAction:(SEL)anAction to:(id)anObject
 {
-    [self selectAll:nil];
-    [super sendAction:anAction to:anObject];
+    [self _dropPendingSearch];
+    [self _startSearching];
+    [_cell _addRecentSearch:[self stringValue]];
 
+    return [super sendAction:anAction to:anObject];
+}
+
+/*
+    Sends the action for the text typed so far, which is not a recent search
+    yet: the user can still be typing.
+*/
+- (void)_sendPartialString
+{
+    [self _dropPendingSearch];
+    [self _startSearching];
+    [super sendAction:[self action] to:[self target]];
+}
+
+/*
+    The pause is shorter for a longer text, which finds less.
+
+    2026-12-22: The search is still sent if the focus moves during the pause,
+    because the text stays in the field.
+*/
+- (void)_sendPartialStringAfterPause
+{
     [_partialStringTimer invalidate];
 
-    [self _addStringToRecentSearches:[self stringValue]];
-    [self _updateCancelButtonVisibility];
+    _partialStringTimer = [CPTimer scheduledTimerWithTimeInterval:[CPSearchField _keyboardDelayForPartialSearchString:[self _shownString]]
+                                                           target:self
+                                                         selector:@selector(_sendPartialString)
+                                                         userInfo:nil
+                                                          repeats:NO];
 }
 
-- (void)_addStringToRecentSearches:(CPString)string
+- (void)_dropPendingSearch
 {
-    if (string == nil || string === @"" || [_recentSearches containsObject:string])
+    [_partialStringTimer invalidate];
+    _partialStringTimer = nil;
+}
+
+- (void)viewWillMoveToWindow:(CPWindow)aWindow
+{
+    if (aWindow !== [self window])
+        [self _dropPendingSearch];
+
+    [super viewWillMoveToWindow:aWindow];
+}
+
+/*
+    Tells the delegate that the user is searching, before the first action
+    with a text is sent.
+*/
+- (void)_startSearching
+{
+    if (_isSearching || ![self stringValue])
         return;
 
-    var searches = [CPMutableArray arrayWithArray:_recentSearches];
-    [searches addObject:string];
-    [self setRecentSearches:searches];
-    [self _updateSearchMenu];
+    _isSearching = YES;
+
+    if ([_delegate respondsToSelector:@selector(searchFieldDidStartSearching:)])
+        [_delegate searchFieldDidStartSearching:self];
 }
 
-- (CPView)hitTest:(CGPoint)aPoint
+- (void)_endSearching
 {
-    /*
-        2026-11-26: The search field took a hit anywhere in its frame, even while hidden or
-        while it did not hit test, unlike -[CPView hitTest:]. A hidden search field over other
-        views took their clicks: in People, the sidebar's hidden search field lay over the All
-        People row, so that row could no longer be selected with the mouse.
-    */
-    if ([self isHidden] || ![self hitTests])
-        return nil;
+    if (!_isSearching)
+        return;
 
-    // Make sure a hit anywhere within the search field returns the search field itself
-    if (CGRectContainsPoint([self frame], aPoint))
-        return self;
-    else
-        return nil;
+    _isSearching = NO;
+
+    if ([_delegate respondsToSelector:@selector(searchFieldDidEndSearching:)])
+        [_delegate searchFieldDidEndSearching:self];
 }
 
-- (BOOL)resignFirstResponder
-{
-    return _canResignFirstResponder && [super resignFirstResponder];
-}
+// MARK: - Cancelling
 
-- (void)mouseDown:(CPEvent)anEvent
-{
-    var location = [anEvent locationInWindow],
-        point = [self convertPoint:location fromView:nil];
+/*!
+    Clears the text and sends the action at once, so that the target shows
+    everything again. The cancel button and Escape send it. A field without
+    text, or one that cannot be edited, passes it on to the next responder,
+    such as a panel or a popover, which it closes.
+*/
+/*
+    2026-12-22: Problem: the field gave up its focus when it was cancelled.
+    Apple documents that the cancel button sends delete: to the text, which
+    keeps the focus, so that the user can type the next search.
 
-    if (CGRectContainsPoint([self searchButtonRectForBounds:[self bounds]], point))
+    The change is the user's, so it goes through the field editor, which asks
+    and tells the delegate. The editor leaves the editing commands of a key
+    press from the browser, -delete: among them, to the browser. Escape
+    deletes nothing there, so the editor is told to replace the text.
+*/
+- (void)cancelOperation:(id)sender
+{
+    if (![self isEditable] || ![self _shownString])
     {
-        if (_searchMenuTemplate == nil)
-        {
-            if ([_searchButton target] && [_searchButton action])
-                [_searchButton mouseDown:anEvent];
-            else
-                [self _sendAction:self];
-        }
-        else
-           [self _showMenu];
+        [[self nextResponder] tryToPerform:_cmd with:sender];
+        return;
     }
-    else if (CGRectContainsPoint([self cancelButtonRectForBounds:[self bounds]], point))
-        [_cancelButton mouseDown:anEvent];
+
+    var editor = [self currentEditor];
+
+    if (editor)
+    {
+        _isCancelling = YES;
+
+        try
+        {
+            if ([editor respondsToSelector:@selector(_replaceCharactersInRange:withTypedString:)])
+                [editor _replaceCharactersInRange:CPMakeRange(0, [[editor string] length]) withTypedString:@""];
+            else
+            {
+                [editor selectAll:self];
+                [editor delete:self];
+            }
+        }
+        finally
+        {
+            _isCancelling = NO;
+        }
+    }
     else
-        [super mouseDown:anEvent];
+        [self setStringValue:@""];
+
+    /* The delegate can have refused the change. */
+    if (![self _shownString])
+        [self sendAction:[self action] to:[self target]];
 }
 
 /*!
-    Provides the common case items for a recent searches menu.
-
-    If there are 1 more recent searches, it displays:
-
-        Clear
-        ---------------------
-        Recent Searches
-        recent search 1
-        recent search 2
-        etc.
-
-    If you wish to add items before or after the template, you can. If you put items
-    before, a separator will automatically be placed before the default template item.
-    If you add items after the default template, it is your responsibility to add a separator.
-
-    To add a custom item:
-
-    item = [[CPMenuItem alloc] initWithTitle:@"google"
-                                      action:@selector(google:)
-                               keyEquivalent:@""];
-    [item setTag:700];
-    [item setTarget:self];
-    [template addItem:item];
-
-    Be sure that your custom items do not use tags in the range 1000-1003 inclusive.
-    If you wish to maintain state in custom menu items that you add, you will need to maintain
-    the item state yourself, then in the action method of the custom items, modify the items
-    in the search menu template and send [searchField setSearchMenuTemplate:template] to update the menu.
+    The delegate gets a command of the field editor first. Escape then clears
+    the text, if there is any.
+    @ignore
 */
-- (CPMenu)defaultSearchMenuTemplate
+- (BOOL)textView:(CPText)aTextView doCommandBySelector:(SEL)aSelector
 {
-    var template = [[CPMenu alloc] init],
-        item;
+    if ([super textView:aTextView doCommandBySelector:aSelector])
+        return YES;
 
-    item = [[CPMenuItem alloc] initWithTitle:@"Clear"
-                                      action:@selector(_searchFieldClearRecents:)
-                               keyEquivalent:@""];
-    [item setTag:CPSearchFieldClearRecentsMenuItemTag];
-    [item setTarget:self];
-    [template addItem:item];
-
-    [self _addSeparatorToMenu:template];
-
-    item = [[CPMenuItem alloc] initWithTitle:@"Recent Searches"
-                                      action:nil
-                               keyEquivalent:@""];
-    [item setTag:CPSearchFieldRecentsTitleMenuItemTag];
-    [item setEnabled:NO];
-    [template addItem:item];
-
-    item = [[CPMenuItem alloc] initWithTitle:@"Recent search item"
-                                      action:@selector(_searchFieldSearch:)
-                               keyEquivalent:@""];
-    [item setTag:CPSearchFieldRecentsMenuItemTag];
-    [item setTarget:self];
-    [template addItem:item];
-
-    return template;
-}
-
-- (void)_updateSearchMenu
-{
-    if (_searchMenuTemplate == nil)
-        return;
-
-    var menu = [[CPMenu alloc] init],
-        countOfRecents = [_recentSearches count],
-        numberOfItems = [_searchMenuTemplate numberOfItems];
-
-    [menu setAutoenablesItems:NO];
-
-    for (var i = 0; i < numberOfItems; i++)
-    {
-        var item = [[_searchMenuTemplate itemAtIndex:i] copy];
-
-        switch ([item tag])
-        {
-            case CPSearchFieldRecentsTitleMenuItemTag:
-                if (countOfRecents === 0)
-                    continue;
-                break;
-
-            case CPSearchFieldRecentsMenuItemTag:
-            {
-                var itemAction = @selector(_searchFieldSearch:);
-
-                for (var recentIndex = 0; recentIndex < countOfRecents; ++recentIndex)
-                {
-                    var recentItem = [[CPMenuItem alloc] initWithTitle:[_recentSearches objectAtIndex:recentIndex]
-                                                                 action:itemAction
-                                                          keyEquivalent:[item keyEquivalent]];
-                    [item setTarget:self];
-                    [menu addItem:recentItem];
-                }
-
-                continue;
-            }
-
-            case CPSearchFieldClearRecentsMenuItemTag:
-                if (countOfRecents === 0)
-                    continue;
-
-                [item setAction:@selector(_searchFieldClearRecents:)];
-                [item setTarget:self];
-                break;
-
-            case CPSearchFieldNoRecentsMenuItemTag:
-                if (countOfRecents !== 0)
-                    continue;
-                break;
-            }
-
-        [item setEnabled:([item isEnabled] && [item action] != nil && [item target] != nil)];
-        [menu addItem:item];
-    }
-
-    [menu setDelegate:self];
-
-    _searchMenu = menu;
-}
-
-- (void)_addSeparatorToMenu:(CPMenu)aMenu
-{
-    var separator = [CPMenuItem separatorItem];
-    [separator setEnabled:NO];
-    [separator setTag:CPSearchFieldRecentsTitleMenuItemTag];
-    [aMenu addItem:separator];
-}
-
-- (void)menuWillOpen:(CPMenu)menu
-{
-    _canResignFirstResponder = NO;
-}
-
-- (void)menuDidClose:(CPMenu)menu
-{
-    _canResignFirstResponder = YES;
-
-    [self becomeFirstResponder];
-}
-
-- (void)_showMenu
-{
-    if (_searchMenu === nil || [_searchMenu numberOfItems] === 0 || ![self isEnabled])
-        return;
-
-    var aFrame = [[self superview] convertRect:[self frame] toView:nil],
-        offset = [self currentValueForThemeAttribute:@"search-menu-offset"],
-        location = CGPointMake(aFrame.origin.x + offset.x, aFrame.origin.y + aFrame.size.height + offset.y);
-
-    var anEvent = [CPEvent mouseEventWithType:CPRightMouseDown location:location modifierFlags:0 timestamp:[[CPApp currentEvent] timestamp] windowNumber:[[self window] windowNumber] context:nil eventNumber:1 clickCount:1 pressure:0];
-
-    [self selectAll:nil];
-    [CPMenu popUpContextMenu:_searchMenu withEvent:anEvent forView:self];
-}
-
-- (void)_sendPartialString
-{
-    [super sendAction:[self action] to:[self target]];
-    [_partialStringTimer invalidate];
-}
-
-- (void)cancelOperation:(id)sender
-{
-    // If something was entered, the search field must deactivate itself (else, do nothing)
-    if ([[self stringValue] length] > 0)
-    {
-        [self setObjectValue:@""];
-        [self textDidChange:[CPNotification notificationWithName:CPControlTextDidChangeNotification object:self userInfo:nil]];
-
-        [[self window] makeFirstResponder:[self window]];
-    }
-}
-
-- (void)_searchFieldSearch:(id)sender
-{
-    var searchString = [sender title];
-
-    if ([sender tag] != CPSearchFieldRecentsMenuItemTag)
-        [self _addStringToRecentSearches:searchString];
-
-    [self setObjectValue:searchString];
-    [self _sendPartialString];
-    [self selectAll:nil];
-
-    [self _updateCancelButtonVisibility];
-}
-
-- (void)_searchFieldClearRecents:(id)sender
-{
-    [self setRecentSearches:[CPArray array]];
-    [self _updateSearchMenu];
-    [self setStringValue:@""];
-    [self _updateCancelButtonVisibility];
- }
-
-- (void)_registerForAutosaveNotification
-{
-    [[CPNotificationCenter defaultCenter] addObserver:self selector:@selector(_updateAutosavedRecents:) name:CPAutosavedRecentsChangedNotification object:_recentsAutosaveName];
-}
-
-- (void)_deregisterForAutosaveNotification
-{
-    [[CPNotificationCenter defaultCenter] removeObserver:self name:CPAutosavedRecentsChangedNotification object:_recentsAutosaveName];
-}
-
-- (void)_autosaveRecentSearchList
-{
-    if (_recentsAutosaveName != nil)
-        [[CPNotificationCenter defaultCenter] postNotificationName:CPAutosavedRecentsChangedNotification object:_recentsAutosaveName];
-}
-
-- (void)_updateAutosavedRecents:(id)notification
-{
-    var name = [notification object];
-    [[CPUserDefaults standardUserDefaults] setObject:_recentSearches forKey:name];
-}
-
-- (void)_loadRecentSearchList
-{
-    var name = [self recentsAutosaveName];
-    if (name == nil)
-        return;
-
-    var list = [[CPUserDefaults standardUserDefaults] objectForKey:name];
-
-    if (list != nil)
-        _recentSearches = list;
-}
-
-@end
-
-// MARK: -
-
-@implementation CPSearchField (ThemingAdditions)
-
-// Overwrite CPTextField method to permit themed layout functions
-
-- (void)layoutSubviews
-{
-    if (!_contentView)
-    {
-        // Search for the CPImageAndTextView subview of mine
-
-        for (var i = 0, subviews = [self subviews], nb = [subviews count]; (!_contentView && (i < nb)); i++)
-            if ([subviews[i] isKindOfClass:_CPImageAndTextView])
-                _contentView = subviews[i];
-    }
-
-    var bezelColor = [self currentValueForThemeAttribute:@"bezel-color"];
-
-    if ([bezelColor isCSSBased])
-    {
-        // CSS Styling
-        // We don't need bezelView as we apply CSS styling directly on the search view itself
-
-        [self _setBackgroundColor:bezelColor];
-
-        if (!_contentView)
-            _contentView = [self layoutEphemeralSubviewNamed:@"content-view"
-                                                  positioned:CPWindowAbove
-                             relativeToEphemeralSubviewNamed:nil];
-    }
-    else
-    {
-        var bezelView = [self layoutEphemeralSubviewNamed:@"bezel-view"
-                                               positioned:CPWindowBelow
-                          relativeToEphemeralSubviewNamed:@"content-view"];
-
-        [bezelView setBackgroundColor:bezelColor];
-
-        if (!_contentView)
-            _contentView = [self layoutEphemeralSubviewNamed:@"content-view"
-                                                  positioned:CPWindowAbove
-                             relativeToEphemeralSubviewNamed:@"bezel-view"];
-    }
-
-    if (_contentView)
-    {
-        [_contentView setHidden:(_stringValue && _stringValue.length > 0) && [self hasThemeState:CPThemeStateEditing]];
-
-        [_contentView setText:[self hasThemeState:CPTextFieldStatePlaceholder] ? [self placeholderString] : _stringValue];
-        [_contentView setTextColor:[self currentValueForThemeAttribute:@"text-color"]];
-        [_contentView setFont:[self font]]; //[self currentValueForThemeAttribute:@"font"]];
-        [_contentView setAlignment:[self currentValueForThemeAttribute:@"alignment"]];
-        [_contentView setVerticalAlignment:[self currentValueForThemeAttribute:@"vertical-alignment"]];
-        [_contentView setLineBreakMode:[self currentValueForThemeAttribute:@"line-break-mode"]];
-        [_contentView setTextShadowColor:[self currentValueForThemeAttribute:@"text-shadow-color"]];
-        [_contentView setTextShadowOffset:[self currentValueForThemeAttribute:@"text-shadow-offset"]];
-    }
-
-    if (_isEditing)
-        [self _setCSSStyleForInputElement];
-
-    [self updateSearchButton];
-    [self updateTrackingAreas];
-}
-
-// As CPTextField redefines setBackgroundColor, we have to bypass it
-- (void)_setBackgroundColor:(CPColor)aColor
-{
-    var grannyMethod         = class_getInstanceMethod([[self superclass] superclass], @selector(setBackgroundColor:)),
-        grannyImplementation = method_getImplementation(grannyMethod);
-
-    grannyImplementation(self, @selector(setBackgroundColor:), aColor);
-}
-
-/*
-    The callers run outside -layout, in event handlers and first responder changes, where the
-    current drawing appearance is the application's. A search field with an appearance of its
-    own then laid out with the application's. The body now runs in the receiver's effective
-    appearance, as -layout runs layoutSubviews.
-*/
-- (void)_layoutSubviews
-{
-    var previousDrawingValues = _CPViewBeginDrawing(self);
-
-    try
-    {
-        /*
-            A receiver that centres its placeholder moves the search button and the text between
-            the centred and the leading positions, so it animates the move.
-        */
-        if (_centersPlaceholder)
-        {
-            [CPAnimationContext beginGrouping];
-
-            var context = [CPAnimationContext currentContext];
-
-            [context setDuration:0.2];
-            [context setTimingFunction:[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]];
-            [context setCompletionHandler:function()
-            {
-                [self themedLayoutFunctionCompletionHandler];
-            }];
-
-            [[_searchButton animator] setFrame:[self searchButtonRectForBounds:[self bounds]]];
-            [[_contentView animator] setFrame:[self contentRectForBounds:[self bounds]]];
-
-            [CPAnimationContext endGrouping];
-        }
-        else
-            [self themedLayoutFunctionCompletionHandler];
-    }
-    finally
-    {
-        _CPViewEndDrawing(previousDrawingValues);
-    }
-}
-
-- (void)updateSearchButton
-{
-    [_searchButton setImage:(_searchMenuTemplate ? [self currentValueForThemeAttribute:@"image-find"] : [self currentValueForThemeAttribute:@"image-search"])];
-    [self updateTrackingAreas];
-}
-
-- (void)themedLayoutFunctionCompletionHandler
-{
-    if (_isBecomingFirstResponder)
-    {
-        _isBecomingFirstResponder = NO;
-
-        // Call the real _becomeFirstKeyResponder to finish setting the input element
-        [super _becomeFirstKeyResponder];
-
-        // For some (unknown yet) reason, input field doesn't focus and text field visual state is not updated
-        var element = [self _inputElement];
-        element.focus();
-        [self _layoutSubviewsInEffectiveAppearance];
-        [CALayer runLoopUpdateLayers]; // Thank you @daboe01 for suggesting adding this
-    }
-    else
-        [self _layoutSubviewsInEffectiveAppearance];
-}
-
-// We override CPTextField method in order to delay the display of the input element until the end of the animation
-- (BOOL)_becomeFirstKeyResponder
-{
-    // As we have to return a result, we check if response could be NO
-
-    if (![self _isWithinUsablePlatformRect] || ![self isEditable])
+    if (aSelector !== @selector(cancelOperation:) || ![self isEditable] || ![aTextView string])
         return NO;
 
-    // We are now sure that response will be YES
-    _isBecomingFirstResponder = YES;
-
-    // We have to do this now in order to avoid running conditions messing things among multiple textfields
-    _stringValue = [self stringValue];
-    var element = [self _inputElement];
-    element.value = _stringValue;
-
-    [self _layoutSubviews];
+    [self cancelOperation:aTextView];
 
     return YES;
 }
 
-- (void)textDidEndEditing:(CPNotification)note
+// MARK: - Search Menu
+
+/*
+    Opens the search menu under the field. The field is edited while the menu
+    is open, so that the choice of a recent search replaces the text.
+*/
+- (void)_openSearchMenu
 {
-    if ([note object] != self)
+    [self selectText:self];
+
+    var menu = [_cell _makeSearchMenu];
+
+    if (![menu numberOfItems])
         return;
 
-    [self _layoutSubviews];
-    [super textDidEndEditing:note];
+    [menu setDelegate:self];
+    [self _popUpSearchMenu:menu];
 }
 
-- (void)_windowDidResignKey:(CPNotification)aNotification
+- (void)_popUpSearchMenu:(CPMenu)aMenu
 {
-    // When the window resigns key, if the search field is empty, it must cancel first responder
-    if ([[self stringValue] length] == 0)
-        [[self window] makeFirstResponder:[self window]];
+    var offset = [self currentValueForThemeAttribute:@"search-menu-offset"],
+        location = CGPointMake(offset.x, CGRectGetHeight([self bounds]) + offset.y);
 
-    [super _windowDidResignKey:aNotification];
-    [self _layoutSubviews];
+    [aMenu popUpMenuPositioningItem:nil atLocation:location inView:self callback:nil];
 }
 
-- (void)setPlaceholderString:(CPString)aStringValue
+/*! @ignore */
+- (void)menuDidClose:(CPMenu)aMenu
 {
-    [super setPlaceholderString:aStringValue];
-    [self _layoutContent];
+    [self selectText:self];
 }
 
-- (void)_layoutContent
+/*
+    Searches for aString, which the user chose from the recent searches.
+*/
+- (void)_searchForString:(CPString)aString
 {
-    [_searchButton setFrame:[self searchButtonRectForBounds:[self bounds]]];
-    [_contentView  setFrame:[self contentRectForBounds:[self bounds]]];
-    [_cancelButton setFrame:[self cancelButtonRectForBounds:[self bounds]]];
-    [self updateTrackingAreas];
-}
+    var editor = [self currentEditor];
 
-- (void)setFrameSize:(CGSize)aSize
-{
-    [super setFrameSize:aSize];
-    [self _layoutContent];
-}
-
-- (id)_potentialCurrentValueForThemeAttribute:(CPString)aName
-{
-    if (_isBecomingFirstResponder)
-        return [self valueForThemeAttribute:aName inState:[self themeState].and(CPThemeStateEditing)];
+    if (editor && [self isEditable])
+    {
+        [self _setEditedString:aString];
+        [editor selectAll:self];
+        [self _takeStringFromFieldEditor];
+        [self _updateForText];
+    }
     else
-        return [self currentValueForThemeAttribute:aName];
+    {
+        [self setStringValue:aString];
+        [self selectText:self];
+    }
+
+    [self sendAction:[self action] to:[self target]];
 }
+
+/*!
+    Command-Down Arrow opens the search menu while the field is edited, as
+    Apple documents. On systems without a Command key it is Control-Down
+    Arrow.
+    @ignore
+*/
+- (BOOL)performKeyEquivalent:(CPEvent)anEvent
+{
+    var editor = [self currentEditor];
+
+    if (editor
+        && [[self window] firstResponder] === editor
+        && [self searchMenuTemplate]
+        && [anEvent _triggersKeyEquivalent:CPDownArrowFunctionKey withModifierMask:CPCommandKeyMask])
+    {
+        [self _openSearchMenu];
+        return YES;
+    }
+
+    return [super performKeyEquivalent:anEvent];
+}
+
+// MARK: - Pointer
+
+/*
+    The buttons take no presses themselves: the field gets them, and passes
+    them on in -mouseDown:. So a press on a button also gives the field the
+    focus. The field editor gets its own presses.
+*/
+- (CPView)hitTest:(CGPoint)aPoint
+{
+    var view = [super hitTest:aPoint];
+
+    return ([view isDescendantOf:_searchButton] || [view isDescendantOf:_cancelButton]) ? self : view;
+}
+
+- (void)mouseDown:(CPEvent)anEvent
+{
+    var point = [self convertPoint:[anEvent locationInWindow] fromView:nil];
+
+    if ([self isEnabled])
+    {
+        if (_searchButton && CGRectContainsPoint([self searchButtonBounds], point))
+            return [self _searchButtonWasPressed:anEvent];
+
+        if (_cancelButton && ![_cancelButton isHidden] && CGRectContainsPoint([self cancelButtonBounds], point))
+            return [_cancelButton mouseDown:anEvent];
+    }
+
+    [super mouseDown:anEvent];
+}
+
+/*
+    Apple documents that the search button opens the search menu if there is
+    a template, and otherwise sends the field's action. A search button that
+    has an action of its own sends that.
+*/
+- (void)_searchButtonWasPressed:(CPEvent)anEvent
+{
+    if ([self searchMenuTemplate])
+        [self _openSearchMenu];
+    else if ([_searchButton action])
+        [_searchButton mouseDown:anEvent];
+    else
+    {
+        [self selectText:self];
+        [self sendAction:[self action] to:[self target]];
+    }
+}
+
+// MARK: - Bindings
 
 - (void)unbind:(CPString)aBinding
 {
@@ -1177,22 +1007,17 @@ var CPAutosavedRecentsChangedNotification = @"CPAutosavedRecentsChangedNotificat
 
 // MARK: -
 
-var CPRecentsAutosaveNameKey            = @"CPRecentsAutosaveNameKey",
-    CPSendsWholeSearchStringKey         = @"CPSendsWholeSearchStringKey",
-    CPSendsSearchStringImmediatelyKey   = @"CPSendsSearchStringImmediatelyKey",
-    CPMaximumRecentsKey                 = @"CPMaximumRecentsKey",
-    CPSearchMenuTemplateKey             = @"CPSearchMenuTemplateKey",
-    CPCentersPlaceholderKey             = @"CPCentersPlaceholderKey";
+var CPCentersPlaceholderKey = @"CPCentersPlaceholderKey";
 
 @implementation CPSearchField (CPCoding)
 
-- (void)encodeWithCoder:(CPCoder)coder
+- (void)encodeWithCoder:(CPCoder)aCoder
 {
     /*
         2026-11-27: archiving a search field changed the order of its subviews. The buttons
         are not archived, because the decoded field creates its own, so they are removed
-        for the encode. They were then added back search button first, but -_init adds the
-        cancel button first, so the archived field no longer matched its decoded copy. The
+        for the encode. They were then added back search button first, but -_makeButtons adds
+        the cancel button first, so the archived field no longer matched its decoded copy. The
         subviews are now restored exactly as they were, which also keeps the place of a
         button an application set with -setSearchButton: or -setCancelButton:.
     */
@@ -1201,43 +1026,32 @@ var CPRecentsAutosaveNameKey            = @"CPRecentsAutosaveNameKey",
     [_searchButton removeFromSuperview];
     [_cancelButton removeFromSuperview];
 
-    [super encodeWithCoder:coder];
+    [super encodeWithCoder:aCoder];
 
     [self setSubviews:subviews];
 
-    [coder encodeBool:_sendsWholeSearchString forKey:CPSendsWholeSearchStringKey];
-    [coder encodeBool:_sendsSearchStringImmediately forKey:CPSendsSearchStringImmediatelyKey];
-    [coder encodeInt:_maximumRecents forKey:CPMaximumRecentsKey];
-    [coder encodeBool:_centersPlaceholder forKey:CPCentersPlaceholderKey];
-
-    if (_recentsAutosaveName)
-        [coder encodeObject:_recentsAutosaveName forKey:CPRecentsAutosaveNameKey];
-
-    if (_searchMenuTemplate)
-        [coder encodeObject:_searchMenuTemplate forKey:CPSearchMenuTemplateKey];
+    [aCoder encodeBool:_centersPlaceholder forKey:CPCentersPlaceholderKey];
 }
 
-- (id)initWithCoder:(CPCoder)coder
+/*
+    2026-12-22: Problem: a decoded search field had a rounded bezel and could
+    be edited, whatever had been archived. Cause: it was set up again as a new
+    field is. The cell holds these settings, and only the buttons are made
+    again.
+*/
+- (id)initWithCoder:(CPCoder)aCoder
 {
-    if (self = [super initWithCoder:coder])
-    {
-        [self setRecentsAutosaveName:[coder decodeObjectForKey:CPRecentsAutosaveNameKey]];
-        _sendsWholeSearchString   = [coder decodeBoolForKey:CPSendsWholeSearchStringKey];
-        _sendsSearchStringImmediately = [coder decodeBoolForKey:CPSendsSearchStringImmediatelyKey];
-        _maximumRecents           = [coder decodeIntForKey:CPMaximumRecentsKey];
+    self = [super initWithCoder:aCoder];
 
+    if (self)
+    {
         /*
             Archives made before the property existed have no value for it; AppKit's default
             applies.
         */
-        _centersPlaceholder       = [coder containsValueForKey:CPCentersPlaceholderKey] ? [coder decodeBoolForKey:CPCentersPlaceholderKey] : YES;
+        _centersPlaceholder = [aCoder containsValueForKey:CPCentersPlaceholderKey] ? [aCoder decodeBoolForKey:CPCentersPlaceholderKey] : YES;
 
-        var template              = [coder decodeObjectForKey:CPSearchMenuTemplateKey];
-
-        if (template)
-            [self setSearchMenuTemplate:template];
-
-        [self _init];
+        [self _makeButtons];
     }
 
     return self;

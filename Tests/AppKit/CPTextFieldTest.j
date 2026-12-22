@@ -267,20 +267,30 @@
     [self assertNull:[[field cell] _textEditingControlView] message:@"not editing"];
 }
 
-- (void)testASearchFieldKeepsItsOwnDrawing
+- (void)testATokenFieldKeepsItsOwnDrawing
+{
+    var field = [[CPTokenField alloc] initWithFrame:CGRectMake(0.0, 0.0, 100.0, 24.0)];
+
+    [field layoutSubviews];
+
+    [self assertNull:[field _cellDrawingElement:@"title" forCell:[field cell]]];
+}
+
+- (void)testASearchFieldDrawsThroughItsCell
 {
     var field = [[CPSearchField alloc] initWithFrame:CGRectMake(0.0, 0.0, 100.0, 24.0)];
 
     [field setStringValue:@"Text"];
     [field layoutSubviews];
 
-    [self assertNull:[field _cellDrawingElement:@"title" forCell:[field cell]]];
+    [self assert:@"Text" equals:[field _cellDrawingElement:@"title" forCell:[field cell]].textContent];
 }
 
 - (void)testAFieldThatDrawsThroughItsCellDoesNotClip
 {
     [self assertFalse:[[self field] clipsToBounds] message:@"text field"];
-    [self assertTrue:[[[CPSearchField alloc] initWithFrame:CGRectMake(0.0, 0.0, 100.0, 24.0)] clipsToBounds] message:@"search field"];
+    [self assertFalse:[[[CPSearchField alloc] initWithFrame:CGRectMake(0.0, 0.0, 100.0, 24.0)] clipsToBounds] message:@"search field"];
+    [self assertTrue:[[[CPTokenField alloc] initWithFrame:CGRectMake(0.0, 0.0, 100.0, 24.0)] clipsToBounds] message:@"token field"];
 }
 
 - (void)testASmallFieldFallsBackOnTheSmallSystemFont

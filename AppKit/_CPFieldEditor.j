@@ -51,7 +51,8 @@
     contract holds, and can be tested, without a DOM. In the browser, an
     input element inside the editor's own element mirrors that state: an
     <input> for a field of one line, and a <textarea> for a field of several
-    lines whose text wraps and for a cell of a table view (see
+    lines whose text wraps and for a text that the browser's AutoFill must
+    not touch, as in a table view, a combo box or a search field (see
     -_inputElementTagName). The element is created in the editor's own
     document, so a field in another platform window edits there. While the
     editor is the first responder of the key window, the element has the

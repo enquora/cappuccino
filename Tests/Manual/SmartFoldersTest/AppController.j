@@ -84,8 +84,15 @@ var rootItems = [CPArray arrayWithObject:[CPDictionary dictionaryWithObjectsAndK
     [smartOutlineView setRowHeight:26];
     [smartOutlineView expandItem:[smartOutlineView itemAtRow:0]];
 
-// Search Field
-    [searchField setSearchMenuTemplate:[searchField defaultSearchMenuTemplate]];
+// Search Field. It makes the items of the template work by their tags.
+    var searchMenuTemplate = [[CPMenu alloc] initWithTitle:@"Search"];
+
+    [[searchMenuTemplate addItemWithTitle:@"Recent Searches" action:nil keyEquivalent:@""] setTag:CPSearchFieldRecentsTitleMenuItemTag];
+    [[searchMenuTemplate addItemWithTitle:@"Recent search" action:nil keyEquivalent:@""] setTag:CPSearchFieldRecentsMenuItemTag];
+    [[searchMenuTemplate addItemWithTitle:@"Clear" action:nil keyEquivalent:@""] setTag:CPSearchFieldClearRecentsMenuItemTag];
+    [[searchMenuTemplate addItemWithTitle:@"No Recent Searches" action:nil keyEquivalent:@""] setTag:CPSearchFieldNoRecentsMenuItemTag];
+
+    [searchField setSearchMenuTemplate:searchMenuTemplate];
     [searchField setRecentsAutosaveName:"autosave"];
 
 // Button Bar

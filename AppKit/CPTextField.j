@@ -272,11 +272,10 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     Returns YES if the text field draws through its cell, and NO if it lays
     out the subviews that drew it before it had a cell.
 
-    2026-12-17: CPSearchField, CPTokenField and the date picker's fields
-    lay out the "content-view" subview themselves, or add to the layout of
-    CPTextField. They keep that drawing until each moves onto a cell of its
-    own, as canonical AppKit's NSSearchFieldCell, NSTokenFieldCell and
-    NSDatePickerCell; they return NO.
+    2026-12-17: CPTokenField and the date picker's fields lay out the
+    "content-view" subview themselves, or add to the layout of CPTextField.
+    They keep that drawing until each moves onto a cell of its own, as
+    canonical AppKit's NSTokenFieldCell and NSDatePickerCell; they return NO.
 */
 + (BOOL)_drawsWithCell
 {
@@ -1482,7 +1481,7 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 */
 - (CPMenu)menuForEvent:(CPEvent)anEvent
 {
-    var menu = [self _contextMenu];
+    var menu = [self menu];
 
     if (menu)
         return menu;
@@ -1544,15 +1543,6 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
         return;
 
     [self setSelectedRange:range];
-}
-
-/*
-    Returns the context menu set with -setMenu:. A subclass whose -menu answers another menu
-    overrides this method.
-*/
-- (CPMenu)_contextMenu
-{
-    return [self menu];
 }
 
 - (void)rightMouseDown:(CPEvent)anEvent
@@ -1819,6 +1809,18 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 
     if (string !== _stringValue)
         [self _setStringValue:string];
+}
+
+/*
+    Puts aString into the field editor in place of the text being edited.
+
+    2026-12-21: The editor posts no change for text that code puts in, so the
+    cell is told here, to show or hide the placeholder.
+*/
+- (void)_setEditedString:(CPString)aString
+{
+    [[self currentEditor] setString:aString];
+    [[self _editingCell] _fieldEditorTextDidChange:nil];
 }
 
 - (void)textDidBeginEditing:(CPNotification)note

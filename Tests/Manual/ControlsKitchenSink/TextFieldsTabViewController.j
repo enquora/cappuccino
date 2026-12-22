@@ -39,6 +39,13 @@
     CPComboBox are text fields). These fields are editable, so the tab checks typing, selection,
     tokenizing and completion.
 
+    The search field finds text in the rich text editor below. While the user types, the editor
+    scrolls to the first match, and the note below the field shows it with the words around it.
+    Return goes on to the next match. Clearing the field scrolls the editor back to where it was
+    before the search. The search button opens a menu: Match Case and Search While Typing change
+    how the field searches, and the five newest searches can be chosen again. They are kept in
+    the user defaults, so they are still there after a reload and in every window.
+
     The Time Zone combo box gets its items, the time zones that the browser knows, from a data
     source, which is this controller. It completes a typed text with the first zone that starts
     with it. The browser's own zone is selected in code before the list ever opens, so the list
@@ -108,6 +115,22 @@ var TextFieldsTimeZoneHint = @"Type a time zone, or open the list: it starts at 
     TextFieldsTimeZoneFormat = @"When it is %@ here, it is %@ there (GMT%@).";
 
 /*
+    The texts of the note below the search field: what it searches, and the match that the editor
+    shows, with some of the text before and after it.
+*/
+var TextFieldsSearchHint = @"Finds text in the editor below.",
+    TextFieldsSearchProblem = @"Not found.",
+    TextFieldsSearchFormat = @"%d of %d: “%@”",
+    TextFieldsSearchTextBefore = 12,
+    TextFieldsSearchTextAfter = 60;
+
+/*
+    The user default that keeps the recent searches, and how many it keeps.
+*/
+var TextFieldsRecentSearchesKey = @"KitchenSinkRecentSearches",
+    TextFieldsMaximumRecentSearches = 5;
+
+/*
     The width of the notes at the window's smallest width, where they have the most lines. The
     box is high enough for them.
 */
@@ -115,7 +138,15 @@ var TextFieldsNarrowestNoteWidth = 190.0;
 
 @implementation TextFieldsTabViewController : KitchenSinkTabViewController
 {
+    CPSearchField   _searchField;
+    CPTextField     _searchNote;
+    CPMenuItem      _matchCaseItem;
+    CPMenuItem      _searchWhileTypingItem;
+    CPString        _foundString;           // The text of the last search that found a match
+    int             _foundLocation;         // Where the editor's text has that match
+    CGPoint         _scrollPointBeforeSearch;
     CPArray         _timeZoneNames;
+    CPComboBox      _timeZoneComboBox;
     CPTextField     _timeZoneNote;
     CPTextField     _paperNote;
     CPTextView      _textView;
@@ -207,12 +238,28 @@ var TextFieldsNarrowestNoteWidth = 190.0;
     var specialContent = [specialBox contentView];
     currentY = startY;
 
-    var searchField = [[CPSearchField alloc] initWithFrame:CGRectMake(innerX, currentY, controlWidth, fieldHeight)];
-    [searchField setPlaceholderString:@"Search..."];
-    [searchField setToolTip:@"CPSearchField includes a search icon and clear button."];
-    [searchField setAutoresizingMask:CPViewWidthSizable];
-    [specialContent addSubview:searchField];
+    _searchField = [[CPSearchField alloc] initWithFrame:CGRectMake(innerX, currentY, controlWidth, fieldHeight)];
+    [_searchField setPlaceholderString:@"Find in Text"];
+    [_searchField setSearchMenuTemplate:[self _searchMenuTemplate]];
+    [_searchField setMaximumRecents:TextFieldsMaximumRecentSearches];
+    [_searchField setRecentsAutosaveName:TextFieldsRecentSearchesKey];
+    [_searchField setDelegate:self];
+    [_searchField setTarget:self];
+    [_searchField setAction:@selector(findText:)];
+    [_searchField setToolTip:@"Type a text to find it below. Press Return for the next match."];
+    [_searchField setAutoresizingMask:CPViewWidthSizable];
+    [specialContent addSubview:_searchField];
     currentY += gapY;
+
+    _searchNote = [CPTextField labelWithTitle:TextFieldsSearchHint];
+    [_searchNote setFont:[CPFont systemFontOfSize:11.0]];
+    [_searchNote setTextColor:[CPColor secondaryLabelColor]];
+    [_searchNote setLineBreakMode:CPLineBreakByTruncatingTail];
+    [_searchNote sizeToFit];
+    [_searchNote setFrame:CGRectMake(innerX, currentY, controlWidth, CGRectGetHeight([_searchNote frame]))];
+    [_searchNote setAutoresizingMask:CPViewWidthSizable];
+    [specialContent addSubview:_searchNote];
+    currentY += CGRectGetHeight([_searchNote frame]) + (gapY - fieldHeight);
 
     var tokenField = [[CPTokenField alloc] initWithFrame:CGRectMake(innerX, currentY, controlWidth, fieldHeight)];
     [tokenField setObjectValue:["Token", "Field"]];
@@ -234,19 +281,19 @@ var TextFieldsNarrowestNoteWidth = 190.0;
 
     _timeZoneNames = [CPTimeZone knownTimeZoneNames];
 
-    var timeZoneComboBox = [[CPComboBox alloc] initWithFrame:CGRectMake(comboX, currentY, comboWidth, fieldHeight)];
-    [timeZoneComboBox setPlaceholderString:@"Region/City"];
-    [timeZoneComboBox setUsesDataSource:YES];
-    [timeZoneComboBox setDataSource:self];
-    [timeZoneComboBox setCompletes:YES];
-    [timeZoneComboBox setNumberOfVisibleItems:8];
-    [timeZoneComboBox selectItemAtIndex:[_timeZoneNames indexOfObject:[[CPTimeZone localTimeZone] name]]];
-    [timeZoneComboBox setDelegate:self];
-    [timeZoneComboBox setTarget:self];
-    [timeZoneComboBox setAction:@selector(timeZoneChanged:)];
-    [timeZoneComboBox setToolTip:@"Type the start of a time zone, such as Europe, or choose one from the list."];
-    [timeZoneComboBox setAutoresizingMask:CPViewWidthSizable];
-    [specialContent addSubview:timeZoneComboBox];
+    _timeZoneComboBox = [[CPComboBox alloc] initWithFrame:CGRectMake(comboX, currentY, comboWidth, fieldHeight)];
+    [_timeZoneComboBox setPlaceholderString:@"Region/City"];
+    [_timeZoneComboBox setUsesDataSource:YES];
+    [_timeZoneComboBox setDataSource:self];
+    [_timeZoneComboBox setCompletes:YES];
+    [_timeZoneComboBox setNumberOfVisibleItems:8];
+    [_timeZoneComboBox selectItemAtIndex:[_timeZoneNames indexOfObject:[[CPTimeZone localTimeZone] name]]];
+    [_timeZoneComboBox setDelegate:self];
+    [_timeZoneComboBox setTarget:self];
+    [_timeZoneComboBox setAction:@selector(timeZoneChanged:)];
+    [_timeZoneComboBox setToolTip:@"Type the start of a time zone, such as Europe, or choose one from the list."];
+    [_timeZoneComboBox setAutoresizingMask:CPViewWidthSizable];
+    [specialContent addSubview:_timeZoneComboBox];
     currentY += gapY;
 
     var timeZoneTexts = [TextFieldsTimeZoneHint, TextFieldsTimeZoneProblem, [CPString stringWithFormat:TextFieldsTimeZoneFormat, @"00:00", @"00:00", @"+00:00"]];
@@ -411,6 +458,144 @@ var TextFieldsNarrowestNoteWidth = 190.0;
     return height;
 }
 
+// MARK: The search field
+
+/*
+    Returns the template of the search menu. The first two items are the application's own. The
+    search field makes the others work by their tags: it puts the recent searches in the place of
+    one item, and shows the items around them only while there are any.
+*/
+- (CPMenu)_searchMenuTemplate
+{
+    var template = [[CPMenu alloc] initWithTitle:@"Search"];
+
+    _matchCaseItem = [template addItemWithTitle:@"Match Case" action:@selector(toggleMatchCase:) keyEquivalent:@""];
+    [_matchCaseItem setTarget:self];
+
+    _searchWhileTypingItem = [template addItemWithTitle:@"Search While Typing" action:@selector(toggleSearchWhileTyping:) keyEquivalent:@""];
+    [_searchWhileTypingItem setTarget:self];
+    [_searchWhileTypingItem setState:CPOnState];
+
+    [template addItem:[CPMenuItem separatorItem]];
+
+    [[template addItemWithTitle:@"Recent Searches" action:nil keyEquivalent:@""] setTag:CPSearchFieldRecentsTitleMenuItemTag];
+
+    var recentItem = [template addItemWithTitle:@"Recent search" action:nil keyEquivalent:@""];
+    [recentItem setTag:CPSearchFieldRecentsMenuItemTag];
+    [recentItem setIndentationLevel:1];
+
+    var separator = [CPMenuItem separatorItem];
+    [separator setTag:CPSearchFieldRecentsTitleMenuItemTag];
+    [template addItem:separator];
+
+    [[template addItemWithTitle:@"Clear Recent Searches" action:nil keyEquivalent:@""] setTag:CPSearchFieldClearRecentsMenuItemTag];
+    [[template addItemWithTitle:@"No Recent Searches" action:nil keyEquivalent:@""] setTag:CPSearchFieldNoRecentsMenuItemTag];
+
+    return template;
+}
+
+/*
+    The menu that is open is a copy of the template, so these actions change the template's item,
+    not their sender.
+*/
+- (void)toggleMatchCase:(id)sender
+{
+    [_matchCaseItem setState:[_matchCaseItem state] === CPOnState ? CPOffState : CPOnState];
+
+    _foundString = nil;
+    [self findText:_searchField];
+}
+
+- (void)toggleSearchWhileTyping:(id)sender
+{
+    var searchesWhileTyping = [_searchWhileTypingItem state] !== CPOnState;
+
+    [_searchWhileTypingItem setState:searchesWhileTyping ? CPOnState : CPOffState];
+    [_searchField setSendsWholeSearchString:!searchesWhileTyping];
+}
+
+/*
+    Shows the first match of the search field's text in the editor or, if the text is the one
+    found last, the next match. After the last match comes the first again.
+*/
+- (void)findText:(id)sender
+{
+    var string = [_searchField stringValue],
+        locations = [self _locationsOfString:string];
+
+    if (!locations.length)
+    {
+        _foundString = nil;
+        [_searchNote setStringValue:string ? TextFieldsSearchProblem : TextFieldsSearchHint];
+        return;
+    }
+
+    var index = 0;
+
+    if (string === _foundString)
+        while (index < locations.length && locations[index] <= _foundLocation)
+            index++;
+
+    if (index === locations.length)
+        index = 0;
+
+    _foundString = string;
+    _foundLocation = locations[index];
+
+    var range = CPMakeRange(_foundLocation, string.length);
+
+    [_textView scrollRangeToVisible:range];
+    [_searchNote setStringValue:[CPString stringWithFormat:TextFieldsSearchFormat, index + 1, locations.length, [self _textAroundRange:range]]];
+}
+
+/*
+    Returns where the editor's text has aString.
+*/
+- (CPArray)_locationsOfString:(CPString)aString
+{
+    var text = [_textView string],
+        options = [_matchCaseItem state] === CPOnState ? 0 : CPCaseInsensitiveSearch,
+        range = [text rangeOfString:aString options:options],
+        locations = [];
+
+    while (range.location !== CPNotFound)
+    {
+        locations.push(range.location);
+
+        var end = CPMaxRange(range);
+
+        range = [text rangeOfString:aString options:options range:CPMakeRange(end, text.length - end)];
+    }
+
+    return locations;
+}
+
+/*
+    Returns the characters in aRange of the editor's text with some of the text before and after
+    them, on one line.
+*/
+- (CPString)_textAroundRange:(CPRange)aRange
+{
+    var text = [_textView string],
+        start = MAX(aRange.location - TextFieldsSearchTextBefore, 0),
+        end = MIN(CPMaxRange(aRange) + TextFieldsSearchTextAfter, text.length),
+        excerpt = text.substring(start, end).replace(/\s+/g, " ");
+
+    return (start > 0 ? @"…" : @"") + excerpt + (end < text.length ? @"…" : @"");
+}
+
+- (void)searchFieldDidStartSearching:(CPSearchField)sender
+{
+    _scrollPointBeforeSearch = CGPointMakeCopy([[_editorScrollView contentView] bounds].origin);
+}
+
+- (void)searchFieldDidEndSearching:(CPSearchField)sender
+{
+    _foundString = nil;
+    [_searchNote setStringValue:TextFieldsSearchHint];
+    [[_editorScrollView contentView] scrollToPoint:_scrollPointBeforeSearch];
+}
+
 // MARK: The Time Zone combo box
 
 - (int)numberOfItemsInComboBox:(CPComboBox)aComboBox
@@ -480,10 +665,14 @@ var TextFieldsNarrowestNoteWidth = 190.0;
 }
 
 /*
-    An edit of the time zone ends only with a zone from the list, or with no text.
+    An edit of the time zone ends only with a zone from the list, or with no text. The controller
+    is the delegate of the search field too, whose text can be anything.
 */
 - (BOOL)control:(CPControl)aControl textShouldEndEditing:(CPText)aFieldEditor
 {
+    if (aControl !== _timeZoneComboBox)
+        return YES;
+
     var string = [aFieldEditor string],
         isAccepted = !string || [_timeZoneNames containsObject:string];
 
@@ -495,12 +684,14 @@ var TextFieldsNarrowestNoteWidth = 190.0;
 
 - (void)controlTextDidChange:(CPNotification)aNotification
 {
-    [self _showTimeZoneText:TextFieldsTimeZoneHint isProblem:NO];
+    if ([aNotification object] === _timeZoneComboBox)
+        [self _showTimeZoneText:TextFieldsTimeZoneHint isProblem:NO];
 }
 
 - (void)controlTextDidEndEditing:(CPNotification)aNotification
 {
-    [self timeZoneChanged:[aNotification object]];
+    if ([aNotification object] === _timeZoneComboBox)
+        [self timeZoneChanged:_timeZoneComboBox];
 }
 
 // MARK: The Paper Size combo box

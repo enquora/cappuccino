@@ -79,8 +79,10 @@ function _CPTextFieldCellPlaceBackground(aBackground, aBezel, isInBezel)
     background. It sets up its field editor with its own text colour, also
     when disabled, and without a background, because the cell draws its own.
 
-    CPTextField does not use this cell; it keeps its own drawing until it
-    moves to a cell.
+    2026-12-22: CPTextField draws and edits through this cell.
+    CPSecureTextField, CPComboBox and CPSearchField have cells of their own
+    that inherit from it. CPTokenField and the date picker's fields still
+    draw and edit by themselves.
 */
 @implementation CPTextFieldCell : CPActionCell
 {

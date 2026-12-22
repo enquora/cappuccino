@@ -42,6 +42,23 @@ var SourceRowHeight         = 26.0,
     id              _sourceListDelegate   @accessors(property=delegate);
 }
 
+/*
+    Returns a new template for the menu of a search field: the recent
+    searches, and an item that clears them. The search field makes the items
+    work by their tags. The toolbar's search field uses it too.
+*/
++ (CPMenu)searchMenuTemplate
+{
+    var template = [[CPMenu alloc] initWithTitle:@"Search"];
+
+    [[template addItemWithTitle:@"Recent Searches" action:nil keyEquivalent:@""] setTag:CPSearchFieldRecentsTitleMenuItemTag];
+    [[template addItemWithTitle:@"Recent search" action:nil keyEquivalent:@""] setTag:CPSearchFieldRecentsMenuItemTag];
+    [[template addItemWithTitle:@"Clear" action:nil keyEquivalent:@""] setTag:CPSearchFieldClearRecentsMenuItemTag];
+    [[template addItemWithTitle:@"No Recent Searches" action:nil keyEquivalent:@""] setTag:CPSearchFieldNoRecentsMenuItemTag];
+
+    return template;
+}
+
 - (id)initWithLibrary:(Library)aLibrary
 {
     if (self = [super initWithCibName:nil bundle:nil])
@@ -109,7 +126,7 @@ var SourceRowHeight         = 26.0,
     [_searchField setPlaceholderString:@"Search people"];
     [_searchField setSendsSearchStringImmediately:YES];
     [_searchField setRecentsAutosaveName:@"People.RecentSearches"];
-    [_searchField setSearchMenuTemplate:[_searchField defaultSearchMenuTemplate]];
+    [_searchField setSearchMenuTemplate:[[self class] searchMenuTemplate]];
     [_searchField setHidden:YES];
     [view addSubview:_searchField];
 

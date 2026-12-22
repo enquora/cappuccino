@@ -32,31 +32,30 @@ var categories = ["firstName", "lastName"];
     [searchField setAction:@selector(updateFilter:)];
     [searchField setAutoresizingMask:CPViewMaxXMargin | CPViewMaxYMargin];
 
-    searchMenuTemplate = [searchField defaultSearchMenuTemplate];
+    searchMenuTemplate = [[CPMenu alloc] initWithTitle:@"Search"];
 
-    [searchMenuTemplate insertItemWithTitle:@"Search By"
-                                     action:nil
-                              keyEquivalent:@""
-                                    atIndex:0];
+    [searchMenuTemplate addItemWithTitle:@"Search By" action:nil keyEquivalent:@""];
 
-    var item = [[CPMenuItem alloc] initWithTitle:@"First Name"
-                                          action:@selector(changeCategory:)
-                                   keyEquivalent:@""];
+    var item = [searchMenuTemplate addItemWithTitle:@"First Name" action:@selector(changeCategory:) keyEquivalent:@""];
     [item setIndentationLevel:1];
     [item setTarget:self];
     [item setTag:1];
     [item setState:CPOnState];
-    [searchMenuTemplate insertItem:item atIndex:1];
 
-    item = [[CPMenuItem alloc] initWithTitle:@"Last Name"
-                                      action:@selector(changeCategory:)
-                                keyEquivalent:@""];
-
+    item = [searchMenuTemplate addItemWithTitle:@"Last Name" action:@selector(changeCategory:) keyEquivalent:@""];
     [item setIndentationLevel:1];
     [item setTarget:self];
     [item setTag:2];
     [item setState:CPOffState];
-    [searchMenuTemplate insertItem:item atIndex:2];
+
+    /* The search field makes these items work by their tags. */
+    item = [CPMenuItem separatorItem];
+    [item setTag:CPSearchFieldRecentsTitleMenuItemTag];
+    [searchMenuTemplate addItem:item];
+
+    [[searchMenuTemplate addItemWithTitle:@"Recent Searches" action:nil keyEquivalent:@""] setTag:CPSearchFieldRecentsTitleMenuItemTag];
+    [[searchMenuTemplate addItemWithTitle:@"Recent search" action:nil keyEquivalent:@""] setTag:CPSearchFieldRecentsMenuItemTag];
+    [[searchMenuTemplate addItemWithTitle:@"Clear" action:nil keyEquivalent:@""] setTag:CPSearchFieldClearRecentsMenuItemTag];
 
     [searchField setSearchMenuTemplate:searchMenuTemplate];
 
@@ -72,7 +71,7 @@ var categories = ["firstName", "lastName"];
 
     [[theWindow contentView] addSubview:searchField];
 
-    [self changeCategory:[[searchField menu] itemAtIndex:1]];
+    [self changeCategory:[searchMenuTemplate itemAtIndex:1]];
     [self updateFilter:searchField];
 
     [searchField setDelegate:self];

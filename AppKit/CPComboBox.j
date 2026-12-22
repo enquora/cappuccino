@@ -676,18 +676,6 @@ CPComboBoxWillPopUpNotification           = @"CPComboBoxWillPopUpNotification";
 }
 
 /*
-    Puts aString into the field editor in place of the text being edited.
-
-    2026-12-21: The editor posts no change for text that code puts in, so the
-    cell is told here, to show or hide the placeholder.
-*/
-- (void)_setEditedString:(CPString)aString
-{
-    [[self currentEditor] setString:aString];
-    [[self _editingCell] _fieldEditorTextDidChange:nil];
-}
-
-/*
     Completes the text being edited if characters were just added at its end,
     and selects the characters that the completion added, so that typing on
     replaces them.
