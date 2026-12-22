@@ -660,7 +660,29 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
     
     [[CPFontManager sharedFontManager] setSelectedFont:[self font] isMultiple:NO];
     [self setNeedsDisplay:YES];
-    [[CPRunLoop currentRunLoop] performSelector:@selector(focusForTextView:) target:[_CPNativeInputManager class] argument:self order:0 modes:[CPDefaultRunLoopMode]];
+    [[CPRunLoop currentRunLoop] performSelector:@selector(_takeKeyboardFocus) target:self argument:nil order:0 modes:[CPDefaultRunLoopMode]];
+}
+
+/*
+    Moves the browser's keyboard focus to the hidden element through which text
+    views type and copy, with the selected text in it for the browser to copy.
+
+    2026-12-22: A text view that becomes first responder sends this once the
+    current event is over. The focus moved even if another view had become
+    first responder by then, or if another window was key, and the user could
+    no longer type there. When the text view became first responder again, or
+    its window key again, the element stayed empty although the text was still
+    selected, so the browser had nothing to copy.
+*/
+- (void)_takeKeyboardFocus
+{
+    if (![self _isFocused])
+        return;
+
+    if (_selectionRange.length > 0)
+        [_CPNativeInputManager focusForClipboardOfTextView:self];
+    else
+        [_CPNativeInputManager focusForTextView:self];
 }
 
 - (BOOL)becomeFirstResponder
@@ -1303,8 +1325,13 @@ Sets the selection to a range of characters in response to user action.
         [[CPNotificationCenter defaultCenter] postNotificationName:CPTextViewDidChangeSelectionNotification object:self];
     }
 
+    /*
+        2026-12-22: Every selection took the browser's keyboard focus, so
+        selecting text in code stopped the user's typing in another view. In
+        canonical AppKit a selection leaves the first responder as it is.
+    */
     if (!selecting && newSelectionRange.length > 0)
-       [_CPNativeInputManager focusForClipboardOfTextView:self];
+        [self _takeKeyboardFocus];
 }
 
 - (CGPoint)_cumulativeOffset
@@ -1408,8 +1435,14 @@ Sets the selection to a range of characters in response to user action.
     if (![self isSelectable])
         return;
 
-    // this is for the ipad-keyboard
-    [_CPNativeInputManager focusForClipboardOfTextView:self];
+    /*
+        A tablet shows its keyboard only when the focus moves during the press.
+
+        2026-12-22: The focus moved even if the press had not made the text view
+        first responder, because a field refused to end editing.
+    */
+    if ([self _isFocused])
+        [_CPNativeInputManager focusForClipboardOfTextView:self];
 
     [_CPNativeInputManager cancelCurrentInputSessionIfNeeded];
     [_caret setVisibility:NO];

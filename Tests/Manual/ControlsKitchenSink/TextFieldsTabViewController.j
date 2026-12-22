@@ -40,11 +40,13 @@
     tokenizing and completion.
 
     The search field finds text in the rich text editor below. While the user types, the editor
-    scrolls to the first match, and the note below the field shows it with the words around it.
-    Return goes on to the next match. Clearing the field scrolls the editor back to where it was
-    before the search. The search button opens a menu: Match Case and Search While Typing change
-    how the field searches, and the five newest searches can be chosen again. They are kept in
-    the user defaults, so they are still there after a reload and in every window.
+    selects the first match and scrolls to it, and the note below the field shows it with the
+    words around it. The selection is grey, because the field keeps the keyboard; it turns blue
+    when Tab reaches the editor, where the match can be copied or replaced. Return goes on to the
+    next match. Clearing the field puts the editor's selection and scroll position back to where
+    they were before the search. The search button opens a menu: Match Case and Search While
+    Typing change how the field searches, and the five newest searches can be chosen again. They
+    are kept in the user defaults, so they are still there after a reload and in every window.
 
     The Time Zone combo box gets its items, the time zones that the browser knows, from a data
     source, which is this controller. It completes a typed text with the first zone that starts
@@ -143,7 +145,8 @@ var TextFieldsNarrowestNoteWidth = 190.0;
     CPMenuItem      _matchCaseItem;
     CPMenuItem      _searchWhileTypingItem;
     CPString        _foundString;           // The text of the last search that found a match
-    int             _foundLocation;         // Where the editor's text has that match
+    CPRange         _foundRange;            // Where the editor's text has that match
+    CPRange         _selectionBeforeSearch;
     CGPoint         _scrollPointBeforeSearch;
     CPArray         _timeZoneNames;
     CPComboBox      _timeZoneComboBox;
@@ -515,7 +518,7 @@ var TextFieldsNarrowestNoteWidth = 190.0;
 }
 
 /*
-    Shows the first match of the search field's text in the editor or, if the text is the one
+    Selects the first match of the search field's text in the editor or, if the text is the one
     found last, the next match. After the last match comes the first again.
 */
 - (void)findText:(id)sender
@@ -525,7 +528,7 @@ var TextFieldsNarrowestNoteWidth = 190.0;
 
     if (!locations.length)
     {
-        _foundString = nil;
+        [self _forgetMatch];
         [_searchNote setStringValue:string ? TextFieldsSearchProblem : TextFieldsSearchHint];
         return;
     }
@@ -533,19 +536,31 @@ var TextFieldsNarrowestNoteWidth = 190.0;
     var index = 0;
 
     if (string === _foundString)
-        while (index < locations.length && locations[index] <= _foundLocation)
+        while (index < locations.length && locations[index] <= _foundRange.location)
             index++;
 
     if (index === locations.length)
         index = 0;
 
     _foundString = string;
-    _foundLocation = locations[index];
+    _foundRange = CPMakeRange(locations[index], string.length);
 
-    var range = CPMakeRange(_foundLocation, string.length);
+    [_textView setSelectedRange:_foundRange];
+    [_textView scrollRangeToVisible:_foundRange];
+    [_searchNote setStringValue:[CPString stringWithFormat:TextFieldsSearchFormat, index + 1, locations.length, [self _textAroundRange:_foundRange]]];
+}
 
-    [_textView scrollRangeToVisible:range];
-    [_searchNote setStringValue:[CPString stringWithFormat:TextFieldsSearchFormat, index + 1, locations.length, [self _textAroundRange:range]]];
+/*
+    Puts the editor's selection back to where it was before the search, unless the user has
+    selected something else since the last match.
+*/
+- (void)_forgetMatch
+{
+    if (_foundRange && CPEqualRanges(_foundRange, [_textView selectedRange]))
+        [_textView setSelectedRange:_selectionBeforeSearch];
+
+    _foundString = nil;
+    _foundRange = nil;
 }
 
 /*
@@ -586,12 +601,13 @@ var TextFieldsNarrowestNoteWidth = 190.0;
 
 - (void)searchFieldDidStartSearching:(CPSearchField)sender
 {
+    _selectionBeforeSearch = CPMakeRangeCopy([_textView selectedRange]);
     _scrollPointBeforeSearch = CGPointMakeCopy([[_editorScrollView contentView] bounds].origin);
 }
 
 - (void)searchFieldDidEndSearching:(CPSearchField)sender
 {
-    _foundString = nil;
+    [self _forgetMatch];
     [_searchNote setStringValue:TextFieldsSearchHint];
     [[_editorScrollView contentView] scrollToPoint:_scrollPointBeforeSearch];
 }
