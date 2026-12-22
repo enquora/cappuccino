@@ -708,14 +708,20 @@ var _CPMenuBarVisible               = NO,
         if ([item hasSubmenu])
             continue;
 
-        // If there are enabled bindings for the item, they override anything else
+        /*
+            If there are enabled bindings for the item, they override anything else.
+
+            2026-12-22: Problem: the items after an item with an enabled binding were not
+            updated: they kept the state that they had. Cause: the method returned at the first
+            such item. In canonical AppKit -update validates all items of the menu, as its
+            comment in NSMenu.h says.
+        */
         var binder = [CPBinder getBinding:CPEnabledBinding forObject:item];
 
         if (binder)
         {
             [binder setValueFor:CPEnabledBinding];
-            [[_menuWindow _menuView] tile];
-            return;
+            continue;
         }
 
         var validator = [CPApp targetForAction:[item action] to:[item target] from:item],

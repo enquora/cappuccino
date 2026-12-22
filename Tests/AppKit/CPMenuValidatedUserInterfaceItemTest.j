@@ -137,6 +137,56 @@ var CPMenuValidatedUserInterfaceItemTestValidatedItems = [];
     [self assertFalse:[unknown isEnabled] message:@"the bound target has not the method"];
 }
 
+/*
+    An item whose enabled state is bound follows its binding. The items after it are updated as
+    in any menu.
+*/
+- (void)testItemsAfterAnItemWithABoundEnabledStateAreUpdated
+{
+    var menu = [[CPMenu alloc] init],
+        model = [CPDictionary dictionaryWithObject:YES forKey:@"allowed"],
+        bound = [menu addItemWithTitle:@"Bound" action:@selector(implementedAction:) keyEquivalent:@""],
+        implemented = [menu addItemWithTitle:@"Implemented" action:@selector(implementedAction:) keyEquivalent:@""],
+        disabled = [menu addItemWithTitle:@"Disabled" action:@selector(disabledAction:) keyEquivalent:@""],
+        unimplemented = [menu addItemWithTitle:@"Unimplemented" action:@selector(unimplementedAction:) keyEquivalent:@""],
+        heading = [menu addItemWithTitle:@"Heading" action:nil keyEquivalent:@""];
+
+    [bound bind:CPEnabledBinding toObject:model withKeyPath:@"allowed" options:nil];
+    [implemented setEnabled:NO];
+
+    [menu update];
+
+    [self assertTrue:[bound isEnabled] message:@"the bound value is YES"];
+    [self assertTrue:[implemented isEnabled] message:@"the target has the method"];
+    [self assertFalse:[disabled isEnabled] message:@"the target refuses the item"];
+    [self assertFalse:[unimplemented isEnabled] message:@"no object has the method"];
+    [self assertFalse:[heading isEnabled] message:@"no action"];
+}
+
+- (void)testEachItemWithABoundEnabledStateFollowsItsOwnBinding
+{
+    var menu = [[CPMenu alloc] init],
+        model = [CPDictionary dictionaryWithObjects:[YES, NO] forKeys:[@"allowed", @"forbidden"]],
+        first = [menu addItemWithTitle:@"First" action:@selector(implementedAction:) keyEquivalent:@""],
+        second = [menu addItemWithTitle:@"Second" action:@selector(implementedAction:) keyEquivalent:@""],
+        third = [menu addItemWithTitle:@"Third" action:@selector(implementedAction:) keyEquivalent:@""];
+
+    [first bind:CPEnabledBinding toObject:model withKeyPath:@"allowed" options:nil];
+    [second bind:CPEnabledBinding toObject:model withKeyPath:@"forbidden" options:nil];
+    [third bind:CPEnabledBinding toObject:model withKeyPath:@"allowed" options:nil];
+
+    // Set each item against its binding, so that only the update can correct it.
+    [first setEnabled:NO];
+    [second setEnabled:YES];
+    [third setEnabled:NO];
+
+    [menu update];
+
+    [self assertTrue:[first isEnabled] message:@"the first item"];
+    [self assertFalse:[second isEnabled] message:@"the second item"];
+    [self assertTrue:[third isEnabled] message:@"the third item"];
+}
+
 @end
 
 @implementation MenuTarget : CPObject

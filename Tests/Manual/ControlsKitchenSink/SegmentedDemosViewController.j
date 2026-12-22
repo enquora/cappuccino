@@ -34,7 +34,8 @@
       press, without switching views.
     - Zoom: zoom out, the scale and zoom in over a drawing, where a click on the scale returns to
       100% and a held press offers every level. The drawing zooms by -scaleUnitSquareToSize:, as
-      in a drawing program, and a readout shows the model, so the demo also checks scaling.
+      in a drawing program, and a readout shows the model, so the demo also checks scaling. The
+      menu enables one of its items by a binding and the others by validation.
     - Audio Transport: waits for tool tips on its segments.
 
     The first three show one pattern from three sides: a segment that acts on a click and offers
@@ -762,7 +763,13 @@ var SegmentedDemosMargin        = 15.0,
     [self _sizeDrawing];
     [self _setZoomScale:1.0 centredAt:[self _figuresCentre]];
 
-    y = [self _addNote:@"Drag the background to pan; click a figure to select it. Click the scale for 100%, or hold it for a level or Zoom to Fit.\n\n" +
+    // The binding asks for the scale that fits at once, so it waits for the scroll view.
+    [[_zoomMenu itemWithTitle:@"Zoom to Fit"] bind:CPEnabledBinding
+                                          toObject:self
+                                       withKeyPath:@"zoomedToFit"
+                                           options:@{ CPValueTransformerNameBindingOption: CPNegateBooleanTransformerName }];
+
+    y = [self _addNote:@"Drag the background to pan; click a figure to select it. Click the scale for 100%, or hold it for its menu.\n\n" +
                         @"The drawing zooms with scaleUnitSquareToSize:, and the star is drawn with CGContext in drawRect:, as in a drawing program. At every scale:\n" +
                         @"• the star stays whole and in place;\n" +
                         @"• the selection outlines the figure clicked;\n" +
@@ -779,15 +786,19 @@ var SegmentedDemosMargin        = 15.0,
 }
 
 /*
-    The menu of the scale segment: Zoom to Fit, then a level for each step, so that the levels
-    form one scale with 100% in the middle. Each level's tag is its percentage, and the current
-    level has a checkmark.
+    The menu of the scale segment: Zoom to Fit and Center Figures, then a level for each step, so
+    that the levels form one scale with 100% in the middle. Each level's tag is its percentage,
+    and the current level has a checkmark.
+
+    The first two are disabled when they would change nothing, each in one of AppKit's two ways:
+    Zoom to Fit by a binding, Center Figures by -validateMenuItem:.
 */
 - (CPMenu)_makeZoomMenu
 {
     var menu = [[CPMenu alloc] initWithTitle:@"Scale"];
 
     [[menu addItemWithTitle:@"Zoom to Fit" action:@selector(zoomToFit:) keyEquivalent:@""] setTarget:self];
+    [[menu addItemWithTitle:@"Center Figures" action:@selector(centreFigures:) keyEquivalent:@""] setTarget:self];
     [menu addItem:[CPMenuItem separatorItem]];
 
     for (var i = 0; i < SegmentedDemosZoomLevels.length; i++)
@@ -842,10 +853,49 @@ var SegmentedDemosMargin        = 15.0,
 */
 - (void)zoomToFit:(id)sender
 {
+    [self _setZoomScale:[self _fittingScale] centredAt:[self _figuresCentre]];
+}
+
+- (float)_fittingScale
+{
     var visibleSize = [[_zoomScrollView contentView] frameSize],
         figures = CGRectInset([[_zoomScrollView documentView] figuresFrame], -20.0, -20.0);
 
-    [self _setZoomScale:MIN(visibleSize.width / CGRectGetWidth(figures), visibleSize.height / CGRectGetHeight(figures)) centredAt:[self _figuresCentre]];
+    return [self _limitedScale:MIN(visibleSize.width / CGRectGetWidth(figures), visibleSize.height / CGRectGetHeight(figures))];
+}
+
+/*
+    Whether the scale is the one that Zoom to Fit gives. The enabled state of that item is bound
+    to the opposite.
+*/
+- (BOOL)isZoomedToFit
+{
+    return ABS([self _fittingScale] - _zoomScale) < 0.001;
+}
+
+/*
+    Center Figures: brings the figures back after a pan, at the same scale.
+*/
+- (void)centreFigures:(id)sender
+{
+    [self _setZoomScale:_zoomScale centredAt:[self _figuresCentre]];
+}
+
+/*
+    Center Figures is disabled while the figures are centred. The drawing places them on whole
+    units, which a change of scale can shift by one, so they count as centred within two units, or
+    two points at a scale below 100%. Every other menu item in the demos can always be chosen.
+*/
+- (BOOL)validateMenuItem:(CPMenuItem)anItem
+{
+    if ([anItem action] !== @selector(centreFigures:))
+        return YES;
+
+    var origin = [[_zoomScrollView contentView] bounds].origin,
+        centred = [self _scrollPointForCentre:[self _figuresCentre]],
+        tolerance = 2.0 * MAX(1.0, _zoomScale);
+
+    return ABS(origin.x - centred.x) > tolerance || ABS(origin.y - centred.y) > tolerance;
 }
 
 /*
@@ -893,7 +943,9 @@ var SegmentedDemosMargin        = 15.0,
 */
 - (void)_setZoomScale:(float)aScale centredAt:(CGPoint)aPoint
 {
-    var scale = MIN(MAX(aScale, SegmentedDemosZoomLevels[0]), SegmentedDemosZoomLevels[SegmentedDemosZoomLevels.length - 1]),
+    [self willChangeValueForKey:@"zoomedToFit"];
+
+    var scale = [self _limitedScale:aScale],
         clipView = [_zoomScrollView contentView],
         drawingView = [_zoomScrollView documentView];
 
@@ -914,13 +966,29 @@ var SegmentedDemosMargin        = 15.0,
         [drawingView setNeedsDisplay:YES];
     }
 
-    var centre = [drawingView convertPoint:aPoint toView:clipView],
-        visibleSize = [clipView bounds].size;
-
-    [clipView scrollToPoint:CGPointMake(centre.x - visibleSize.width / 2.0, centre.y - visibleSize.height / 2.0)];
+    [clipView scrollToPoint:[self _scrollPointForCentre:aPoint]];
     [_zoomScrollView reflectScrolledClipView:clipView];
 
+    [self didChangeValueForKey:@"zoomedToFit"];
     [self _showZoomScale];
+}
+
+- (float)_limitedScale:(float)aScale
+{
+    return MIN(MAX(aScale, SegmentedDemosZoomLevels[0]), SegmentedDemosZoomLevels[SegmentedDemosZoomLevels.length - 1]);
+}
+
+/*
+    The point to scroll to so that aPoint, in drawing coordinates, is at the centre of the visible
+    area, or as near to it as the drawing's edges allow.
+*/
+- (CGPoint)_scrollPointForCentre:(CGPoint)aPoint
+{
+    var clipView = [_zoomScrollView contentView],
+        centre = [[_zoomScrollView documentView] convertPoint:aPoint toView:clipView],
+        visibleSize = [clipView bounds].size;
+
+    return [clipView constrainScrollPoint:CGPointMake(centre.x - visibleSize.width / 2.0, centre.y - visibleSize.height / 2.0)];
 }
 
 /*
