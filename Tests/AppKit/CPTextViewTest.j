@@ -4,6 +4,8 @@
 
 @class _CPNativeInputManager
 
+@global CPApp
+
 @implementation CPTextViewTest : OJTestCase
 {
     CPWindow    theWindow;
@@ -384,6 +386,206 @@
     [self assertFalse:[textView validateUserInterfaceItem:item]];
 }
 
+/*
+    Asserts whether the text view enables an item with each of someActions.
+*/
+- (void)assertActions:(CPArray)someActions areEnabled:(BOOL)shouldBeEnabled
+{
+    for (var i = 0; i < someActions.length; i++)
+    {
+        var item = [[CPMenuItem alloc] initWithTitle:@"" action:someActions[i] keyEquivalent:@""];
+
+        [self assert:shouldBeEnabled equals:[textView validateUserInterfaceItem:item] message:CPStringFromSelector(someActions[i])];
+    }
+}
+
+- (void)testCutAndDeleteNeedEditableTextAndASelection
+{
+    var actions = [@selector(cut:), @selector(delete:)];
+
+    [textView setSelectedRange:CPMakeRange(3, 0)];
+    [self assertActions:actions areEnabled:NO];
+
+    [textView setSelectedRange:CPMakeRange(3, 6)];
+    [self assertActions:actions areEnabled:YES];
+
+    [textView setEditable:NO];
+    [self assertActions:actions areEnabled:NO];
+}
+
+- (void)testCopyNeedsASelection
+{
+    [textView setSelectedRange:CPMakeRange(3, 0)];
+    [self assertActions:[@selector(copy:)] areEnabled:NO];
+
+    [textView setSelectedRange:CPMakeRange(3, 6)];
+    [self assertActions:[@selector(copy:)] areEnabled:YES];
+
+    [textView setEditable:NO];
+    [self assertActions:[@selector(copy:)] areEnabled:YES];
+}
+
+- (void)testPasteFontAlignmentAndUnderlineNeedEditableText
+{
+    var actions = [@selector(paste:), @selector(pasteAsPlainText:), @selector(changeFont:), @selector(alignLeft:),
+                   @selector(alignCenter:), @selector(alignRight:), @selector(alignJustified:), @selector(underline:)];
+
+    [textView setSelectedRange:CPMakeRange(3, 0)];
+    [self assertActions:actions areEnabled:YES];
+
+    [textView setEditable:NO];
+    [self assertActions:actions areEnabled:NO];
+
+    [textView setSelectedRange:CPMakeRange(3, 6)];
+    [self assertActions:actions areEnabled:NO];
+}
+
+// MARK: - Context menu
+
+- (CPArray)titlesOfEnabledItemsInMenu:(CPMenu)aMenu
+{
+    var titles = [];
+
+    for (var i = 0; i < [aMenu numberOfItems]; i++)
+        if ([[aMenu itemAtIndex:i] isEnabled])
+            titles.push([[aMenu itemAtIndex:i] title]);
+
+    return titles;
+}
+
+/*
+    Returns the titles of the enabled items when the context menu opens. A menu updates its items
+    as it opens.
+*/
+- (CPArray)titlesOfEnabledItemsInContextMenu
+{
+    var menu = [textView menuForEvent:nil];
+
+    [menu update];
+
+    return [self titlesOfEnabledItemsInMenu:menu];
+}
+
+/*
+    The menu's items have no target, so the first responder of the key window validates them. Only a
+    titled window can become the key window.
+*/
+- (void)testTheContextMenuOffersOnlyTheCommandsThatApply
+{
+    var titledWindow = [[CPWindow alloc] initWithContentRect:CGRectMake(0.0, 0.0, 400.0, 400.0) styleMask:CPTitledWindowMask];
+
+    [[titledWindow contentView] addSubview:textView];
+    [titledWindow makeKeyWindow];
+
+    [self assert:titledWindow same:[CPApp keyWindow]];
+    [self assertTrue:[titledWindow makeFirstResponder:textView]];
+
+    [textView setSelectedRange:CPMakeRange(3, 0)];
+    [self assert:[@"Paste"] equals:[self titlesOfEnabledItemsInContextMenu]];
+
+    [textView setSelectedRange:CPMakeRange(3, 6)];
+    [self assert:[@"Cut", @"Copy", @"Paste"] equals:[self titlesOfEnabledItemsInContextMenu]];
+
+    [textView setEditable:NO];
+    [self assert:[@"Copy"] equals:[self titlesOfEnabledItemsInContextMenu]];
+
+    [textView setSelectedRange:CPMakeRange(3, 0)];
+    [self assert:[] equals:[self titlesOfEnabledItemsInContextMenu]];
+}
+
+- (void)testTheTextViewLeavesTheItemsOfAMenuOfTheApplicationAlone
+{
+    var menu = [CPMenu new];
+
+    [menu setAutoenablesItems:NO];
+    [menu addItemWithTitle:@"Look Up" action:nil keyEquivalent:@""];
+    [menu addItemWithTitle:@"Share" action:nil keyEquivalent:@""];
+    [textView setMenu:menu];
+    [textView setSelectedRange:CPMakeRange(3, 0)];
+
+    [self assert:menu same:[textView menuForEvent:nil]];
+    [self assert:[@"Look Up", @"Share"] equals:[self titlesOfEnabledItemsInMenu:menu]];
+}
+
+// MARK: - Colours and fonts in text that cannot be edited
+
+- (CPColor)colorOfCharacterAtIndex:(unsigned)anIndex
+{
+    return [[textView textStorage] attribute:CPForegroundColorAttributeName atIndex:anIndex effectiveRange:nil];
+}
+
+- (float)fontSizeOfCharacterAtIndex:(unsigned)anIndex
+{
+    return [([[textView textStorage] attribute:CPFontAttributeName atIndex:anIndex effectiveRange:nil] || [textView font]) size];
+}
+
+- (void)testAColorFromThePanelChangesOnlyEditableText
+{
+    var panel = [[_CPTextViewTestColorSender alloc] init];
+
+    [panel setColor:[CPColor redColor]];
+    [textView setRichText:YES];
+    [textView setSelectedRange:CPMakeRange(3, 6)];
+
+    [textView setEditable:NO];
+    [textView changeColor:panel];
+    [self assertTrue:([self colorOfCharacterAtIndex:3] == nil) message:@"the text has no colour of its own"];
+
+    [textView setEditable:YES];
+    [textView changeColor:panel];
+    [self assert:[[CPColor redColor] cssString] equals:[[self colorOfCharacterAtIndex:3] cssString]];
+}
+
+- (void)testADroppedColorChangesOnlyEditableText
+{
+    var pasteboard = [CPPasteboard pasteboardWithName:CPDragPboard],
+        draggingInfo = [[_CPTextViewTestDraggingInfo alloc] init];
+
+    [pasteboard declareTypes:[CPColorDragType] owner:nil];
+    [pasteboard setData:[CPKeyedArchiver archivedDataWithRootObject:[CPColor redColor]] forType:CPColorDragType];
+    [draggingInfo setDraggingPasteboard:pasteboard];
+    [draggingInfo setDraggingLocation:CGPointMakeZero()];
+
+    [textView setRichText:YES];
+    [textView setSelectedRange:CPMakeRange(3, 6)];
+
+    [textView setEditable:NO];
+    [textView performDragOperation:draggingInfo];
+    [self assertTrue:([self colorOfCharacterAtIndex:3] == nil) message:@"the text has no colour of its own"];
+
+    [textView setEditable:YES];
+    [textView performDragOperation:draggingInfo];
+    [self assert:[[CPColor redColor] cssString] equals:[[self colorOfCharacterAtIndex:3] cssString]];
+}
+
+- (void)testAFontFromThePanelChangesOnlyEditableText
+{
+    var panel = [[_CPTextViewTestBiggerFontSender alloc] init],
+        startSize = [self fontSizeOfCharacterAtIndex:3];
+
+    [textView setRichText:YES];
+    [textView setSelectedRange:CPMakeRange(3, 6)];
+
+    [textView setEditable:NO];
+    [textView changeFont:panel];
+    [self assert:startSize equals:[self fontSizeOfCharacterAtIndex:3]];
+
+    [textView setEditable:YES];
+    [textView changeFont:panel];
+    [self assert:startSize + 1.0 equals:[self fontSizeOfCharacterAtIndex:3]];
+}
+
+/*
+    Only the user cannot change the text. The application still can.
+*/
+- (void)testTheApplicationCanColorTextThatCannotBeEdited
+{
+    [textView setEditable:NO];
+    [textView setTextColor:[CPColor redColor] range:CPMakeRange(3, 6)];
+
+    [self assert:[[CPColor redColor] cssString] equals:[[self colorOfCharacterAtIndex:3] cssString]];
+}
+
 - (void)testUndoItemIsEnabledOnlyWhenThereIsAChangeToUndo
 {
     var undoManager = [theWindow undoManager],
@@ -538,6 +740,27 @@
 - (CPFont)convertFont:(CPFont)aFont
 {
     return [[CPFontManager sharedFontManager] convertFont:aFont toSize:[aFont size] + 1.0];
+}
+
+@end
+
+/*
+    Has a color, as the color panel has when it sends -changeColor:.
+*/
+@implementation _CPTextViewTestColorSender : CPObject
+{
+    CPColor color @accessors;
+}
+
+@end
+
+/*
+    Describes a drop, as the drag server does.
+*/
+@implementation _CPTextViewTestDraggingInfo : CPObject
+{
+    CPPasteboard    draggingPasteboard @accessors;
+    CGPoint         draggingLocation @accessors;
 }
 
 @end

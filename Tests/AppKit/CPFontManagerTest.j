@@ -18,6 +18,64 @@
     fontA = [CPFont systemFontOfSize:8.0];
 }
 
+- (void)tearDown
+{
+    /* All tests share the font manager. */
+    [[CPFontManager sharedFontManager] setTarget:nil];
+}
+
+/*
+    Returns the titles of the enabled items when a Font menu opens. Its items are sent to the font
+    manager.
+*/
+- (CPArray)titlesOfEnabledItemsInFontMenu
+{
+    var menu = [CPMenu new],
+        items = [[menu addItemWithTitle:@"Show Fonts" action:@selector(orderFrontFontPanel:) keyEquivalent:@""],
+                 [menu addItemWithTitle:@"Bold" action:@selector(addFontTrait:) keyEquivalent:@""],
+                 [menu addItemWithTitle:@"Bigger" action:@selector(modifyFont:) keyEquivalent:@""]],
+        titles = [];
+
+    for (var i = 0; i < items.length; i++)
+        [items[i] setTarget:[CPFontManager sharedFontManager]];
+
+    [menu update];
+
+    for (var i = 0; i < items.length; i++)
+        if ([items[i] isEnabled])
+            titles.push([items[i] title]);
+
+    return titles;
+}
+
+- (void)testFontItemsFollowTheTextViewThatReceivesTheChange
+{
+    /* Titled, so that it can become the key window. */
+    var theWindow = [[CPWindow alloc] initWithContentRect:CGRectMake(0.0, 0.0, 400.0, 400.0) styleMask:CPTitledWindowMask],
+        textView = [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 300.0)];
+
+    [[theWindow contentView] addSubview:textView];
+    [theWindow makeKeyWindow];
+    [self assertTrue:[theWindow makeFirstResponder:textView]];
+
+    [self assert:[@"Show Fonts", @"Bold", @"Bigger"] equals:[self titlesOfEnabledItemsInFontMenu]];
+
+    [textView setEditable:NO];
+    [self assert:[@"Show Fonts"] equals:[self titlesOfEnabledItemsInFontMenu]];
+}
+
+- (void)testFontItemsAreDisabledWhenNothingReceivesTheChange
+{
+    [self assert:[@"Show Fonts"] equals:[self titlesOfEnabledItemsInFontMenu]];
+}
+
+- (void)testFontItemsAreEnabledForATargetWithoutValidation
+{
+    [[CPFontManager sharedFontManager] setTarget:self];
+
+    [self assert:[@"Show Fonts", @"Bold", @"Bigger"] equals:[self titlesOfEnabledItemsInFontMenu]];
+}
+
 - (void)testAvailableFonts
 {
     var fonts = [[CPFontManager sharedFontManager] availableFonts];

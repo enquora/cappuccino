@@ -220,8 +220,6 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
     [editMenu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
     [editMenu addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
 
-    [editMenu setAutoenablesItems:NO]
-
     return editMenu;
 }
 
@@ -847,6 +845,9 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
 /*!
     Validates the Undo and Redo items as the window does: they are enabled only when the undo
     manager has a change to undo or redo, and a menu item's title names the change.
+    \c -copy: is enabled when text is selected, and \c -cut: and \c -delete: when text is selected
+    and editable. The paste, alignment and underline actions and \c -changeFont: are enabled in
+    editable text.
     For \c -toggleRuler:, the item's title becomes "Hide Ruler" or "Show Ruler" to reflect the
     ruler's visibility, and the item is enabled only when the text view uses a ruler and lies
     in a scroll view. \c -copyRuler: is enabled in rich text, and \c -pasteRuler: in editable
@@ -869,6 +870,27 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
     */
     if (action === @selector(undo:) || action === @selector(redo:))
         return [[self window] validateUserInterfaceItem:anItem];
+
+    /*
+        2026-12-23: Cut, Paste, Delete, the alignments and Underline were enabled in text that
+        cannot be edited, and Cut, Copy and Delete without a selection. The method did not name
+        these actions, and it enables every action that it does not name. The font manager asks
+        about -changeFont: to validate the Font menu's items.
+
+        AppKit also disables Paste when the pasteboard holds nothing that the text view can read.
+        A web page cannot look at the system clipboard while a menu opens, so Paste is enabled in
+        all editable text.
+    */
+    if (action === @selector(copy:))
+        return _selectionRange.length > 0;
+
+    if (action === @selector(cut:) || action === @selector(delete:))
+        return [self isEditable] && _selectionRange.length > 0;
+
+    if (action === @selector(paste:) || action === @selector(pasteAsPlainText:) || action === @selector(underline:) ||
+        action === @selector(changeFont:) || action === @selector(alignLeft:) || action === @selector(alignCenter:) ||
+        action === @selector(alignRight:) || action === @selector(alignJustified:))
+        return [self isEditable];
 
     // Baseline changes apply only to editable rich text.
     if (action === @selector(superscript:) || action === @selector(subscript:) || action === @selector(unscript:) ||
@@ -1525,14 +1547,15 @@ Sets the selection to a range of characters in response to user action.
     [super rightMouseDown:anEvent];
 }
 
+/*
+    2026-12-23: The context menu offered Cut and Paste in text that cannot be edited. The default
+    menu did not validate its items. This method disabled the first two items instead when nothing
+    was selected, also in a menu set by the application, where they stayed disabled. The default
+    menu now validates its items as it opens, like any other menu.
+*/
 - (CPMenu)menuForEvent:(CPEvent)anEvent
  {
      var myMenu = [super menuForEvent:anEvent];
-     if (_selectionRange.length === 0)
-     {
-         [[myMenu itemAtIndex:0] setEnabled:NO];
-         [[myMenu itemAtIndex:1] setEnabled:NO];
-     }
 
      if (_delegateRespondsToSelectorMask & kDelegateRespondsTo_textView_menu_forEvent_atIndex)
         myMenu = [_delegate textView:self menu:myMenu forEvent:anEvent atIndex:_selectionRange.location];
@@ -2253,6 +2276,10 @@ Sets the selection to a range of characters in response to user action.
 
 - (void)changeFont:(id)sender
 {
+    // The user's choice does not change text that cannot be edited. See -changeColor:.
+    if (![self isEditable])
+        return;
+
     var currRange = CPMakeRange(_selectionRange.location, 0),
         oldFont,
         attributes,
@@ -2305,8 +2332,22 @@ Sets the selection to a range of characters in response to user action.
 // MARK: -
 // MARK: Color methods
 
+/*!
+    Gives the selected text the sender's color, or the text typed next when nothing is selected. The
+    color panel sends this message when the user chooses a color. Text that cannot be edited keeps
+    its color.
+    @param sender the object with the color, usually the color panel
+*/
 - (void)changeColor:(id)sender
 {
+    /*
+        2026-12-23: The color and font panels, and a color dropped on the text, changed text that
+        cannot be edited. The methods that receive the user's choice did not check. The check is not
+        in -setTextColor:range: and -setFont:range:, because an application may change such text.
+    */
+    if (![self isEditable])
+        return;
+
     [self setTextColor:[sender color] range:_selectionRange];
 }
 
@@ -3062,7 +3103,8 @@ Sets the selection to a range of characters in response to user action.
         }, 0);
     }
 
-    if ([pasteboard availableTypeFromArray:[CPColorDragType]])
+    // A dropped color does not change text that cannot be edited. See -changeColor:.
+    if ([self isEditable] && [pasteboard availableTypeFromArray:[CPColorDragType]])
         [self setTextColor:[CPKeyedUnarchiver unarchiveObjectWithData:[pasteboard dataForType:CPColorDragType]] range:_selectionRange];
 }
 

@@ -29,6 +29,7 @@
 
 @global CPApp
 @class CPFontPanel
+@class CPMenuItem
 
 @global document
 
@@ -228,6 +229,39 @@ CPRemoveTraitFontAction = 7;
     return [CPApp sendAction:_action to:_target from:self];
 }
 
+/*!
+    Validates the items of the Font menu. An item that changes the font, such as Bold or Bigger, is
+    enabled when the object that receives the font manager's action, usually \c -changeFont:,
+    accepts the action. Every other item is enabled.
+
+    2026-12-23: Bold, Italic, Bigger and Smaller were enabled in text that cannot be edited, and
+    changed it. The font manager is the target of these items and did not validate them, so the
+    text view was not asked.
+    @param anItem the menu item to validate
+    @return \c YES if the item should be enabled
+*/
+- (BOOL)validateMenuItem:(CPMenuItem)anItem
+{
+    var itemAction = [anItem action];
+
+    if (itemAction !== @selector(addFontTrait:) && itemAction !== @selector(modifyFont:) && itemAction !== @selector(modifyFontViaPanel:))
+        return YES;
+
+    var receiver = [CPApp targetForAction:_action to:_target from:self];
+
+    if (![receiver respondsToSelector:_action])
+        return NO;
+
+    if (![receiver respondsToSelector:@selector(validateUserInterfaceItem:)])
+        return YES;
+
+    // The receiver knows the font manager's action, not that of the menu item.
+    var item = [[CPMenuItem alloc] initWithTitle:[anItem title] action:_action keyEquivalent:@""];
+
+    [item setTag:[anItem tag]];
+
+    return [receiver validateUserInterfaceItem:item];
+}
 
 /*!
     This method open the font panel, create it if necessary.
