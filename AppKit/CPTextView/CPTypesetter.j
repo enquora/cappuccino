@@ -314,6 +314,7 @@ var _CPTypesetterDecimalSeparator = function()
         lineRange = CPMakeRange(glyphIndex, 0),
         wrapRange = CPMakeRange(0, 0),
         wrapWidth = 0,
+        followsAttachment = NO,
         isNewline = NO,
         isTabStop = NO,
         isAttachment = NO,
@@ -647,7 +648,14 @@ var _CPTypesetterDecimalSeparator = function()
         // Wrap lines against the tail indent (rightMargin) instead of container boundaries
         if (lineOrigin.x + rangeWidth > rightMargin)
         {
-            if (wrapWidth)
+            /*
+                2026-12-23: The first letter after an image that filled its line could not be seen.
+                The typesetter knew no place to break after an attachment, so the first letter that
+                did not fit stayed on the line, outside the margin, and the next line began with
+                the letter after it. The line now breaks after the attachment, and the word moves
+                down as a whole. wrapRange is empty then: the line holds nothing more.
+            */
+            if (wrapWidth || followsAttachment)
             {
                 lineRange   = wrapRange;
                _lineWidth   = wrapWidth;
@@ -667,6 +675,9 @@ var _CPTypesetterDecimalSeparator = function()
 
             if (isTabStop || isAttachment)
                lineOrigin.x += rangeWidth;
+
+            // Whether an attachment on this line stands directly before the text that follows.
+            followsAttachment = isAttachment && !isNewline;
 
             if (isNewline)
             {
@@ -710,8 +721,12 @@ var _CPTypesetterDecimalSeparator = function()
             prevRangeWidth  = 0;
             lineRange       = CPMakeRange(glyphIndex + 1, 0);
             measuringRange  = CPMakeRange(glyphIndex + 1, 0);
-            wrapRange       = CPMakeRange(0, 0);
             wrapWidth       = 0;
+
+            // A break before the next character leaves the line as high as it is now.
+            wrapRange         = CPMakeRange(glyphIndex + 1, 0);
+            wrapRange._height = _lineHeight;
+            wrapRange._base   = _lineBase;
         }
     }
 

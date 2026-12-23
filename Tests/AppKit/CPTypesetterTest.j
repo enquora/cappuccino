@@ -32,13 +32,15 @@ var CPTypesetterTestMaximumLineCount = 20;
 /*
     The container is 300 points wide and its line fragment padding is 5 points, so a line has 290
     points of room, and an unindented line starts at 5. Without a browser, text has no size: letters
-    are 0 points wide, and the minimum line height gives the lines their height.
+    are 0 points wide, and the minimum line height gives the lines their height. A test that needs
+    wider letters sends -makeLettersTenPointsWide first.
 */
 @implementation CPTypesetterTest : OJTestCase
 {
     CPTextContainer container;
     CPLayoutManager layoutManager;
     CPTextStorage   textStorage;
+    JSObject        measuringMethod;
 }
 
 - (void)setUp
@@ -53,7 +55,25 @@ var CPTypesetterTestMaximumLineCount = 20;
     [layoutManager setTypesetter:[[_CPTypesetterTestLimitedTypesetter alloc] init]];
 }
 
+- (void)tearDown
+{
+    if (measuringMethod)
+        class_replaceMethod([CPString class], @selector(sizeWithFont:inWidth:), measuringMethod);
+}
+
 // MARK: Helpers
+
+/*
+    Measures each character as 10 points wide, and a line end as 0, as in a browser. -tearDown puts
+    the method that measures text back.
+*/
+- (void)makeLettersTenPointsWide
+{
+    measuringMethod = class_replaceMethod([CPString class], @selector(sizeWithFont:inWidth:), function(aReceiver, aSelector, aFont, aWidth)
+    {
+        return CGSizeMake(10.0 * aReceiver.replace(/\n/g, "").length, 0.0);
+    });
+}
 
 - (CPParagraphStyle)styleWithFirstLineHeadIndent:(float)aFirstLineHeadIndent headIndent:(float)aHeadIndent tailIndent:(float)aTailIndent
 {
@@ -127,6 +147,15 @@ var CPTypesetterTestMaximumLineCount = 20;
 - (void)assertOrigin:(CGPoint)anOrigin ofLineFragmentAtIndex:(unsigned)anIndex
 {
     [self assert:CPStringFromPoint(anOrigin) equals:CPStringFromPoint([self originOfLineFragmentAtIndex:anIndex])];
+}
+
+- (void)assertRange:(CPRange)aRange ofLineFragmentAtIndex:(unsigned)anIndex
+{
+    var range = CPMakeRange(CPNotFound, 0);
+
+    [layoutManager lineFragmentRectForGlyphAtIndex:anIndex effectiveRange:range];
+
+    [self assert:CPStringFromRange(aRange) equals:CPStringFromRange(range)];
 }
 
 - (float)displayedWidthOfAttachment:(CPTextAttachment)anAttachment
@@ -270,6 +299,93 @@ var CPTypesetterTestMaximumLineCount = 20;
 
     [self assert:@"\t1.\t" + _CPAttachmentCharacterAsString equals:[textView string]];
     [self assert:lineWidth - 36.0 equals:[self displayedWidthOfAttachment:attachment]];
+}
+
+// MARK: Text after an attachment
+
+- (void)testTextAfterAnImageThatFillsItsLineStartsTheNextLine
+{
+    [self makeLettersTenPointsWide];
+    [self layOutString:@"\t1.\t" + _CPAttachmentCharacterAsString + @"Table Example"
+           attachments:[[self attachmentWithSize:CGSizeMake(1000.0, 500.0)]]
+                 style:[self listItemStyleWithTailIndent:0.0]];
+
+    // Beside the marker the image is 254 points wide and 127 high.
+    [self assertOrigin:CGPointMake(41.0, 0.0) ofLineFragmentAtIndex:4];
+    [self assertOrigin:CGPointMake(41.0, 127.0) ofLineFragmentAtIndex:5];
+    [self assertRange:CPMakeRange(5, 13) ofLineFragmentAtIndex:5];
+}
+
+- (void)testAWordThatFitsOnlyPartlyAfterAnAttachmentMovesAsAWhole
+{
+    // The line has room for three letters after the view.
+    [self makeLettersTenPointsWide];
+    [self layOutString:_CPAttachmentCharacterAsString + @"words"
+           attachments:[[self viewWithSize:CGSizeMake(260.0, 50.0)]]
+                 style:[self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0]];
+
+    [self assertOrigin:CGPointMake(5.0, 50.0) ofLineFragmentAtIndex:1];
+    [self assertRange:CPMakeRange(1, 5) ofLineFragmentAtIndex:1];
+}
+
+- (void)testAWordThatFitsAfterAnAttachmentStaysBesideIt
+{
+    [self makeLettersTenPointsWide];
+    [self layOutString:_CPAttachmentCharacterAsString + @"ab cdef"
+           attachments:[[self viewWithSize:CGSizeMake(240.0, 50.0)]]
+                 style:[self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0]];
+
+    [self assertOrigin:CGPointMake(245.0, 0.0) ofLineFragmentAtIndex:1];
+    [self assertRange:CPMakeRange(1, 3) ofLineFragmentAtIndex:1];
+    [self assertOrigin:CGPointMake(5.0, 50.0) ofLineFragmentAtIndex:4];
+}
+
+- (void)testASpaceOrALineEndAfterAnAttachmentStaysOnItsLine
+{
+    var style = [self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0];
+
+    [self makeLettersTenPointsWide];
+    [self layOutString:_CPAttachmentCharacterAsString + @" a" attachments:[[self viewWithSize:CGSizeMake(290.0, 50.0)]] style:style];
+
+    [self assertOrigin:CGPointMake(295.0, 0.0) ofLineFragmentAtIndex:1];
+    [self assertOrigin:CGPointMake(5.0, 50.0) ofLineFragmentAtIndex:2];
+
+    [self layOutString:_CPAttachmentCharacterAsString + @"\na" attachments:[[self viewWithSize:CGSizeMake(290.0, 50.0)]] style:style];
+
+    [self assertOrigin:CGPointMake(295.0, 0.0) ofLineFragmentAtIndex:1];
+    [self assertOrigin:CGPointMake(5.0, 50.0) ofLineFragmentAtIndex:2];
+}
+
+- (void)testAWordMovesBackBesideAnAttachmentWhenItFitsAgain
+{
+    [self makeLettersTenPointsWide];
+    [self layOutString:_CPAttachmentCharacterAsString + @"word"
+           attachments:[[self viewWithSize:CGSizeMake(270.0, 50.0)]]
+                 style:[self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0]];
+
+    [self assertOrigin:CGPointMake(5.0, 50.0) ofLineFragmentAtIndex:1];
+
+    [textStorage deleteCharactersInRange:CPMakeRange(2, 3)];
+
+    [self assertOrigin:CGPointMake(275.0, 0.0) ofLineFragmentAtIndex:1];
+}
+
+/*
+    After a change above them, lines that look the same are moved and not laid out again. The break
+    after the view has to be kept.
+*/
+- (void)testAChangeAboveAnAttachmentKeepsTheBreakAfterIt
+{
+    [self makeLettersTenPointsWide];
+    [self layOutString:@"a\n" + _CPAttachmentCharacterAsString + @"word"
+           attachments:[[self viewWithSize:CGSizeMake(290.0, 50.0)]]
+                 style:[self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0]];
+
+    [textStorage replaceCharactersInRange:CPMakeRange(0, 0) withString:@"b"];
+
+    [self assertOrigin:CGPointMake(5.0, 20.0) ofLineFragmentAtIndex:3];
+    [self assertOrigin:CGPointMake(5.0, 70.0) ofLineFragmentAtIndex:4];
+    [self assertRange:CPMakeRange(4, 4) ofLineFragmentAtIndex:4];
 }
 
 @end
