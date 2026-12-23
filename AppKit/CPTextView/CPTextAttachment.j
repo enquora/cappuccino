@@ -45,7 +45,7 @@ _CPTextAttachmentDidChangeSizeNotification = @"_CPTextAttachmentDidChangeSizeNot
     The attachment keeps the image's data and type, and shows the image in a view. As in TextKit
     2, an attachment is drawn by a view, not by a cell. The text system lays the view out as the
     character, at the view's size, with its bottom on the baseline. That size is the attachment's
-    bounds, or the image's natural size, scaled down to fit the width of the text, as in TextEdit.
+    bounds, or the image's natural size, scaled down to fit between the indents of its paragraph.
 */
 @implementation CPTextAttachment : CPObject
 {
@@ -189,8 +189,9 @@ _CPTextAttachmentDidChangeSizeNotification = @"_CPTextAttachmentDidChangeSizeNot
 }
 
 /* @ignore
-    Sets the widest the attachment may be shown, which is the width of the text. Returns YES if
-    the displayed size changes.
+    Sets the widest the attachment may be shown. The typesetter sends this each time it lays the
+    attachment out, with the room that the line has for it. Returns YES if the displayed size
+    changes.
 */
 - (BOOL)_setMaximumWidth:(float)aWidth
 {

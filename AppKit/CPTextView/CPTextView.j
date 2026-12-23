@@ -4453,8 +4453,8 @@ var CPTextViewTextListStyles = {
 
 /*!
     Text attachment support. An image in rich text is a CPTextAttachment, held by one attachment
-    character. Its view is laid out as that character, at most as wide as the text. The user
-    inserts images with -insertImage:, or by pasting them.
+    character. Its view is laid out as that character, at most as wide as the room between the
+    indents of its paragraph. The user inserts images with -insertImage:, or by pasting them.
 */
 @implementation CPTextView (CPTextAttachmentSupport)
 
@@ -4562,23 +4562,13 @@ var CPTextViewTextListStyles = {
 // MARK: Attachment Layout
 
 /* @ignore
-    Returns the widest an attachment may be shown: the width of the text container inside its
-    line fragment padding.
-*/
-- (float)_textAttachmentMaximumWidth
-{
-    return MAX(0.0, [_textContainer containerSize].width - 2.0 * [_textContainer lineFragmentPadding]);
-}
-
-/* @ignore
     Gives each CPTextAttachment in anAttributedString its view, which the text system lays out
-    as the attachment character, and fits it to the width of the text. Text decoded from an
-    archive, such as the internal pasteboard, holds the attachments without their views.
+    as the attachment character. Text decoded from an archive, such as the internal pasteboard,
+    holds the attachments without their views.
 */
 - (void)_prepareTextAttachmentsInAttributedString:(CPAttributedString)anAttributedString
 {
     var string = [anAttributedString string],
-        maximumWidth = [self _textAttachmentMaximumWidth],
         index = string.indexOf(_CPAttachmentCharacterAsString);
 
     while (index !== -1)
@@ -4586,30 +4576,7 @@ var CPTextViewTextListStyles = {
         var attachment = [anAttributedString attribute:CPAttachmentAttributeName atIndex:index effectiveRange:nil];
 
         if ([attachment isKindOfClass:[CPTextAttachment class]])
-        {
-            [attachment _setMaximumWidth:maximumWidth];
             [anAttributedString addAttribute:_CPAttachmentView value:[attachment _attachmentView] range:CPMakeRange(index, 1)];
-        }
-
-        index = string.indexOf(_CPAttachmentCharacterAsString, index + 1);
-    }
-}
-
-/* @ignore
-    Fits every CPTextAttachment in the text to aWidth. The text container calls this when its
-    width changes, before it lays the text out again.
-*/
-- (void)_setTextAttachmentsMaximumWidth:(float)aWidth
-{
-    var string = [_textStorage string],
-        index = string.indexOf(_CPAttachmentCharacterAsString);
-
-    while (index !== -1)
-    {
-        var attachment = [_textStorage attribute:CPAttachmentAttributeName atIndex:index effectiveRange:nil];
-
-        if ([attachment isKindOfClass:[CPTextAttachment class]])
-            [attachment _setMaximumWidth:aWidth];
 
         index = string.indexOf(_CPAttachmentCharacterAsString, index + 1);
     }

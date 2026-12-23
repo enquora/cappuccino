@@ -93,7 +93,8 @@
     [textView setSelectedRange:CPMakeRange(1, 0)];
     [textView insertText:[CPTextStorage attributedStringWithAttachment:attachment]];
 
-    var maximumWidth = [textView _textAttachmentMaximumWidth];
+    var container = [textView textContainer],
+        maximumWidth = [container containerSize].width - 2.0 * [container lineFragmentPadding];
 
     [self assert:@"a" + _CPAttachmentCharacterAsString + @"b" equals:[textView string]];
     [self assert:maximumWidth equals:[[attachment _attachmentView] frameSize].width];

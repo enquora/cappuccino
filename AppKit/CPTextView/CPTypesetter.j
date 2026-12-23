@@ -28,6 +28,7 @@
 
 @import "CPParagraphStyle.j"
 @import "CPTextStorage.j"
+@import "CPTextAttachment.j"
 @import "CPFont.j"
 
 @global CPBaselineOffsetAttributeName
@@ -487,8 +488,33 @@ var _CPTypesetterDecimalSeparator = function()
         {
             case CPAttachmentCharacter:
             {
+                // _lineFragments holds the fragments already stored for this physical line, for
+                // example those of a list item's marker, which ends with a tab.
                 var attributes = [_textStorage attributesAtIndex:glyphIndex effectiveRange:nil],
-                    view = [attributes objectForKey:_CPAttachmentView],
+                    attachment = [attributes objectForKey:CPAttachmentAttributeName],
+                    isFirstOnLine = !_lineFragments.length && lineRange.length === 1;
+
+                /*
+                    2026-12-23: AppKit asks an attachment for its bounds during layout, and gives
+                    it the proposed line fragment (NSTextAttachmentContainer,
+                    -attachmentBoundsForTextContainer:proposedLineFragment:glyphPosition:characterIndex:).
+                    An image was fitted to the text container before layout, without the
+                    paragraph's indents, so in an indented paragraph it was wider than its line.
+                    Only the typesetter knows the line. An image that is not first on its line can
+                    still move to a line of its own, which starts at the head indent, so it may be
+                    as wide as the larger of the two.
+                */
+                if ([attachment isKindOfClass:[CPTextAttachment class]])
+                {
+                    var attachmentStart = lineOrigin.x + prevRangeWidth;
+
+                    if (!isFirstOnLine)
+                        attachmentStart = MIN(attachmentStart, [_currentParagraph headIndent]);
+
+                    [attachment _setMaximumWidth:MAX(1.0, rightMargin - attachmentStart)];
+                }
+
+                var view = [attributes objectForKey:_CPAttachmentView],
                     viewSize = view ? view._frame.size : CGSizeMake(0, 0);
 
                 rangeWidth = prevRangeWidth + viewSize.width; // undo sizing of dummy character
@@ -496,8 +522,18 @@ var _CPTypesetterDecimalSeparator = function()
                 isAttachment = YES;
                 wrapRange = CPMakeRange(lineRange.location, lineRange.length - 1); // wrap before image
 
-                // prevent crash when image is larger than text container
-                if (viewSize.width > containerSizeWidth)
+                /*
+                    2026-12-23: A line can break before an attachment and after it (Unicode
+                    Standard Annex #14, class CB). A break before an attachment that is first on
+                    its line leaves that line empty, and the next line starts in the same way. The
+                    attachment stayed on its line only if it was wider than the text container. One
+                    that was narrower than the container, but wider than the room between the
+                    indents, moved from line to line without end, and the browser stopped
+                    responding. An attachment that is first on its line now always stays there, so
+                    each line takes at least one character. It is clipped if it is too wide, as in
+                    AppKit.
+                */
+                if (isFirstOnLine)
                     wrapRange.length++;
 
                 wrapWidth = rangeWidth;
@@ -510,8 +546,8 @@ var _CPTypesetterDecimalSeparator = function()
                 if (viewSize.height > _lineHeight)
                     _lineHeight = viewSize.height - descent + leading;
 
-                // An attachment wider than the container stays on the line it overflows, so a break
-                // there keeps the line's height and baseline with the attachment's size applied.
+                // An attachment that is first on its line stays there even if it is too wide, so a
+                // break there keeps the line's height and baseline with the attachment's size applied.
                 // Otherwise the attachment would be placed on the baseline of the text before it,
                 // and drawn above its line.
                 if (CPMaxRange(wrapRange) === CPMaxRange(lineRange))
