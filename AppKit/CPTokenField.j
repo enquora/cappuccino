@@ -462,7 +462,7 @@ CPTokenFieldDeleteButtonType     = 1;
         var contentRect = [self contentRectForBounds:[self bounds]];
 
         element.style.top = CGRectGetMinY(contentRect) + "px";
-        element.style.left = (CGRectGetMinX(contentRect) - 1) + "px"; // <input> element effectively imposes a 1px left margin
+        element.style.left = CGRectGetMinX(contentRect) + "px";
         element.style.width = CGRectGetWidth(contentRect) + "px";
         element.style.height = [font defaultLineHeightForFont] + "px";
 
@@ -759,20 +759,93 @@ CPTokenFieldDeleteButtonType     = 1;
 // =============
 // = TEXTFIELD =
 // =============
+
+/*
+    Creates the element in which all token fields type.
+
+    2026-12-23: Problem: Safari showed its password button in a token field
+    and offered to suggest a password. Cause: Safari guesses from the page
+    which <input> elements belong to a sign-in form, and tokens were typed in
+    one. WebKit puts the button only in an <input> (TextFieldInputType), so
+    tokens are typed in a <textarea>, which is kept to one line here.
+
+    By default some browsers check the spelling in a <textarea> but not in an
+    <input>. Tokens are often names, so they are not checked.
+*/
++ (DOMElement)_createInputElementInDocument:(id)aDocument
+{
+    var element = aDocument.createElement("textarea"),
+        style = element.style;
+
+    style.position = "absolute";
+    style.border = "0px";
+    style.padding = "0px";
+    style.margin = "0px";
+    style.whiteSpace = "pre";
+    style.background = "transparent";
+    style.outline = "none";
+    style.resize = "none";
+    style.overflow = "hidden";
+
+    element.spellcheck = NO;
+
+    element.oninput = function(anEvent)
+    {
+        [CPTokenField _removeLineBreaksFromInputElement:element];
+    };
+
+    return element;
+}
+
+/*
+    Removes the line breaks from the text of anElement and keeps the
+    insertion point where it is in the text.
+
+    2026-12-23: An <input> drops the line breaks of a text that is pasted or
+    dropped in it, and takes none from the keyboard. A <textarea> keeps them,
+    and in one line the user would see only part of the text. A text without
+    line breaks is not set again, which would disturb an accent that is
+    being composed.
+*/
++ (void)_removeLineBreaksFromInputElement:(DOMElement)anElement
+{
+    var value = anElement.value;
+
+    if (!/[\r\n]/.test(value))
+        return;
+
+    var insertionPoint = value.substring(0, anElement.selectionEnd).replace(/[\r\n]/g, "").length;
+
+    anElement.value = value.replace(/[\r\n]/g, "");
+    anElement.setSelectionRange(insertionPoint, insertionPoint);
+}
+
+/*
+    Places the input element at aFrame, in the coordinates of the view that
+    holds the tokens.
+
+    2026-12-23: A <textarea> starts its text at the top, where an <input>
+    centres it. The line is as high as the element, which centres the text.
+*/
+- (void)_setInputElementFrame:(CGRect)aFrame
+{
+    var style = [self _inputElement].style,
+        height = CGRectGetHeight(aFrame) + "px";
+
+    style.left = CGRectGetMinX(aFrame) + "px";
+    style.top = CGRectGetMinY(aFrame) + "px";
+    style.width = CGRectGetWidth(aFrame) + "px";
+    style.height = height;
+    style.lineHeight = height;
+}
+
 - (DOMElement)_inputElement
 {
     if (!CPDOMAvailable) return nil;
 
     if (!CPTokenFieldDOMInputElement)
     {
-        CPTokenFieldDOMInputElement = document.createElement("input");
-        CPTokenFieldDOMInputElement.style.position = "absolute";
-        CPTokenFieldDOMInputElement.style.border = "0px";
-        CPTokenFieldDOMInputElement.style.padding = "0px";
-        CPTokenFieldDOMInputElement.style.margin = "0px";
-        CPTokenFieldDOMInputElement.style.whiteSpace = "pre";
-        CPTokenFieldDOMInputElement.style.background = "transparent";
-        CPTokenFieldDOMInputElement.style.outline = "none";
+        CPTokenFieldDOMInputElement = [CPTokenField _createInputElementInDocument:document];
 
         CPTokenFieldBlurHandler = function(anEvent)
         {
@@ -831,6 +904,16 @@ CPTokenFieldDeleteButtonType     = 1;
         [self sendAction:[self action] to:[self target]];
         [[self window] makeFirstResponder:nil];
     }
+}
+
+/*
+    2026-12-23: Option-Return does nothing in a token field, as before.
+    CPTextField puts a line break in the input element where the browser does
+    not do so itself. An <input> dropped it; a <textarea> would keep it, and
+    it would become part of the token.
+*/
+- (void)insertNewlineIgnoringFieldEditor:(id)sender
+{
 }
 
 - (void)insertTab:(id)sender
@@ -1222,10 +1305,7 @@ CPTokenFieldDeleteButtonType     = 1;
 
         _inputFrame.size.height = lineHeight;
 
-        element.style.left = (_inputFrame.origin.x + editorInset.left) + "px";
-        element.style.top = (_inputFrame.origin.y + editorInset.top) + "px";
-        element.style.width = _inputFrame.size.width + "px";
-        element.style.height = _inputFrame.size.height + "px";
+        [self _setInputElementFrame:CGRectOffset(_inputFrame, editorInset.left, editorInset.top)];
 
         // When editing, always scroll to the cursor.
         if (_selectedRange.length == 0)

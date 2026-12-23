@@ -3,6 +3,7 @@
 @import "BuiltThemes.j"
 
 @class TestDelegateTokenField
+@class _CPTokenFieldTestField
 
 @implementation CPTokenFieldTest : OJTestCase
 {
@@ -152,6 +153,174 @@
 
     [self assert:CPAppearanceNameAqua equals:[[CPAppearance currentDrawingAppearance] name]];
     [self assert:[[CPColor whiteColor] cssString] equals:[_tokenField _inputElementTextColorCSSString]];
+}
+
+// MARK: -
+// MARK: Input element
+
+/*
+    Returns the element that token fields type in, made in a document that
+    stands in for the browser's.
+*/
+- (JSObject)inputElement
+{
+    var theDocument = {
+            createElement: function(aTagName)
+            {
+                return {
+                    nodeName: aTagName.toUpperCase(),
+                    style: {},
+                    value: "",
+                    selectionStart: 0,
+                    selectionEnd: 0,
+                    numberOfSelections: 0,
+                    setSelectionRange: function(start, end)
+                    {
+                        this.selectionStart = start;
+                        this.selectionEnd = end;
+                        this.numberOfSelections++;
+                    }
+                };
+            }
+        };
+
+    return [CPTokenField _createInputElementInDocument:theDocument];
+}
+
+/*
+    Gives anElement a new text and insertion point and tells it so, as the
+    browser does after the user has changed the text.
+*/
+- (void)changeTextOfInputElement:(JSObject)anElement to:(CPString)aString insertionPoint:(CPInteger)anIndex
+{
+    anElement.value = aString;
+    anElement.selectionStart = anIndex;
+    anElement.selectionEnd = anIndex;
+    anElement.oninput({ target: anElement });
+}
+
+/*
+    Safari shows its password button only in an <input>.
+*/
+- (void)testTokensAreTypedInATextareaOfOneLine
+{
+    var element = [self inputElement];
+
+    [self assert:@"TEXTAREA" equals:element.nodeName];
+    [self assert:@"pre" equals:element.style.whiteSpace message:@"the text does not wrap"];
+    [self assert:@"none" equals:element.style.resize message:@"no resize handle"];
+    [self assert:@"hidden" equals:element.style.overflow message:@"no scroll bars"];
+    [self assertTrue:element.spellcheck === NO message:@"the names in tokens are not marked as misspelled"];
+}
+
+- (void)testLineBreaksInPastedTextAreDropped
+{
+    var element = [self inputElement];
+
+    [self changeTextOfInputElement:element to:@"one\r\ntwo\nthree\r" insertionPoint:15];
+
+    [self assert:@"onetwothree" equals:element.value];
+    [self assert:11 equals:element.selectionStart];
+    [self assert:11 equals:element.selectionEnd];
+}
+
+- (void)testTheInsertionPointStaysBehindThePastedText
+{
+    var element = [self inputElement];
+
+    [self changeTextOfInputElement:element to:@"aone\ntwo\nb" insertionPoint:9];
+
+    [self assert:@"aonetwob" equals:element.value];
+    [self assert:7 equals:element.selectionStart];
+    [self assert:7 equals:element.selectionEnd];
+}
+
+- (void)testATypedLineBreakIsDropped
+{
+    var element = [self inputElement];
+
+    [self changeTextOfInputElement:element to:@"\n" insertionPoint:1];
+
+    [self assert:@"" equals:element.value];
+    [self assert:0 equals:element.selectionEnd];
+}
+
+- (void)testTextWithoutALineBreakIsLeftAlone
+{
+    var element = [self inputElement];
+
+    [self changeTextOfInputElement:element to:@"one two" insertionPoint:3];
+
+    [self assert:@"one two" equals:element.value];
+    [self assert:3 equals:element.selectionEnd];
+    [self assert:0 equals:element.numberOfSelections message:@"a composed accent is not disturbed"];
+}
+
+/*
+    Option-Return puts a line break in a text field whose browser does not do
+    so itself. Setting the text sends no input event, so the element cannot
+    drop the line break.
+*/
+- (void)testOptionReturnAddsNoLineBreak
+{
+    var field = [[_CPTokenFieldTestField alloc] initWithFrame:CGRectMake(10.0, 10.0, 200.0, 28.0)],
+        savedDOMAvailable = CPDOMAvailable,
+        savedFeature = CPFeatureIsCompatible(CPAltEnterTextAreaFeature);
+
+    [field setEditable:YES];
+    field._testInputElement = [self inputElement];
+    field._testInputElement.value = @"one";
+    [[_theWindow contentView] addSubview:field];
+
+    CPDOMAvailable = YES;
+    CPSetPlatformFeature(CPAltEnterTextAreaFeature, NO);
+
+    try
+    {
+        [field insertNewlineIgnoringFieldEditor:nil];
+    }
+    finally
+    {
+        CPDOMAvailable = savedDOMAvailable;
+        CPSetPlatformFeature(CPAltEnterTextAreaFeature, savedFeature);
+    }
+
+    [self assert:@"one" equals:field._testInputElement.value];
+}
+
+/*
+    A <textarea> starts its text at the top, an <input> centres it. A line as
+    high as the element puts the text in the same place.
+*/
+- (void)testTheLineOfTheInputElementIsAsHighAsTheElement
+{
+    var field = [[_CPTokenFieldTestField alloc] initWithFrame:CGRectMake(10.0, 10.0, 200.0, 28.0)];
+
+    field._testInputElement = [self inputElement];
+    [field _setInputElementFrame:CGRectMake(40.0, 3.0, 120.0, 17.0)];
+
+    var style = field._testInputElement.style;
+
+    [self assert:@"40px" equals:style.left];
+    [self assert:@"3px" equals:style.top];
+    [self assert:@"120px" equals:style.width];
+    [self assert:@"17px" equals:style.height];
+    [self assert:@"17px" equals:style.lineHeight];
+}
+
+@end
+
+/*
+    A token field whose input element the test provides.
+*/
+@implementation _CPTokenFieldTestField : CPTokenField
+{
+    JSObject    _testInputElement;
+}
+
+- (DOMElement)_inputElement
+{
+    return _testInputElement;
 }
 
 @end
