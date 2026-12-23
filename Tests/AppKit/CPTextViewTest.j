@@ -448,6 +448,37 @@
     [self assert:stringValue equals:[value string]];
 }
 
+// MARK: - Height
+
+/*
+    Without a browser, letters have no height, so views of a fixed size stand for the text. The
+    first is small, and stands at the bottom of a line that the second makes 600 points high, as
+    the marker of a list item does beside a tall image. The lines after it are 30 points high.
+*/
+- (void)testTheViewReachesTheEndOfItsTextWhenTheFirstLineIsTall
+{
+    var text = [[CPAttributedString alloc] initWithString:@""],
+        heights = [20.0, 600.0, 30.0, 30.0];
+
+    for (var i = 0; i < heights.length; i++)
+    {
+        var view = [[CPView alloc] initWithFrame:CGRectMake(0.0, 0.0, 20.0, heights[i])];
+
+        // The first two views share a line.
+        if (i > 1)
+            [text appendAttributedString:[[CPAttributedString alloc] initWithString:@"\n"]];
+
+        [text appendAttributedString:[CPTextStorage attributedStringWithAttachment:view]];
+    }
+
+    [textView setMinSize:CGSizeMakeZero()];
+    [textView setRichText:YES];
+    [textView setString:@""];
+    [textView insertText:text];
+
+    [self assert:660.0 + 2.0 * [textView textContainerInset].height equals:[textView frameSize].height];
+}
+
 @end
 
 @implementation CPTextViewTest (CPTextViewTestDelegate)

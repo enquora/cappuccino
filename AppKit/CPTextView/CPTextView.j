@@ -2780,7 +2780,14 @@ Sets the selection to a range of characters in response to user action.
 
         if (_isVerticallyResizable)
         {
-            desiredSize.height = rect.size.height + 2 * _textContainerInset.height;
+            /*
+                2026-12-23: The end of a text that began with a tall image could not be scrolled to.
+                The height was the distance from the first character to the last, as if the first
+                character stood at the top of the text. On a line with a tall image, a list item's
+                marker stands at the bottom of the line, so the view was too short by the height
+                above the marker. The height is now measured from the top of the text container.
+            */
+            desiredSize.height = CGRectGetMaxY(rect) + 2 * _textContainerInset.height;
 
             if (desiredSize.height < minSize.height)
                 desiredSize.height = minSize.height;
