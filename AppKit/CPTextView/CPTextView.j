@@ -1083,13 +1083,23 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
 
 - (void)_fixupReplaceForRange:(CPRange)aRange
 {
+    var previousSelectionRange = CPMakeRangeCopy(_selectionRange);
+
     [self setSelectedRange:aRange];
     [_layoutManager _validateLayoutAndGlyphs];
     [self sizeToFit];
     [self scrollRangeToVisible:_selectionRange];
     [self setNeedsDisplay:YES];
 
-    // An undone or redone change may alter the paragraph style even when the selection stays the same.
+    /*
+        An undone or redone change may alter the attributes even when the selection stays the same.
+
+        2026-12-23: Problem: the text typed after Undo had the undone alignment. Cause: the typing
+        attributes follow the selection only when it changes.
+    */
+    if (_placeholderString == nil && CPEqualRanges(previousSelectionRange, _selectionRange))
+        [self setTypingAttributes:[self _typingAttributesForSelectionRange:_selectionRange]];
+
     [self updateRuler];
 }
 
@@ -2191,7 +2201,13 @@ Sets the selection to a range of characters in response to user action.
 
     if ([self _delegateRespondsToShouldChangeTypingAttributesToAttributes])
     {
-        _typingAttributes = [self _sendDelegateShouldChangeTypingAttributes:_typingAttributes toAttributes:attributes];
+        /*
+            2026-12-23: Problem: with a delegate that returns the attributes it is given, changing
+            the typing attributes could change text elsewhere. Cause: the attributes at the
+            selection are the text's own dictionary, and it was kept. In canonical AppKit the
+            typing attributes are a copy, see NSTextView.h.
+        */
+        _typingAttributes = [[self _sendDelegateShouldChangeTypingAttributes:_typingAttributes toAttributes:[attributes copy]] copy];
     }
     else
     {
@@ -2690,50 +2706,74 @@ Sets the selection to a range of characters in response to user action.
     [self _setAlignment:CPJustifiedTextAlignment];
 }
 
+/* @ignore
+    Aligns every paragraph that the selection touches, or the paragraph at the insertion point,
+    and the text typed there next. Each paragraph keeps the rest of its own style.
+
+    2026-12-23: Problem: with part of a paragraph selected, the command seemed to do nothing, and
+    Undo could align other text. Cause: only the selected characters took the alignment, but a
+    line is aligned by the last paragraph style in it. Undo aligned whatever was selected at that
+    time. With only an insertion point, no existing text was aligned. In canonical AppKit the
+    command changes whole paragraphs, see -rangeForUserParagraphAttributeChange.
+*/
 - (void)_setAlignment:(CPTextAlignment)anAlignment
 {
-    if (![self _didBeginEditing] || ![self shouldChangeTextInRange:_selectionRange replacementString:nil])
+    var paragraphsRange = [self _textListParagraphsRangeForRange:_selectionRange];
+
+    if (![self _didBeginEditing] || ![self shouldChangeTextInRange:CPMakeRangeCopy(paragraphsRange) replacementString:nil])
         return;
 
-    var style = [CPParagraphStyle defaultParagraphStyle],
-        currentAttributes = _typingAttributes;
+    var typingStyle;
 
-    // Attempt to grab existing style from selection to preserve other paragraph settings
-    if (_selectionRange.length > 0)
-        currentAttributes = [_textStorage attributesAtIndex:_selectionRange.location effectiveRange:nil];
-    
-    if ([currentAttributes objectForKey:CPParagraphStyleAttributeName])
-        style = [currentAttributes objectForKey:CPParagraphStyleAttributeName];
-
-    // Create new style with modified alignment
-    var newStyle = [style mutableCopy];
-    [newStyle setAlignment:anAlignment];
-
-    if (_selectionRange.length > 0)
+    if (paragraphsRange.length)
     {
-        // Add rudimentary undo support
-        var undoManager = [self _registeringUndoManager];
-        if (undoManager)
+        // Undo restores the paragraphs' previous attributes, and registers the reverse for redo.
+        [[[self _registeringUndoManager] prepareWithInvocationTarget:self]
+                    _replaceCharactersInRange:CPMakeRangeCopy(paragraphsRange)
+                         withAttributedString:[_textStorage attributedSubstringFromRange:CPMakeRangeCopy(paragraphsRange)]
+                               selectionRange:CPMakeRangeCopy(_selectionRange)];
+
+        var location = paragraphsRange.location;
+
+        // One edit for all paragraphs, so that the changes are not laid out one by one.
+        [_textStorage beginEditing];
+
+        while (location < CPMaxRange(paragraphsRange))
         {
-             [[undoManager prepareWithInvocationTarget:self]
-                 _setAlignment:[style alignment]];
+            var paragraphRange = [_textStorage _paragraphRangeForIndex:location],
+                oldStyle = [_textStorage attribute:CPParagraphStyleAttributeName atIndex:location effectiveRange:nil];
+
+            [_textStorage addAttribute:CPParagraphStyleAttributeName value:[self _paragraphStyle:oldStyle withAlignment:anAlignment] range:CPMakeRangeCopy(paragraphRange)];
+
+            location = CPMaxRange(paragraphRange);
         }
 
-        [_textStorage addAttribute:CPParagraphStyleAttributeName value:newStyle range:CPMakeRangeCopy(_selectionRange)];
-        
-        // Notify layout manager of changes
-        [_layoutManager textStorage:_textStorage 
-                             edited:0 
-                              range:CPMakeRangeCopy(_selectionRange) 
-                     changeInLength:0 
-                   invalidatedRange:CPMakeRangeCopy(_selectionRange)];
+        [_textStorage endEditing];
+
+        // Text typed next goes where the selection starts, in the first paragraph.
+        typingStyle = [_textStorage attribute:CPParagraphStyleAttributeName atIndex:paragraphsRange.location effectiveRange:nil];
     }
     else
-    {
-        // Update typing attributes for next character
-        [_typingAttributes setObject:newStyle forKey:CPParagraphStyleAttributeName];
-        [[CPNotificationCenter defaultCenter] postNotificationName:CPTextViewDidChangeTypingAttributesNotification object:self];
-    }
+        // An empty last paragraph has no characters that could hold its style.
+        typingStyle = [self _paragraphStyle:[_typingAttributes objectForKey:CPParagraphStyleAttributeName] withAlignment:anAlignment];
+
+    [_typingAttributes setObject:typingStyle forKey:CPParagraphStyleAttributeName];
+    [[CPNotificationCenter defaultCenter] postNotificationName:CPTextViewDidChangeTypingAttributesNotification object:self];
+
+    if (paragraphsRange.length)
+        [self _endCharacterAttributeChangeInRange:paragraphsRange];
+}
+
+/* @ignore
+    Returns a copy of aParagraphStyle, or of the default style for \c nil, with anAlignment.
+*/
+- (CPParagraphStyle)_paragraphStyle:(CPParagraphStyle)aParagraphStyle withAlignment:(CPTextAlignment)anAlignment
+{
+    var paragraphStyle = [(aParagraphStyle || [CPParagraphStyle defaultParagraphStyle]) mutableCopy];
+
+    [paragraphStyle setAlignment:anAlignment];
+
+    return paragraphStyle;
 }
 
 - (void)underline:(id)sender
@@ -3690,13 +3730,19 @@ var _CPTextViewRulerImageNameForTab = function(aTab)
 }
 
 /* @ignore
-    Returns the range that ruler changes apply to: the selection, or the paragraph at the
-    insertion point.
+    Returns the range that ruler changes apply to: the whole paragraphs that the selection
+    touches, or the paragraph at the insertion point.
+
+    2026-12-23: Problem: with part of a paragraph selected, a change on the ruler could seem to do
+    nothing. Cause: only the selected characters took the new paragraph style.
 */
 - (CPRange)_rulerTargetRange
 {
-    if (_selectionRange.length > 0 || ![_textStorage length])
+    if (![_textStorage length])
         return CPMakeRangeCopy(_selectionRange);
+
+    if (_selectionRange.length > 0)
+        return [self _textListParagraphsRangeForRange:_selectionRange];
 
     return [self selectionRangeForProposedRange:CPMakeRange(_selectionRange.location, 0) granularity:CPSelectByParagraph];
 }

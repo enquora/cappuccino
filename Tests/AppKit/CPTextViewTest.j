@@ -440,6 +440,218 @@
     [self assertActions:actions areEnabled:NO];
 }
 
+// MARK: - Alignment of paragraphs
+
+/*
+    Three paragraphs: characters 0 to 3, 4 to 7 and 8 to 10. The first two end with a line break.
+*/
+- (void)setThreeParagraphs
+{
+    [textView setRichText:YES];
+    [textView setString:@"One\nTwo\nSix"];
+}
+
+/*
+    Returns one letter for each character of the text: "c" if it is centered, otherwise "-".
+*/
+- (CPString)centeredCharacters
+{
+    var storage = [textView textStorage],
+        result = @"";
+
+    for (var i = 0; i < [storage length]; i++)
+        result += [[storage attribute:CPParagraphStyleAttributeName atIndex:i effectiveRange:nil] alignment] === CPCenterTextAlignment ? @"c" : @"-";
+
+    return result;
+}
+
+- (void)testAligningPartOfAParagraphAlignsTheWholeParagraph
+{
+    [self setThreeParagraphs];
+    [textView setSelectedRange:CPMakeRange(5, 1)];
+    [textView alignCenter:nil];
+
+    [self assert:@"----cccc---" equals:[self centeredCharacters]];
+}
+
+- (void)testAligningAtAnInsertionPointAlignsItsParagraph
+{
+    [self setThreeParagraphs];
+    [textView setSelectedRange:CPMakeRange(5, 0)];
+    [textView alignCenter:nil];
+
+    [self assert:@"----cccc---" equals:[self centeredCharacters]];
+
+    [textView setSelectedRange:CPMakeRange(11, 0)];
+    [textView alignCenter:nil];
+
+    [self assert:@"----ccccccc" equals:[self centeredCharacters] message:@"at the end of the text"];
+}
+
+- (void)testAligningAlignsEveryParagraphThatTheSelectionTouches
+{
+    [self setThreeParagraphs];
+    [textView setSelectedRange:CPMakeRange(2, 4)];
+    [textView alignCenter:nil];
+
+    [self assert:@"cccccccc---" equals:[self centeredCharacters]];
+}
+
+- (void)testAligningLeavesTheParagraphAfterTheSelection
+{
+    [self setThreeParagraphs];
+    [textView setSelectedRange:CPMakeRange(0, 4)];
+    [textView alignCenter:nil];
+
+    [self assert:@"cccc-------" equals:[self centeredCharacters]];
+}
+
+- (void)testAligningKeepsTheRestOfEachParagraphsStyle
+{
+    [self setThreeParagraphs];
+
+    var storage = [textView textStorage],
+        firstStyle = [[CPParagraphStyle defaultParagraphStyle] mutableCopy],
+        secondStyle = [[CPParagraphStyle defaultParagraphStyle] mutableCopy];
+
+    [firstStyle setHeadIndent:10.0];
+    [secondStyle setHeadIndent:20.0];
+    [storage addAttribute:CPParagraphStyleAttributeName value:firstStyle range:CPMakeRange(0, 4)];
+    [storage addAttribute:CPParagraphStyleAttributeName value:secondStyle range:CPMakeRange(4, 4)];
+
+    [textView setSelectedRange:CPMakeRange(2, 4)];
+    [textView alignCenter:nil];
+
+    [self assert:@"cccccccc---" equals:[self centeredCharacters]];
+    [self assert:10.0 equals:[[storage attribute:CPParagraphStyleAttributeName atIndex:0 effectiveRange:nil] headIndent]];
+    [self assert:20.0 equals:[[storage attribute:CPParagraphStyleAttributeName atIndex:4 effectiveRange:nil] headIndent]];
+}
+
+- (void)testTextTypedAfterAligningHasTheAlignmentOfItsParagraph
+{
+    [self setThreeParagraphs];
+    [textView setSelectedRange:CPMakeRange(5, 0)];
+    [textView alignCenter:nil];
+    [textView insertText:@"x"];
+
+    [self assert:@"----ccccc---" equals:[self centeredCharacters]];
+}
+
+/*
+    This test is the text view's delegate and returns the typing attributes that it is given. They
+    must be a copy: a change to them is for the text typed next, not for the text that has them.
+*/
+- (void)testChangingTheTypingAttributesLeavesTheTextUnchanged
+{
+    [self setThreeParagraphs];
+    [textView setSelectedRange:CPMakeRange(5, 0)];
+    [textView superscript:nil];
+
+    [self assert:1 equals:[[textView typingAttributes] objectForKey:CPSuperscriptAttributeName]];
+    [self assertTrue:([[textView textStorage] attribute:CPSuperscriptAttributeName atIndex:5 effectiveRange:nil] == nil)];
+}
+
+/*
+    Without characters in the last paragraph, the alignment waits for the text typed there.
+*/
+- (void)testAligningAnEmptyLastParagraphAlignsTheTextTypedInIt
+{
+    [textView setRichText:YES];
+    [textView setString:@"One\n"];
+    [textView setSelectedRange:CPMakeRange(4, 0)];
+    [textView alignCenter:nil];
+
+    [self assert:@"----" equals:[self centeredCharacters]];
+
+    [textView insertText:@"x"];
+
+    [self assert:@"----c" equals:[self centeredCharacters]];
+}
+
+- (void)testUndoOfAnAlignmentRestoresTheParagraphsThatWereAligned
+{
+    var undoManager = [theWindow undoManager];
+
+    [self setThreeParagraphs];
+    [undoManager removeAllActions];
+
+    [textView setSelectedRange:CPMakeRange(5, 1)];
+    [textView alignCenter:nil];
+    [textView setSelectedRange:CPMakeRange(0, 3)];
+    [undoManager undo];
+
+    [self assert:@"-----------" equals:[self centeredCharacters] message:@"after Undo"];
+    [self assertTrue:CPEqualRanges(CPMakeRange(5, 1), [textView selectedRange]) message:@"Undo selects the text again"];
+
+    [undoManager redo];
+
+    [self assert:@"----cccc---" equals:[self centeredCharacters] message:@"after Redo"];
+}
+
+- (void)testUndoOfAnAlignmentRestoresTheOnlyParagraph
+{
+    var undoManager = [theWindow undoManager];
+
+    [textView setRichText:YES];
+    [undoManager removeAllActions];
+
+    [textView setSelectedRange:CPMakeRange(3, 6)];
+    [textView alignCenter:nil];
+    [self assert:@"cccccccccccccccccc" equals:[self centeredCharacters]];
+
+    [undoManager undo];
+    [self assert:@"------------------" equals:[self centeredCharacters]];
+    [self assert:stringValue equals:[textView string]];
+}
+
+/*
+    The insertion point is in the same place before and after Undo, so the selection does not
+    change. The text typed next must still have the restored alignment.
+*/
+- (void)testTextTypedAfterUndoOfAnAlignmentHasTheRestoredAlignment
+{
+    var undoManager = [theWindow undoManager];
+
+    [self setThreeParagraphs];
+    [undoManager removeAllActions];
+
+    [textView setSelectedRange:CPMakeRange(5, 0)];
+    [textView alignCenter:nil];
+    [undoManager undo];
+    [textView insertText:@"x"];
+
+    [self assert:@"------------" equals:[self centeredCharacters]];
+}
+
+- (void)testAligningAnnouncesTheChange
+{
+    [self setThreeParagraphs];
+    [textView setSelectedRange:CPMakeRange(5, 1)];
+    [delegateSpy reset];
+    [delegateSpy selector:@selector(textDidChange:) times:1];
+
+    [textView alignCenter:nil];
+
+    [delegateSpy verifyThatAllExpectationsHaveBeenMet];
+}
+
+/*
+    The ruler changes the style of paragraphs too. Paste Ruler takes the same way as a marker
+    that the user drags.
+*/
+- (void)testPasteRulerChangesTheWholeParagraphOfAPartialSelection
+{
+    [self setThreeParagraphs];
+    [textView setSelectedRange:CPMakeRange(0, 0)];
+    [textView alignCenter:nil];
+    [textView copyRuler:nil];
+
+    [textView setSelectedRange:CPMakeRange(5, 1)];
+    [textView pasteRuler:nil];
+
+    [self assert:@"cccccccc---" equals:[self centeredCharacters]];
+}
+
 // MARK: - Context menu
 
 - (CPArray)titlesOfEnabledItemsInMenu:(CPMenu)aMenu
