@@ -90,6 +90,44 @@
     [self assert:CPOffState equals:[aSwitch state]];
 }
 
+- (void)testAValueOfYESIsOnAndReadsAsOne
+{
+    [aSwitch setObjectValue:YES];
+
+    [self assert:CPOnState equals:[aSwitch state]];
+    [self assertTrue:[aSwitch hasThemeState:CPThemeStateSelected]];
+    [self assert:1 equals:[aSwitch integerValue]];
+    [self assert:1 equals:[aSwitch intValue]];
+    [self assert:1 equals:[aSwitch doubleValue]];
+    [self assert:1 equals:[aSwitch floatValue]];
+
+    [aSwitch setObjectValue:NO];
+
+    [self assert:CPOffState equals:[aSwitch state]];
+    [self assertFalse:[aSwitch hasThemeState:CPThemeStateSelected]];
+    [self assert:0 equals:[aSwitch integerValue]];
+    [self assert:0 equals:[aSwitch intValue]];
+    [self assert:0 equals:[aSwitch doubleValue]];
+    [self assert:0 equals:[aSwitch floatValue]];
+}
+
+- (void)testASwitchBoundToABooleanPropertyFollowsAndSetsIt
+{
+    [target setAllowed:YES];
+    [aSwitch bind:CPValueBinding toObject:target withKeyPath:@"allowed" options:nil];
+    [self assert:CPOnState equals:[aSwitch state]];
+
+    [target setAllowed:NO];
+    [self assert:CPOffState equals:[aSwitch state]];
+
+    [target setAllowed:YES];
+    [self assert:CPOnState equals:[aSwitch state]];
+
+    [aSwitch performClick:nil];
+    [self assert:CPOffState equals:[aSwitch state]];
+    [self assert:CPOffState equals:[target allowed]];
+}
+
 - (void)testAnOnSwitchIsSelectedInItsTheme
 {
     [aSwitch setState:CPOnState];
@@ -212,11 +250,13 @@
 @end
 
 /*
-    A target that counts its actions.
+    A target that counts its actions, with a Boolean property for a switch to
+    be bound to.
 */
 @implementation _CPSwitchTestTarget : CPObject
 {
-    int _actions;
+    int     _actions;
+    BOOL    _allowed    @accessors(property=allowed);
 }
 
 - (int)actions

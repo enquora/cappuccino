@@ -27,8 +27,10 @@
 @import <AppKit/AppKit.j>
 
 @import "HelpViewController.j"
+@import "ListExample.j"
 @import "LoremIpsum.j"
 @import "TableExample.j"
+@import "ToolbarSwitch.j"
 
 
 /*
@@ -41,6 +43,11 @@
 */
 var DocumentWindowMinimumWidth  = 360.0,
     DocumentWindowMinimumHeight = 240.0;
+
+/*
+    The identifier of the toolbar item that holds the Editing switch.
+*/
+var DocumentWindowEditingItemIdentifier = @"EditingItem";
 
 
 /*
@@ -58,10 +65,11 @@ function compareZoomLevels(aLevel, anotherLevel)
     delegate. windowDidLoad assigns it again, so the delegate is set even if
     the connection is missing from the xib.
 
-    The controller is also the text view's delegate (CPTextViewDelegate),
-    but the protocol list names only CPWindowDelegate. The parser rejects a
-    comma in the protocol list of an implementation. A protocol list is a
-    declaration, so leaving one out changes no behaviour.
+    The controller is also the delegate of the text view (CPTextViewDelegate)
+    and of the toolbar (CPToolbarDelegate), but the protocol list names only
+    CPWindowDelegate. The parser rejects a comma in the protocol list of an
+    implementation. A protocol list is a declaration, so leaving one out
+    changes no behaviour.
 */
 @implementation DocumentWindowController : CPWindowController <CPWindowDelegate>
 {
@@ -75,11 +83,23 @@ function compareZoomLevels(aLevel, anotherLevel)
         The help popover of this window. It is made on first use and kept.
     */
     CPPopover           _helpPopover;
+
+    /*
+        Whether the user may change the document's text. The text view and the
+        Editing switch in the toolbar are both bound to this property, so a
+        change to it reaches both.
+    */
+    BOOL                _allowsEditing @accessors(property=allowsEditing);
 }
 
 - (id)init
 {
-    return [self initWithWindowCibName:@"DocumentWindow"];
+    self = [self initWithWindowCibName:@"DocumentWindow"];
+
+    if (self)
+        _allowsEditing = YES;
+
+    return self;
 }
 
 - (void)windowDidLoad
@@ -111,19 +131,94 @@ function compareZoomLevels(aLevel, anotherLevel)
         textView:menu:forEvent:atIndex: below.
     */
     [textView setDelegate:self];
+
+    /*
+        Let the allowsEditing property decide whether the text can be edited.
+        A binding observes the property and sends setEditable: to the text
+        view each time it changes.
+    */
+    [textView bind:CPEditableBinding toObject:self withKeyPath:@"allowsEditing" options:nil];
+
+    /*
+        Make this controller the toolbar's delegate, so that it can add the
+        Editing switch. See toolbar:itemForItemIdentifier:... below.
+    */
+    [[[self window] toolbar] setDelegate:self];
+}
+
+/*!
+    Returns the items that this controller adds to the toolbar by default.
+
+    The toolbar has two sources of items. Colors, Fonts and Print come from
+    DocumentWindow.xib. The Editing switch comes from this delegate, because
+    nib2cib cannot convert a switch yet. The toolbar shows the delegate's
+    items first.
+
+    A space sets the switch apart from Colors and Fonts, because it is a
+    setting of the document, not a tool. Cocoa also has a separator item,
+    but macOS has ignored it since version 10.7. A space replaces it.
+*/
+- (CPArray)toolbarDefaultItemIdentifiers:(CPToolbar)aToolbar
+{
+    return [DocumentWindowEditingItemIdentifier, CPToolbarSpaceItemIdentifier];
+}
+
+/*!
+    Returns the items that this controller adds to those the user may choose
+    from when customizing the toolbar.
+*/
+- (CPArray)toolbarAllowedItemIdentifiers:(CPToolbar)aToolbar
+{
+    return [DocumentWindowEditingItemIdentifier];
+}
+
+/*!
+    Returns the toolbar item with the Editing switch. The switch is on while
+    the document can be edited, and off while it is read-only.
+
+    The switch needs no action. Its value is bound to the allowsEditing
+    property, and a binding works in both directions: a press on the switch
+    sets the property, and a change of the property from Format > Prevent
+    Editing moves the switch.
+
+    The toolbar can ask for the item more than once, for example for the
+    customization palette. Every call makes a new item with a switch of its
+    own. All of them show the same property.
+*/
+- (CPToolbarItem)toolbar:(CPToolbar)aToolbar itemForItemIdentifier:(CPString)anItemIdentifier willBeInsertedIntoToolbar:(BOOL)willBeInserted
+{
+    if (anItemIdentifier !== DocumentWindowEditingItemIdentifier)
+        return nil;
+
+    var item = [[CPToolbarItem alloc] initWithItemIdentifier:anItemIdentifier],
+        editingSwitch = [[ToolbarSwitch alloc] initWithFrame:CGRectMakeZero()];
+
+    [editingSwitch sizeToFit];
+    [editingSwitch bind:CPValueBinding toObject:self withKeyPath:@"allowsEditing" options:nil];
+
+    var size = [editingSwitch frameSize];
+
+    [item setLabel:@"Editing"];
+    [item setPaletteLabel:@"Editing"];
+    [item setToolTip:@"On allows changes to this document. Off makes it read-only."];
+    [item setView:editingSwitch];
+    [item setMinSize:size];
+    [item setMaxSize:size];
+
+    return item;
 }
 
 /*!
     Inserts the placeholder text from LoremIpsum at the text view's selection,
     replacing any selected text.
 
-    The Edit menu item in MainMenu.xib sends this action to First Responder.
-    The menu does not know about any document. AppKit passes the action along
-    the responder chain of the key window, then of the main window: the text
-    view, its superviews, the window, and then this controller, which is the
-    window's next responder. So the text goes into the active document's
-    window, and AppKit disables the menu item when no document window is
-    active.
+    Edit > Insert > Lorem Ipsum in MainMenu.xib sends this action to First
+    Responder. The menu does not know about any document. AppKit passes the
+    action along the responder chain of the key window, then of the main
+    window: the text view, its superviews, the window, and then this
+    controller, which is the window's next responder. So the text goes into
+    the active document's window, and AppKit disables the menu item when no
+    document window is active.
 
     insertText: changes the text the same way typing does. It registers the
     change with the document's undo manager, so Edit > Undo removes the
@@ -135,12 +230,49 @@ function compareZoomLevels(aLevel, anotherLevel)
 }
 
 /*!
+    Inserts a sample list from ListExample at the text view's selection,
+    replacing any selected text.
+
+    Bulleted List, Numbered List and Nested List in Edit > Insert all send
+    this action. The tag of the menu item selects the list, as the tags in
+    Format > List select a style.
+
+    The list takes the font and the colour that typing at the selection would
+    use. Until the document has typing attributes of its own, these are the
+    text view's font and colour.
+
+    A list item is a whole paragraph. If the selection does not start at the
+    start of a paragraph, a newline goes in first, so that the first item
+    does not join the text before it. The text and the newline go in with one
+    insertText:, so one Edit > Undo removes both.
+*/
+- (@action)insertListExample:(id)aSender
+{
+    var typingAttributes = [textView typingAttributes],
+        font = [typingAttributes objectForKey:CPFontAttributeName] || [textView font],
+        color = [typingAttributes objectForKey:CPForegroundColorAttributeName] || [textView textColor],
+        list = [ListExample attributedStringForStyle:[aSender tag] font:font color:color],
+        start = [textView selectedRange].location;
+
+    if (start > 0 && [[textView string] characterAtIndex:start - 1] !== "\n")
+    {
+        var attributes = [CPDictionary dictionaryWithObjectsAndKeys:font, CPFontAttributeName, color, CPForegroundColorAttributeName],
+            text = [[CPMutableAttributedString alloc] initWithString:@"\n" attributes:attributes];
+
+        [text appendAttributedString:list];
+        list = text;
+    }
+
+    [textView insertText:list];
+}
+
+/*!
     Inserts the sample document from TableExample at the text view's
     selection, replacing any selected text. The sample contains a table.
 
-    Like Insert Lorem Ipsum, the Edit menu item sends this action to First
-    Responder, and the responder chain delivers it to the controller of the
-    active document's window.
+    Edit > Insert > Table sends this action to First Responder, and the
+    responder chain delivers it to the controller of the active document's
+    window, as it does insertLoremIpsum:.
 
     The sample is an attributed string, so insertText: keeps its fonts and
     its table, but only in a rich text view. A plain text view would keep
@@ -159,7 +291,7 @@ function compareZoomLevels(aLevel, anotherLevel)
     First Responder, with the key equivalent Command-?. The Help item of the
     text view's context menu sends the same action. The responder chain
     delivers it to the controller of the active document's window, as it
-    does Insert Lorem Ipsum.
+    does insertLoremIpsum:.
 
     In Cocoa, NSApplication also implements showHelp:, and opens the
     application's help book. CPApplication does not yet implement it. So
@@ -383,7 +515,7 @@ function compareZoomLevels(aLevel, anotherLevel)
     menu item exists so that both settings can be tried while the app runs.
     It will move to a Settings window.
 
-    Like Insert Lorem Ipsum, the menu item sends its action to First
+    As with insertLoremIpsum:, the menu item sends its action to First
     Responder, and the responder chain delivers it to the controller of the
     active document's window. Neither the text view nor the window responds
     to toggleAllowsUndo:, so the action passes them by.
@@ -406,13 +538,32 @@ function compareZoomLevels(aLevel, anotherLevel)
 }
 
 /*!
+    Makes this document read-only, or lets the user edit it again.
+
+    Format > Prevent Editing sends this action to First Responder. As in
+    TextEdit, the item reads Allow Editing while the document is read-only.
+    See validateMenuItem: below.
+
+    The method only changes the property. The bindings set up in windowDidLoad
+    and in the toolbar item pass the change on to the text view and to the
+    Editing switch.
+*/
+- (@action)toggleAllowsEditing:(id)aSender
+{
+    [self setAllowsEditing:![self allowsEditing]];
+}
+
+/*!
     Validates the menu items whose actions this controller handles.
 
     AppKit calls this method before it shows a menu, for each item whose
     action reaches this controller through the responder chain. For Allow
     Undo, it sets the item's check mark from the active document's text
-    view, so the mark follows the document whose window is in front. For the
-    zoom commands, it checks the current zoom level and disables commands
+    view, so the mark follows the document whose window is in front. The title
+    of Prevent Editing follows that document in the same way. The commands
+    that insert sample content are disabled while the document is read-only.
+    The text view itself validates Edit > Insert > Image…. For the zoom
+    commands, this method checks the current zoom level and disables commands
     that would not change the magnification. Every other item is enabled.
 */
 - (BOOL)validateMenuItem:(CPMenuItem)aMenuItem
@@ -422,6 +573,12 @@ function compareZoomLevels(aLevel, anotherLevel)
 
     if (action === @selector(toggleAllowsUndo:))
         [aMenuItem setState:[textView allowsUndo] ? CPOnState : CPOffState];
+
+    if (action === @selector(toggleAllowsEditing:))
+        [aMenuItem setTitle:[self allowsEditing] ? @"Prevent Editing" : @"Allow Editing"];
+
+    if (action === @selector(insertLoremIpsum:) || action === @selector(insertListExample:) || action === @selector(insertTableExample:))
+        return [textView isEditable];
 
     /*
         The zoom level that matches the current magnification is checked.

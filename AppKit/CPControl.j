@@ -610,7 +610,7 @@ var CPControlLastValidationFailureEvent     = nil,
 */
 - (float)floatValue
 {
-    var floatValue = parseFloat(_value, 10);
+    var floatValue = parseFloat(_CPControlNumberFromValue(_value));
     return isNaN(floatValue) ? 0.0 : floatValue;
 }
 
@@ -627,7 +627,7 @@ var CPControlLastValidationFailureEvent     = nil,
 */
 - (double)doubleValue
 {
-    var doubleValue = parseFloat(_value, 10);
+    var doubleValue = parseFloat(_CPControlNumberFromValue(_value));
     return isNaN(doubleValue) ? 0.0 : doubleValue;
 }
 
@@ -644,7 +644,7 @@ var CPControlLastValidationFailureEvent     = nil,
 */
 - (int)intValue
 {
-    var intValue = parseInt(_value, 10);
+    var intValue = parseInt(_CPControlNumberFromValue(_value), 10);
     return isNaN(intValue) ? 0.0 : intValue;
 }
 
@@ -661,7 +661,7 @@ var CPControlLastValidationFailureEvent     = nil,
 */
 - (int)integerValue
 {
-    var intValue = parseInt(_value, 10);
+    var intValue = parseInt(_CPControlNumberFromValue(_value), 10);
     return isNaN(intValue) ? 0.0 : intValue;
 }
 
@@ -1521,6 +1521,20 @@ var _CPControlSizeIdentifiers               = [],
 _CPControlSizeIdentifiers[CPRegularControlSize] = "Regular";
 _CPControlSizeIdentifiers[CPSmallControlSize]   = "Small";
 _CPControlSizeIdentifiers[CPMiniControlSize]    = "Mini";
+
+/*
+    Returns the form of a control's value from which its number is read: 1 for
+    YES, and any other value as it is.
+
+    2026-12-23: The numeric values of a control whose value is YES are 1, as
+    NSNumber gives them in canonical AppKit. JavaScript's parseInt and
+    parseFloat do not read a Boolean, so they were 0. A switch bound to a
+    property that was YES therefore stood at off.
+*/
+function _CPControlNumberFromValue(aValue)
+{
+    return aValue === true ? 1 : aValue;
+}
 
 function _CPControlIdentifierForControlSize(aControlSize)
 {

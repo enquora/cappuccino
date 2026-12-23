@@ -137,23 +137,48 @@
                                     <action selector="selectAll:" target="-1" id="232"/>
                                 </connections>
                             </menuItem>
-                            <menuItem title="Insert Lorem Ipsum" id="FbT-zG-li9">
+                            <menuItem title="Insert" id="iN5-rT-m1u">
                                 <modifierMask key="keyEquivalentModifierMask"/>
-                                <connections>
-                                    <action selector="insertLoremIpsum:" target="-1" id="KPb-XT-4QY"/>
-                                </connections>
-                            </menuItem>
-                            <menuItem title="Insert Table Example" id="z4w-XM-UpE">
-                                <modifierMask key="keyEquivalentModifierMask"/>
-                                <connections>
-                                    <action selector="insertTableExample:" target="-1" id="Zlf-O9-Ry2"/>
-                                </connections>
-                            </menuItem>
-                            <menuItem title="Insert Image…" id="Ew2-J6-C29">
-                                <modifierMask key="keyEquivalentModifierMask"/>
-                                <connections>
-                                    <action selector="insertImage:" target="-1" id="DCs-g8-Xuw"/>
-                                </connections>
+                                <menu key="submenu" title="Insert" id="iN5-rT-s2b">
+                                    <items>
+                                        <menuItem title="Lorem Ipsum" id="FbT-zG-li9">
+                                            <modifierMask key="keyEquivalentModifierMask"/>
+                                            <connections>
+                                                <action selector="insertLoremIpsum:" target="-1" id="KPb-XT-4QY"/>
+                                            </connections>
+                                        </menuItem>
+                                        <menuItem title="Bulleted List" tag="1" id="bL7-sT-i3m">
+                                            <modifierMask key="keyEquivalentModifierMask"/>
+                                            <connections>
+                                                <action selector="insertListExample:" target="-1" id="bL7-sT-a4c"/>
+                                            </connections>
+                                        </menuItem>
+                                        <menuItem title="Numbered List" tag="2" id="nL8-sT-i5m">
+                                            <modifierMask key="keyEquivalentModifierMask"/>
+                                            <connections>
+                                                <action selector="insertListExample:" target="-1" id="nL8-sT-a6c"/>
+                                            </connections>
+                                        </menuItem>
+                                        <menuItem title="Nested List" tag="3" id="xL9-sT-i7m">
+                                            <modifierMask key="keyEquivalentModifierMask"/>
+                                            <connections>
+                                                <action selector="insertListExample:" target="-1" id="xL9-sT-a8c"/>
+                                            </connections>
+                                        </menuItem>
+                                        <menuItem title="Table" id="z4w-XM-UpE">
+                                            <modifierMask key="keyEquivalentModifierMask"/>
+                                            <connections>
+                                                <action selector="insertTableExample:" target="-1" id="Zlf-O9-Ry2"/>
+                                            </connections>
+                                        </menuItem>
+                                        <menuItem title="Image…" id="Ew2-J6-C29">
+                                            <modifierMask key="keyEquivalentModifierMask"/>
+                                            <connections>
+                                                <action selector="insertImage:" target="-1" id="DCs-g8-Xuw"/>
+                                            </connections>
+                                        </menuItem>
+                                    </items>
+                                </menu>
                             </menuItem>
                             <menuItem isSeparatorItem="YES" id="214">
                                 <modifierMask key="keyEquivalentModifierMask" command="YES"/>
@@ -506,6 +531,15 @@
                                 </menu>
                             </menuItem>
                             <menuItem isSeparatorItem="YES" id="c67-9o-y2K">
+                                <modifierMask key="keyEquivalentModifierMask" command="YES"/>
+                            </menuItem>
+                            <menuItem title="Prevent Editing" id="pE4-dT-i9m">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="toggleAllowsEditing:" target="-1" id="pE4-dT-a0c"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem isSeparatorItem="YES" id="pE4-dT-s1p">
                                 <modifierMask key="keyEquivalentModifierMask" command="YES"/>
                             </menuItem>
                             <menuItem title="List" id="Rex-O9-TeZ">
