@@ -1161,9 +1161,16 @@ var _CPMenuBarVisible               = NO,
                     _CPDOMEventStop(anEvent._DOMEvent);
                 }
             }
-            else
+            else if (CPDOMAvailable && anEvent._DOMEvent && ![self _browserHandlesKeyOfDisabledItem:item event:anEvent])
             {
-                //beep?
+                /*
+                    2026-12-23: Problem: the key of a disabled item still reached the browser.
+                    Command-X in read-only text copied it, for example. Cause: the browser's
+                    event was stopped only for an enabled item. In canonical AppKit the menu
+                    handles the key either way, and sends the action only if the item is
+                    enabled. See the comment on -performKeyEquivalent: in NSMenu.h.
+                */
+                _CPDOMEventStop(anEvent._DOMEvent);
             }
 
             return YES;
@@ -1180,6 +1187,28 @@ var _CPMenuBarVisible               = NO,
    }
 
    return NO;
+}
+
+/*
+    Returns YES if the browser is to act on the key of a disabled item.
+
+    2026-12-23: This applies only to Undo and Redo in the <input> or <textarea>
+    of a text field. The browser keeps the undo history of such an element, and
+    a page cannot read it. The window's undo manager does not know of it either,
+    so the items are disabled while there is typing to undo. This is no longer
+    needed when CPTextView is the field editor and registers the changes itself.
+*/
+- (BOOL)_browserHandlesKeyOfDisabledItem:(CPMenuItem)anItem event:(CPEvent)anEvent
+{
+    var action = [anItem action];
+
+    if (action !== @selector(undo:) && action !== @selector(redo:))
+        return NO;
+
+    var element = anEvent._DOMEvent.target,
+        nodeName = element && element.nodeName;
+
+    return nodeName === "INPUT" || nodeName === "TEXTAREA";
 }
 
 // Simulating Mouse Clicks

@@ -211,6 +211,85 @@
     [self assertTrue:saveDocumentAsWasCalled message:"saveDocumentAsWasCalled"];
 }
 
+/*
+    Presses the key of a disabled item with anAction while an element named
+    aNodeName has the browser's focus. Returns YES if the browser was kept from
+    acting on the key.
+
+    The suite runs without a DOM, so the function that stops a browser event
+    does not exist here. The test puts one in its place that records the event.
+*/
+- (BOOL)_browserIsStoppedByTheKeyOfADisabledItemWithAction:(SEL)anAction inElementNamed:(CPString)aNodeName
+{
+    var commands = [[CPMenu alloc] initWithTitle:@"Commands"],
+        item = [commands addItemWithTitle:@"Command" action:anAction keyEquivalent:@"k"],
+        press = [CPEvent keyEventWithType:CPKeyDown location:CGPointMakeZero() modifierFlags:CPPlatformActionKeyMask
+            timestamp:0 windowNumber:0 context:nil
+            characters:@"k" charactersIgnoringModifiers:@"k" isARepeat:NO keyCode:0 isActionKey:NO],
+        savedDOMAvailable = CPDOMAvailable,
+        stoppedEvent = nil,
+        isHandled = NO;
+
+    [commands setAutoenablesItems:NO];
+    [item setEnabled:NO];
+
+    press._DOMEvent = { target: { nodeName: aNodeName } };
+
+    CPDOMAvailable = YES;
+    global._CPDOMEventStop = function(aDOMEvent)
+    {
+        stoppedEvent = aDOMEvent;
+    };
+
+    try
+    {
+        isHandled = [commands performKeyEquivalent:press];
+    }
+    finally
+    {
+        CPDOMAvailable = savedDOMAvailable;
+        delete global._CPDOMEventStop;
+    }
+
+    [self assertTrue:isHandled message:@"the menu handles the key of a disabled item"];
+
+    return stoppedEvent === press._DOMEvent;
+}
+
+/*
+    A disabled command does nothing, also from the keyboard. The browser must
+    not run a command of its own for the key, nor cut, copy or paste.
+*/
+- (void)testTheKeyOfADisabledItemDoesNotReachTheBrowser
+{
+    var actions = [@selector(openDocument:), @selector(cut:), @selector(copy:), @selector(paste:)],
+        nodeNames = [@"DIV", @"INPUT", @"TEXTAREA"];
+
+    for (var i = 0; i < actions.length; i++)
+        for (var j = 0; j < nodeNames.length; j++)
+            [self assertTrue:[self _browserIsStoppedByTheKeyOfADisabledItemWithAction:actions[i] inElementNamed:nodeNames[j]]
+                     message:CPStringFromSelector(actions[i]) + @" in " + nodeNames[j]];
+}
+
+/*
+    The browser keeps the undo history of a text field's own element. The
+    window's undo manager does not know it, so Undo is disabled while the
+    browser has something to undo. Elsewhere the key is stopped as any other.
+*/
+- (void)testTheKeysOfDisabledUndoAndRedoReachTheBrowserOnlyInAFieldsElement
+{
+    var actions = [@selector(undo:), @selector(redo:)];
+
+    for (var i = 0; i < actions.length; i++)
+    {
+        var name = CPStringFromSelector(actions[i]);
+
+        [self assertFalse:[self _browserIsStoppedByTheKeyOfADisabledItemWithAction:actions[i] inElementNamed:@"INPUT"] message:name + @" in INPUT"];
+        [self assertFalse:[self _browserIsStoppedByTheKeyOfADisabledItemWithAction:actions[i] inElementNamed:@"TEXTAREA"] message:name + @" in TEXTAREA"];
+        [self assertTrue:[self _browserIsStoppedByTheKeyOfADisabledItemWithAction:actions[i] inElementNamed:@"DIV"] message:name + @" in DIV"];
+    }
+}
+
 - (void)escape:(id)sender
 {
     escapeWasCalled = YES;
