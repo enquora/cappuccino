@@ -407,6 +407,60 @@ var sharedObject = [CPObject new];
     [self assert:@"one 2 2 end A{0, 5} B{5, 2} C{7, 4}" equals:[self descriptionOfString:string]];
 }
 
+/*
+    Returns the number of replacements and the text after them.
+*/
+- (CPString)resultOfReplacing:(CPString)aTarget withString:(CPString)aReplacement options:(int)options range:(CPRange)aRange inText:(CPString)aText
+{
+    var string = [[_CPAttributedStringTestLimitedString alloc] initWithString:aText],
+        count = [string replaceOccurrencesOfString:aTarget withString:aReplacement options:options range:aRange];
+
+    return count + " " + [string string];
+}
+
+- (void)testReplacingOccurrencesDoesNotSearchTheNewText
+{
+    [self assert:@"2 cats cats" equals:[self resultOfReplacing:@"cat" withString:@"cats" options:0 range:nil inText:@"cat cat"]];
+    [self assert:@"2 bobcat bobcat" equals:[self resultOfReplacing:@"cat" withString:@"bobcat" options:0 range:nil inText:@"cat cat"]];
+    [self assert:@"2 cat cat" equals:[self resultOfReplacing:@"cat" withString:@"cat" options:0 range:nil inText:@"cat cat"] message:@"the same text"];
+    [self assert:@"2 CATS CATS" equals:[self resultOfReplacing:@"cat" withString:@"CATS" options:CPCaseInsensitiveSearch range:nil inText:@"Cat cat"] message:@"any case"];
+
+    // A replacement can bring the characters of the target together. They are not an occurrence.
+    [self assert:@"1 ab" equals:[self resultOfReplacing:@"ab" withString:@"" options:0 range:nil inText:@"aabb"]];
+
+    [self assert:@"0 cat" equals:[self resultOfReplacing:@"" withString:@"x" options:0 range:nil inText:@"cat"] message:@"no target"];
+}
+
+- (void)testReplacingOccurrencesStaysInTheRange
+{
+    var range = CPMakeRange(0, 7);
+
+    [self assert:@"2 cats cats cat" equals:[self resultOfReplacing:@"cat" withString:@"cats" options:0 range:range inText:@"cat cat cat"]];
+    [self assert:@"{0, 7}" equals:CPStringFromRange(range) message:@"the range that was passed"];
+
+    [self assert:@"1 cats cat cat" equals:[self resultOfReplacing:@"cat" withString:@"cats" options:0 range:CPMakeRange(0, 6) inText:@"cat cat cat"]];
+    [self assert:@"2 c c cat" equals:[self resultOfReplacing:@"cat" withString:@"c" options:0 range:range inText:@"cat cat cat"]];
+    [self assert:@"2 cat cats cats" equals:[self resultOfReplacing:@"cat" withString:@"cats" options:CPBackwardsSearch range:CPMakeRange(3, 8) inText:@"cat cat cat"]];
+}
+
+- (void)testReplacingOccurrencesFromTheEnd
+{
+    [self assert:@"1 ba" equals:[self resultOfReplacing:@"aa" withString:@"b" options:0 range:nil inText:@"aaa"]];
+    [self assert:@"1 ab" equals:[self resultOfReplacing:@"aa" withString:@"b" options:CPBackwardsSearch range:nil inText:@"aaa"]];
+    [self assert:@"2 cats cats" equals:[self resultOfReplacing:@"cat" withString:@"cats" options:CPBackwardsSearch range:nil inText:@"cat cat"]];
+}
+
+/*
+    An anchored search finds the target only at the start of the range, or at its end when it goes
+    backwards. Occurrences that follow one another directly are all replaced.
+*/
+- (void)testReplacingAnchoredOccurrences
+{
+    [self assert:@"2 ccxab" equals:[self resultOfReplacing:@"ab" withString:@"c" options:CPAnchoredSearch range:nil inText:@"ababxab"]];
+    [self assert:@"2 abxcc" equals:[self resultOfReplacing:@"ab" withString:@"c" options:CPAnchoredSearch | CPBackwardsSearch range:nil inText:@"abxabab"]];
+    [self assert:@"0 xab" equals:[self resultOfReplacing:@"ab" withString:@"c" options:CPAnchoredSearch range:nil inText:@"xab"]];
+}
+
 //- (void)deleteCharactersInRange:(CPRange)aRange
 - (void)testDeleteCharactersInRange
 {
@@ -773,6 +827,27 @@ var sharedObject = [CPObject new];
     // Verify that the original and decoded are not incorrectly tied together.
     [original addAttribute:"color" value:[CPColor blueColor] range:CPMakeRange(0, 5)];
     [self assertFalse:[original isEqual:decoded]];
+}
+
+@end
+
+/*
+    Refuses more than ten replacements. An endless replacement then fails its test, where it would
+    otherwise stop the whole run.
+*/
+@implementation _CPAttributedStringTestLimitedString : CPMutableAttributedString
+{
+    int _numberOfReplacements;
+}
+
+- (void)replaceCharactersInRange:(CPRange)aRange withString:(CPString)aString
+{
+    _numberOfReplacements = (_numberOfReplacements || 0) + 1;
+
+    if (_numberOfReplacements > 10)
+        [CPException raise:CPInternalInconsistencyException reason:@"The replacement does not end."];
+
+    [super replaceCharactersInRange:aRange withString:aString];
 }
 
 @end

@@ -883,27 +883,45 @@ var CPAttributedStringStringKey     = "CPAttributedStringString",
 @implementation CPMutableAttributedString : CPAttributedString
 
 /*!
-    Replaces all occurrences of the target string in a given range with a replacement string. Returns the number of replacements.
- */
-
+    Replaces all occurrences of the target string in a given range with a replacement string.
+    The replacement string is not searched again, so it may contain the target string.
+    @param target the string to replace.
+    @param replacement the string to replace \c target with.
+    @param options the options of the search. With \c CPBackwardsSearch the search starts at the
+    end of the range. With \c CPAnchoredSearch only occurrences at the start of the range, or at its
+    end in a backwards search, are replaced, with those that directly adjoin them.
+    @param searchRange the range to search, or \c nil for the whole string.
+    @return the number of replacements.
+*/
 - (CPUInteger)replaceOccurrencesOfString:(CPString)target
                               withString:(CPString)replacement
                                  options:(CPStringCompareOptions)options
-                                   range:(CSRange)searchRange
+                                   range:(CPRange)searchRange
 {
-    var foundRange,
-    searchRangeDynamic = searchRange ? CPMakeRangeCopy(searchRange) : CPMakeRange(0, [_string length]),
-    searchRangeLengthOffset = [replacement length] - [target length];
+    /*
+        2026-12-23: Problem: a replacement string that contained the target string, as in "cat"
+        and "cats", was replaced without end, and the browser stopped responding. Cause: each
+        search started again at the beginning of the range, and so included the text just
+        inserted. The search now covers only the part of the range that is still to be searched.
+    */
+    var remainingRange = searchRange ? CPMakeRangeCopy(searchRange) : CPMakeRange(0, _string.length),
+        foundRange = [_string rangeOfString:target options:options range:remainingRange],
+        numberOfReplacements = 0;
 
-    for (var replacements = 0;
-         (foundRange = [_string rangeOfString:target options:options range:searchRangeDynamic]), foundRange.location != CPNotFound;
-         replacements++)
+    while (foundRange.location !== CPNotFound)
     {
+        if (options & CPBackwardsSearch)
+            remainingRange.length = foundRange.location - remainingRange.location;
+        else
+            remainingRange = CPMakeRange(foundRange.location + [replacement length], CPMaxRange(remainingRange) - CPMaxRange(foundRange));
+
         [self replaceCharactersInRange:foundRange withString:replacement];
-        searchRangeDynamic.length += searchRangeLengthOffset;
+        numberOfReplacements++;
+
+        foundRange = [_string rangeOfString:target options:options range:remainingRange];
     }
 
-    return replacements;
+    return numberOfReplacements;
 }
 
 @end
