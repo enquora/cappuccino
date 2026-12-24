@@ -192,6 +192,29 @@ _oncontextmenuhandler = function () { return false; };
 }
 
 /* @ignore
+    Puts newContainer in the place of oldContainer, and gives it the text view of oldContainer. The text
+    view goes to newContainer before oldContainer leaves, so it always has a text and keeps its selection.
+*/
+- (void)_replaceTextContainer:(CPTextContainer)oldContainer withTextContainer:(CPTextContainer)newContainer
+{
+    var textView = [oldContainer textView],
+        formerManager = [newContainer layoutManager];
+
+    // The new text container can belong to another layout manager, or stand elsewhere in this one.
+    if (formerManager)
+        [formerManager removeTextContainerAtIndex:[[formerManager textContainers] indexOfObjectIdenticalTo:newContainer]];
+
+    [self _removeAllLineFragments];
+    [_textContainers replaceObjectAtIndex:[_textContainers indexOfObjectIdenticalTo:oldContainer] withObject:newContainer];
+
+    [newContainer setLayoutManager:self];
+    [newContainer setTextView:textView];
+    [oldContainer setLayoutManager:nil];
+
+    [self _layOutAllText];
+}
+
+/* @ignore
     Gives the text storage and all text containers to aLayoutManager, which takes the place of this layout
     manager. The text storage goes first, so the text views always have a text and keep their selections.
 */
@@ -780,9 +803,25 @@ _oncontextmenuhandler = function () { return false; };
     // FIXME
 }
 
+/*!
+    Removes the lines of a text container from the text view that showed them, and fits its new text view to
+    them. The new text view shows the lines when it is drawn. A text container sends this message when its
+    text view changes.
+    @param aContainer the text container, which already has its new text view
+*/
 - (void)textContainerChangedTextView:(CPTextContainer)aContainer
 {
-    // FIXME
+    var count = _lineFragments.length;
+
+    for (var i = 0; i < count; i++)
+    {
+        if (_lineFragments[i]._textContainer === aContainer)
+            [_lineFragments[i] _removeFromDOM];
+    }
+
+    // Without lines there is nothing to fit the text view to, and it keeps its size.
+    if (count)
+        [[aContainer textView] sizeToFit];
 }
 
 - (void)_appendNewLineFragmentInTextContainer:(CPTextContainer)aTextContainer forGlyphRange:(CPRange)glyphRange
@@ -1545,8 +1584,13 @@ var _objectsInRange = function(aList, aRange)
         if (_runs[i].view && _runs[i].DOMactive)
            [_runs[i].view removeFromSuperview];
 
+        /*
+            2026-12-24: Problem: after a text container with visible text was given another text view, the
+            next change of the text raised an exception. Cause: the old text was removed from the text
+            view that the text container has now, but it was still in the one that it had before.
+        */
         if (_runs[i].elem && _runs[i].DOMactive)
-            _textContainer._textView._DOMElement.removeChild(_runs[i].elem);
+            _runs[i].elem.parentNode.removeChild(_runs[i].elem);
 
         _runs[i].elem = nil;
         _runs[i].DOMactive = NO;

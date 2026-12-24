@@ -428,6 +428,177 @@
     [self assert:2 equals:[[newManager textContainers] count]];
 }
 
+/*
+    A text container takes its lines along to another text view. The old text view shows no text afterwards.
+*/
+- (void)testTheLinesFollowTheirTextContainerToAnotherTextView
+{
+    var oldView = [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 20.0)],
+        newView = [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 20.0) textContainer:nil],
+        container = [oldView textContainer],
+        layoutManager = [oldView layoutManager],
+        textStorage = [oldView textStorage],
+        view = [[CPView alloc] initWithFrame:CGRectMake(0.0, 0.0, 20.0, 10.0)];
+
+    [textStorage appendAttributedString:[CPTextStorage attributedStringWithAttachment:view]];
+    [layoutManager drawGlyphsForGlyphRange:CPMakeRange(0, 1) atPoint:CGPointMakeZero()];
+
+    [self assert:oldView same:[view superview]];
+
+    [container setTextView:newView];
+
+    [self assertNull:[view superview]];
+    [self assertNull:[oldView textContainer]];
+    [self assertNull:[oldView textStorage]];
+    [self assert:newView same:[container textView]];
+    [self assert:layoutManager same:[newView layoutManager]];
+    [self assert:textStorage same:[newView textStorage]];
+
+    [layoutManager drawGlyphsForGlyphRange:CPMakeRange(0, 1) atPoint:CGPointMakeZero()];
+
+    [self assert:newView same:[view superview]];
+}
+
+/*
+    In a browser, a page element shows the letters of a line. Here an object stands in for the element, and
+    another one for the element of the text view that contains it.
+*/
+- (void)testTheLettersLeaveTheTextViewThatShowsThem
+{
+    var textView = [self textViewShowing:[self textStorageWithString:@"one"]],
+        layoutManager = [textView layoutManager],
+        run = layoutManager._lineFragments[0]._runs[0],
+        removedElements = [],
+        elementOfTextView = {removeChild: function(anElement) { removedElements.push(anElement); }},
+        elementOfLetters = {parentNode: elementOfTextView};
+
+    run.elem = elementOfLetters;
+    run.DOMactive = YES;
+
+    [[textView textContainer] setTextView:nil];
+
+    [self assert:1 equals:removedElements.length];
+    [self assertTrue:removedElements[0] === elementOfLetters];
+    [self assertNull:run.elem];
+    [self assert:@"one" equals:[self textLaidOutBy:layoutManager]];
+}
+
+/*
+    A text view has one text container. The one that it had before is left without a text view.
+*/
+- (void)testATextViewLeavesItsFormerTextContainer
+{
+    var firstView = [self textViewShowing:[self textStorageWithString:@"one"]],
+        secondView = [self textViewShowing:[self textStorageWithString:@"four"]],
+        firstContainer = [firstView textContainer],
+        secondContainer = [secondView textContainer];
+
+    [secondView setSelectedRange:CPMakeRange(4, 0)];
+    [firstContainer setTextView:secondView];
+
+    [self assertNull:[firstView textContainer]];
+    [self assertNull:[secondContainer textView]];
+    [self assert:firstContainer same:[secondView textContainer]];
+    [self assert:@"one" equals:[secondView string]];
+    [self assert:@"{3, 0}" equals:CPStringFromRange([secondView selectedRange])];
+}
+
+/*
+    The new text view takes the height of the text, and a text container that tracks the width of its text
+    view takes the width of the new one, without the inset on both sides.
+*/
+- (void)testATextContainerAndItsNewTextViewFitEachOther
+{
+    var oldView = [self textViewShowing:[self textStorageWithString:@"one\ntwo\nthree"]],
+        newView = [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 20.0) textContainer:nil],
+        narrowView = [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 200.0, 20.0) textContainer:nil],
+        container = [oldView textContainer],
+        height = CGRectGetHeight([oldView frame]);
+
+    [container setTextView:newView];
+
+    [self assertTrue:height > 20.0];
+    [self assert:height equals:CGRectGetHeight([newView frame])];
+    [self assert:300.0 equals:[container containerSize].width];
+
+    [narrowView setTextContainerInset:CGSizeMake(10.0, 0.0)];
+    [container setWidthTracksTextView:YES];
+    [container setTextView:narrowView];
+
+    [self assert:180.0 equals:[container containerSize].width];
+}
+
+/*
+    The new text container takes the place of the old one. The text view keeps its layout manager, its text
+    and its selection.
+*/
+- (void)testReplaceTextContainerKeepsTheTextAndTheSelection
+{
+    var layoutManager = [[CPLayoutManager alloc] init],
+        oldContainer = [self textContainerWithHeight:10.0],
+        lastContainer = [self textContainerWithHeight:10.0],
+        newContainer = [self textContainerWithHeight:10.0];
+
+    [[self textStorageWithString:@"one\ntwo\nthree"] addLayoutManager:layoutManager];
+    [layoutManager addTextContainer:oldContainer];
+    [layoutManager addTextContainer:lastContainer];
+
+    var textView = [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 20.0) textContainer:oldContainer];
+
+    [textView setSelectedRange:CPMakeRange(1, 2)];
+    [textView replaceTextContainer:newContainer];
+
+    [self assert:[newContainer, lastContainer] equals:[layoutManager textContainers]];
+    [self assert:[@"{0, 4}", @"{4, 9}"] equals:[self rangesOfTextContainersOf:layoutManager]];
+    [self assert:newContainer same:[textView textContainer]];
+    [self assert:textView same:[newContainer textView]];
+    [self assert:layoutManager same:[textView layoutManager]];
+    [self assert:@"{1, 2}" equals:CPStringFromRange([textView selectedRange])];
+    [self assertNull:[oldContainer textView]];
+    [self assertNull:[oldContainer layoutManager]];
+
+    // The other text container of the layout manager can take its place as well.
+    [textView replaceTextContainer:lastContainer];
+
+    [self assert:1 equals:[[layoutManager textContainers] count]];
+    [self assert:lastContainer same:[layoutManager textContainers][0]];
+    [self assert:[@"{0, 13}"] equals:[self rangesOfTextContainersOf:layoutManager]];
+    [self assert:@"{1, 2}" equals:CPStringFromRange([textView selectedRange])];
+}
+
+/*
+    A text container that is in use elsewhere leaves its layout manager and its text view.
+*/
+- (void)testReplaceTextContainerTakesTheNewOneFromItsFormerPlace
+{
+    var firstView = [self textViewShowing:[self textStorageWithString:@"one"]],
+        secondView = [self textViewShowing:[self textStorageWithString:@"four"]],
+        layoutManager = [firstView layoutManager],
+        formerManager = [secondView layoutManager],
+        container = [secondView textContainer];
+
+    [firstView replaceTextContainer:container];
+
+    [self assert:container same:[firstView textContainer]];
+    [self assert:layoutManager same:[container layoutManager]];
+    [self assert:@"one" equals:[firstView string]];
+    [self assert:@"one" equals:[self textLaidOutBy:layoutManager]];
+
+    [self assert:0 equals:[[formerManager textContainers] count]];
+    [self assert:@"" equals:[self textLaidOutBy:formerManager]];
+    [self assertNull:[secondView textContainer]];
+}
+
+- (void)testReplaceTextContainerNeedsATextContainer
+{
+    var textView = [self textViewShowing:[self textStorageWithString:@"one"]],
+        container = [textView textContainer],
+        exception = [self assertThrows:function() { [textView replaceTextContainer:nil]; }];
+
+    [self assert:CPInvalidArgumentException equals:[exception name]];
+    [self assert:container same:[textView textContainer]];
+}
+
 // MARK: - Layout
 
 /*

@@ -248,24 +248,49 @@ CPLineMovesUp = 4;
     [self setContainerSize:newSize];
 }
 
+/*!
+    Sets the text view that shows the text of the text container. The text leaves the old text view, which
+    has no text container afterwards. The new text view leaves the text container that it had before.
+
+    A text container needs no text view to lay text out, only to show it.
+    @param aTextView the text view, or \c nil
+*/
 - (void)setTextView:(CPTextView)aTextView
 {
-    if (_textView)
-    {
-        [[CPNotificationCenter defaultCenter] removeObserver:self
-                                                        name:CPViewFrameDidChangeNotification
-                                                      object:_textView];
-        [_textView setTextContainer:nil];
-    }
+    if (_textView === aTextView)
+        return;
+
+    var oldTextView = _textView;
+
+    [self _leaveTextView];
+    [[aTextView textContainer] _leaveTextView];
+    [oldTextView setTextContainer:nil];
+
+    if (!aTextView)
+        return;
 
     _textView = aTextView;
+    [self _updateFrameObserver];
+    [_textView setTextContainer:self];
 
-    if (_textView)
-    {
-        [self _updateFrameObserver];
-        [_textView setTextContainer:self];
-    }
+    // Fit a container that tracks the text view's size inside the text container inset.
+    [self textViewFrameChanged:nil];
+    [_layoutManager textContainerChangedTextView:self];
+}
 
+/* @ignore
+    Leaves the text view and takes the text along. The text view still refers to this text container, and has
+    to be given another one, or none.
+*/
+- (void)_leaveTextView
+{
+    if (!_textView)
+        return;
+
+    [[CPNotificationCenter defaultCenter] removeObserver:self
+                                                    name:CPViewFrameDidChangeNotification
+                                                  object:_textView];
+    _textView = nil;
     [_layoutManager textContainerChangedTextView:self];
 }
 

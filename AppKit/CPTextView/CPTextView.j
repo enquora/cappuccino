@@ -255,9 +255,6 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
         [self _init];
         [aContainer setTextView:self];
 
-        // Fit a container that tracks the text view's size inside the text container inset.
-        [aContainer textViewFrameChanged:nil];
-
         [self setEditable:YES];
         [self setSelectable:YES];
         [self setRichText:NO];
@@ -271,18 +268,15 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
 
         _insertionPointColor = [CPColor blackColor];
 
+        /*
+            2026-12-24: Problem: a text view made for a text that was already there gave the whole text
+            the system font. Cause: this method sent -setFont:, which changes all of the text. The
+            text now keeps its fonts.
+        */
         _textColor = [CPColor blackColor];
         _font = [CPFont systemFontOfSize:12.0];
 
         _typingAttributes = [[CPDictionary alloc] initWithObjects:[_font, _textColor] forKeys:[CPFontAttributeName, CPForegroundColorAttributeName]];
-
-        /*
-            2026-12-24: Problem: a text view made for a text that was already there gave the whole text
-            the system font. Cause: this method sent -setFont:, which changes all of the text. The
-            text now keeps its fonts, and the text view only takes the height of the text.
-        */
-        if ([_textStorage length])
-            [self sizeToFit];
     }
 
     return self;
@@ -1045,12 +1039,40 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
     return [_textStorage string];
 }
 
+/*!
+    Sets the text container whose text the text view shows. A text container sends this message when it is
+    given a text view. To connect the two, use \c -[CPTextContainer setTextView:]. To exchange the text
+    container of a text view, use \c -replaceTextContainer:.
+    @param aContainer the text container, or \c nil
+*/
 - (void)setTextContainer:(CPTextContainer)aContainer
 {
     _textContainer = aContainer;
 
     [self _textObjectsDidChange];
     [self invalidateTextContainerOrigin];
+}
+
+/*!
+    Replaces the text container of the text view. The new text container takes the place of the old one in
+    the layout manager, so the text view keeps its layout manager, its text and its selection.
+
+    The old text container has no layout manager and no text view afterwards.
+    @param newContainer the text container that takes the place of the present one. The method raises
+           \c CPInvalidArgumentException if it is \c nil.
+*/
+- (void)replaceTextContainer:(CPTextContainer)newContainer
+{
+    if (!newContainer)
+        [CPException raise:CPInvalidArgumentException reason:@"-[CPTextView replaceTextContainer:] needs a text container"];
+
+    if (newContainer === _textContainer)
+        return;
+
+    if (_layoutManager)
+        [_layoutManager _replaceTextContainer:_textContainer withTextContainer:newContainer];
+    else
+        [newContainer setTextView:self];
 }
 
 /* @ignore
