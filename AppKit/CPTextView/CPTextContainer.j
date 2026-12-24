@@ -86,6 +86,7 @@ var CPTextContainerDefaultLength = 1e7;
 @implementation CPTextContainer : CPObject
 {
     float           _lineFragmentPadding    @accessors(property=lineFragmentPadding);
+    unsigned        _maximumNumberOfLines   @accessors(property=maximumNumberOfLines);
     CGSize          _size;
     CPLayoutManager _layoutManager          @accessors(property=layoutManager);
     CPTextView      _textView               @accessors(property=textView);
@@ -134,6 +135,7 @@ var CPTextContainerDefaultLength = 1e7;
 {
     // Cocoa's default: room at each end of a line fragment, so that text does not touch the container's edges.
     _lineFragmentPadding = 5.0;
+    _maximumNumberOfLines = 0;
 }
 
 // MARK: -
@@ -244,6 +246,23 @@ var CPTextContainerDefaultLength = 1e7;
         return;
 
     _lineFragmentPadding = aPadding;
+    [_layoutManager textContainerChangedGeometry:self];
+}
+
+/*!
+    Sets how many lines the text container holds, and lays the text out again. Text after the last of these
+    lines continues in the next text container of the layout manager. If there is none, it is not laid out
+    and does not show. \c -[CPLayoutManager firstUnlaidCharacterIndex] returns where it begins.
+
+    The default is 0, which means that there is no limit.
+    @param aNumber the maximum number of lines
+*/
+- (void)setMaximumNumberOfLines:(unsigned)aNumber
+{
+    if (_maximumNumberOfLines === aNumber)
+        return;
+
+    _maximumNumberOfLines = aNumber;
     [_layoutManager textContainerChangedGeometry:self];
 }
 
@@ -367,9 +386,13 @@ var CPTextContainerDefaultLength = 1e7;
     return CGRectContainsPoint(CGRectMake(0, 0, size.width, size.height), aPoint);
 }
 
+/*!
+    Returns whether the text can fill the whole rectangle of the text container. It cannot if there is a
+    maximum number of lines.
+*/
 - (BOOL)isSimpleRectangularTextContainer
 {
-    return YES;
+    return _maximumNumberOfLines === 0;
 }
 
 - (CGRect)lineFragmentRectForProposedRect:(CGRect)proposedRect
@@ -410,7 +433,8 @@ var CPTextContainerSizeKey  = @"CPTextContainerSizeKey",
     CPTextContainerLayoutManagerKey  = @"CPTextContainerLayoutManagerKey",
     CPTextContainerWidthTracksTextViewKey  = @"CPTextContainerWidthTracksTextViewKey",
     CPTextContainerHeightTracksTextViewKey  = @"CPTextContainerHeightTracksTextViewKey",
-    CPTextContainerLineFragmentPaddingKey   = @"CPTextContainerLineFragmentPaddingKey";
+    CPTextContainerLineFragmentPaddingKey   = @"CPTextContainerLineFragmentPaddingKey",
+    CPTextContainerMaximumNumberOfLinesKey  = @"CPTextContainerMaximumNumberOfLinesKey";
 
 @implementation CPTextContainer (CPCoding)
 
@@ -430,7 +454,9 @@ var CPTextContainerSizeKey  = @"CPTextContainerSizeKey",
         if ([aCoder containsValueForKey:CPTextContainerLineFragmentPaddingKey])
             _lineFragmentPadding = [aCoder decodeFloatForKey:CPTextContainerLineFragmentPaddingKey];
 
-        // The text is laid out now, so this follows the size and the padding.
+        _maximumNumberOfLines = [aCoder decodeIntForKey:CPTextContainerMaximumNumberOfLinesKey];
+
+        // The text is laid out now, so this follows the other settings.
         [[aCoder decodeObjectForKey:CPTextContainerLayoutManagerKey] addTextContainer:self];
     }
 
@@ -444,6 +470,7 @@ var CPTextContainerSizeKey  = @"CPTextContainerSizeKey",
     [aCoder encodeBool:_widthTracksTextView forKey:CPTextContainerWidthTracksTextViewKey];
     [aCoder encodeBool:_heightTracksTextView forKey:CPTextContainerHeightTracksTextViewKey];
     [aCoder encodeFloat:_lineFragmentPadding forKey:CPTextContainerLineFragmentPaddingKey];
+    [aCoder encodeInt:_maximumNumberOfLines forKey:CPTextContainerMaximumNumberOfLinesKey];
 }
 
 @end

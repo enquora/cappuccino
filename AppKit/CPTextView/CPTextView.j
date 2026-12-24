@@ -3197,20 +3197,22 @@ Sets the selection to a range of characters in response to user action.
     // Without a layout manager there is no text to fit, and the text view takes the size it is given.
     if (_layoutManager && (_isHorizontallyResizable || _isVerticallyResizable))
     {
+        // Text after the maximum number of lines has no place in the text view.
         var minSize = [self minSize],
             maxSize = [self maxSize],
+            textEnd = [_layoutManager firstUnlaidCharacterIndex],
             rect = CGRectUnion([_layoutManager boundingRectForGlyphRange:CPMakeRange(0, 1) inTextContainer:_textContainer],
-                           [_layoutManager boundingRectForGlyphRange:CPMakeRange(MAX(0, [_layoutManager numberOfCharacters] - 2), 1) inTextContainer:_textContainer]);
+                           [_layoutManager boundingRectForGlyphRange:CPMakeRange(MAX(0, textEnd - 2), 1) inTextContainer:_textContainer]);
 
         // The last character can be taller than its line's text, as an image attachment at the end
         // of the text is, so the view also fits it.
-        rect = CGRectUnion(rect, [_layoutManager boundingRectForGlyphRange:CPMakeRange(MAX(0, [_layoutManager numberOfCharacters] - 1), 1) inTextContainer:_textContainer]);
+        rect = CGRectUnion(rect, [_layoutManager boundingRectForGlyphRange:CPMakeRange(MAX(0, textEnd - 1), 1) inTextContainer:_textContainer]);
         if ([_layoutManager extraLineFragmentTextContainer] === _textContainer)
             rect = CGRectUnion(rect, [_layoutManager extraLineFragmentRect]);
 
         if (_isHorizontallyResizable)
         {
-            rect = [_layoutManager boundingRectForGlyphRange:CPMakeRange(0, MAX(0, [_layoutManager numberOfCharacters] - 1)) inTextContainer:_textContainer]; // needs expensive "deep" recalculation
+            rect = [_layoutManager boundingRectForGlyphRange:CPMakeRange(0, MAX(0, textEnd - 1)) inTextContainer:_textContainer]; // needs expensive "deep" recalculation
 
             desiredSize.width = rect.size.width + 2 * _textContainerInset.width;
 

@@ -362,6 +362,34 @@ _oncontextmenuhandler = function () { return false; };
     return range ? range : CPMakeRange(CPNotFound, 0);
 }
 
+/*!
+    Returns the index of the first character that is not laid out, or the number of characters if all of them
+    are. Text is not laid out if it comes after the maximum number of lines of the last text container.
+*/
+- (unsigned)firstUnlaidCharacterIndex
+{
+    var lastFragment = [_lineFragments lastObject];
+
+    return lastFragment ? MIN(CPMaxRange(lastFragment._range), [self numberOfCharacters]) : 0;
+}
+
+/* @ignore
+    Returns how many lines are laid out in aTextContainer. A line can have several fragments.
+*/
+- (unsigned)_numberOfLinesInTextContainer:(CPTextContainer)aTextContainer
+{
+    var numberOfLines = 0,
+        count = _lineFragments.length;
+
+    for (var i = 0; i < count; i++)
+    {
+        if (_lineFragments[i]._textContainer === aTextContainer && _lineFragments[i]._isLast)
+            numberOfLines++;
+    }
+
+    return numberOfLines;
+}
+
 - (void)_removeInvalidLineFragments
 {
     _lineFragmentsForRescue = [_lineFragments copy];
@@ -455,6 +483,13 @@ _oncontextmenuhandler = function () { return false; };
     // 1. EARLY EXIT: If there are no fragments to rescue (e.g. setting new text), do nothing.
     if (!_lineFragmentsForRescue || _lineFragmentsForRescue.length === 0)
         return NO;
+
+    // A line added or removed above the old lines changes how many of them have room, if there is a maximum.
+    for (var i = 0; i < _textContainers.length; i++)
+    {
+        if ([_textContainers[i] maximumNumberOfLines])
+            return NO;
+    }
 
     var l = _lineFragments.length,
             location = aRange.location,
@@ -760,7 +795,8 @@ _oncontextmenuhandler = function () { return false; };
         }
     }
 
-    return point.y > 0 ? [[_textStorage string] length] : 0;
+    // Below the last line is the end of the text that has a line.
+    return point.y > 0 ? [self firstUnlaidCharacterIndex] : 0;
 }
 
 - (unsigned)glyphIndexForPoint:(CGPoint)point inTextContainer:(CPTextContainer)container

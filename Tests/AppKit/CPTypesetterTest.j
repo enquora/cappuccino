@@ -331,6 +331,105 @@ var CPTypesetterTestMaximumLineCount = 20;
     }
 }
 
+// MARK: The maximum number of lines
+
+/*
+    Two of these words fit into a line, with the space after each.
+*/
+- (void)testWrappedLinesCountTowardsTheMaximum
+{
+    var maximums = [1, 2, 3, 0],
+        expectedEnds = [22, 44, 54, 54];
+
+    [self makeLettersTenPointsWide];
+    [self layOutString:@"aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd eeeeeeeeee"
+           attachments:[]
+                 style:[self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0]];
+
+    for (var i = 0; i < maximums.length; i++)
+    {
+        [container setMaximumNumberOfLines:maximums[i]];
+
+        [self assert:expectedEnds[i]
+              equals:[layoutManager firstUnlaidCharacterIndex]
+             message:@"maximum " + maximums[i]];
+    }
+}
+
+/*
+    The text container always holds three lines. When a line is added or removed, the text after it moves
+    down or up, and the last line changes. The layout then begins in the middle of the text, where the lines
+    before the change count as well.
+*/
+- (void)testAChangeOfTheTextKeepsTheMaximumNumberOfLines
+{
+    [container setMaximumNumberOfLines:3];
+    [self layOutString:@"one\ntwo\nthree\nfour\nfive"
+           attachments:[]
+                 style:[self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0]];
+
+    [self assert:14 equals:[layoutManager firstUnlaidCharacterIndex]];
+
+    // Nothing has changed, so no line is added.
+    [layoutManager _validateLayoutAndGlyphs];
+    [self assert:14 equals:[layoutManager firstUnlaidCharacterIndex]];
+
+    // An empty line before "three", and back.
+    [textStorage replaceCharactersInRange:CPMakeRange(8, 0) withString:@"\n"];
+    [self assert:9 equals:[layoutManager firstUnlaidCharacterIndex]];
+
+    [textStorage replaceCharactersInRange:CPMakeRange(8, 1) withString:@""];
+    [self assert:14 equals:[layoutManager firstUnlaidCharacterIndex]];
+
+    // Without "one", "four" becomes the third line.
+    [textStorage replaceCharactersInRange:CPMakeRange(0, 4) withString:@""];
+    [self assert:15 equals:[layoutManager firstUnlaidCharacterIndex]];
+    [self assertOrigin:CGPointMake(5.0, 40.0) ofLineFragmentAtIndex:10];
+
+    // A change in "five", which has no line.
+    [textStorage replaceCharactersInRange:CPMakeRange(17, 0) withString:@"\n\n"];
+    [self assert:15 equals:[layoutManager firstUnlaidCharacterIndex]];
+    [self assertOrigin:CGPointMake(5.0, 40.0) ofLineFragmentAtIndex:10];
+}
+
+/*
+    The empty line after a final line end is a line as well, and has no place in a text container that is full.
+*/
+- (void)testTheEmptyLastLineCountsTowardsTheMaximum
+{
+    [container setMaximumNumberOfLines:1];
+    [self layOutString:@"one\n"
+           attachments:[]
+                 style:[self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0]];
+
+    [self assert:4 equals:[layoutManager firstUnlaidCharacterIndex]];
+    [self assertNull:[layoutManager extraLineFragmentTextContainer]];
+
+    [container setMaximumNumberOfLines:2];
+
+    [self assert:4 equals:[layoutManager firstUnlaidCharacterIndex]];
+    [self assert:container same:[layoutManager extraLineFragmentTextContainer]];
+}
+
+- (void)testAPointBelowTheLastLineIsTheEndOfTheLaidOutText
+{
+    var maximums = [2, 0],
+        expectedIndexes = [8, 18];
+
+    [self layOutString:@"one\ntwo\nthree\nfour"
+           attachments:[]
+                 style:[self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0]];
+
+    for (var i = 0; i < maximums.length; i++)
+    {
+        [container setMaximumNumberOfLines:maximums[i]];
+
+        [self assert:expectedIndexes[i]
+              equals:[layoutManager glyphIndexForPoint:CGPointMake(10.0, 1000.0) inTextContainer:container]
+             message:@"maximum " + maximums[i]];
+    }
+}
+
 - (void)testLargeImageInsertedInAListItemOfATextView
 {
     var theWindow = [[CPWindow alloc] initWithContentRect:CGRectMake(0.0, 0.0, 1024.0, 768.0) styleMask:CPWindowNotSizable],

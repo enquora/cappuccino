@@ -692,6 +692,70 @@
     }
 }
 
+// MARK: - Maximum number of lines
+
+/*
+    A text container with its maximum number of lines is full, and the text continues in the next one. Text
+    that does not fit into the last one is not laid out. A maximum of 0 means that there is no limit.
+*/
+- (void)testTextAfterTheMaximumNumberOfLinesMovesToTheNextTextContainer
+{
+    var layoutManager = [[CPLayoutManager alloc] init],
+        containers = [[self textContainerWithHeight:1e7], [self textContainerWithHeight:1e7]],
+        maximums = [[0, 0], [1, 0], [2, 0], [1, 1], [0, 1]],
+        expectedRanges = [[@"{0, 18}", @"{-1, 0}"],
+                          [@"{0, 4}", @"{4, 14}"],
+                          [@"{0, 8}", @"{8, 10}"],
+                          [@"{0, 4}", @"{4, 4}"],
+                          [@"{0, 18}", @"{-1, 0}"]],
+        expectedEnds = [18, 18, 18, 8, 18];
+
+    [[self textStorageWithString:@"one\ntwo\nthree\nfour"] addLayoutManager:layoutManager];
+    [layoutManager addTextContainer:containers[0]];
+    [layoutManager addTextContainer:containers[1]];
+
+    for (var i = 0; i < maximums.length; i++)
+    {
+        var message = @"maximums " + maximums[i].join(", ");
+
+        [containers[0] setMaximumNumberOfLines:maximums[i][0]];
+        [containers[1] setMaximumNumberOfLines:maximums[i][1]];
+
+        [self assert:expectedRanges[i] equals:[self rangesOfTextContainersOf:layoutManager] message:message];
+        [self assert:expectedEnds[i] equals:[layoutManager firstUnlaidCharacterIndex] message:message];
+    }
+}
+
+/*
+    Three lines are 36 points high. The text view is as high as the lines that are laid out, whatever the
+    length of the text.
+*/
+- (void)testATextViewIsAsHighAsTheLinesThatAreLaidOut
+{
+    var textView = [self textViewShowing:[self textStorageWithString:@"one\ntwo\nthree\nfour\nfive"]];
+
+    [[textView textContainer] setMaximumNumberOfLines:3];
+    [self assert:36.0 equals:[textView frameSize].height];
+
+    [[textView textStorage] replaceCharactersInRange:CPMakeRange(0, 4) withString:@""];
+    [self assert:36.0 equals:[textView frameSize].height];
+}
+
+- (void)testTheMaximumNumberOfLinesIsArchived
+{
+    var container = [[CPTextContainer alloc] init];
+
+    [self assert:0 equals:[container maximumNumberOfLines]];
+    [self assertTrue:[container isSimpleRectangularTextContainer]];
+
+    [container setMaximumNumberOfLines:3];
+
+    var decoded = [CPKeyedUnarchiver unarchiveObjectWithData:[CPKeyedArchiver archivedDataWithRootObject:container]];
+
+    [self assert:3 equals:[decoded maximumNumberOfLines]];
+    [self assertFalse:[decoded isSimpleRectangularTextContainer]];
+}
+
 // MARK: - Layout
 
 /*

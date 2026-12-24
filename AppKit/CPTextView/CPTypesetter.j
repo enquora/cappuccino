@@ -360,6 +360,14 @@ var _CPTypesetterDecimalSeparator = function()
     if (![_textStorage length])
         return;
 
+    // Lines that stay in the first text container count towards its maximum.
+    var maximumNumberOfLines = [_currentTextContainer maximumNumberOfLines],
+        numLinesInContainer = maximumNumberOfLines ? [_layoutManager _numberOfLinesInTextContainer:_currentTextContainer] : 0;
+
+    // The rest of the text has no line, and nothing has changed before it.
+    if (maximumNumberOfLines && numLinesInContainer >= maximumNumberOfLines)
+        return;
+
     _lineFragments = [];
 
     for (; numLines != maxNumLines && glyphIndex < numberOfGlyphs; glyphIndex++)
@@ -691,13 +699,25 @@ var _CPTypesetterDecimalSeparator = function()
                 if (currentParagraphLineSpacing)
                     lineOrigin.y += currentParagraphLineSpacing;
 
-                if (lineOrigin.y > containerSizeHeight && _indexOfCurrentContainer < textContainersCount - 1)
+                numLinesInContainer++;
+
+                var hasMaximumNumberOfLines = maximumNumberOfLines && numLinesInContainer >= maximumNumberOfLines;
+
+                if ((hasMaximumNumberOfLines || lineOrigin.y > containerSizeHeight) && _indexOfCurrentContainer < textContainersCount - 1)
                 {
                     _currentTextContainer = textContainers[++_indexOfCurrentContainer];
                     containerSize = [_currentTextContainer _layoutSize];
                     lineFragmentPadding = [_currentTextContainer lineFragmentPadding];
                     containerSizeWidth = containerSize.width - 2.0 * lineFragmentPadding;
                     containerSizeHeight = containerSize.height;
+                    maximumNumberOfLines = [_currentTextContainer maximumNumberOfLines];
+                    numLinesInContainer = 0;
+                }
+                else if (hasMaximumNumberOfLines)
+                {
+                    // The last text container is full. The text ends here, without an empty line after it.
+                    [_layoutManager setExtraLineFragmentRect:CGRectMakeZero() usedRect:CGRectMakeZero() textContainer:nil];
+                    return;
                 }
 
                 isFirstLineOfParagraph = !isWordWrapped;
