@@ -1827,6 +1827,47 @@
     [self assert:[CPColor redColor] equals:firstRun.color];
 }
 
+/*
+    After a change, the lines below it that look the same are moved and not laid out again. The empty line
+    after the final line break has to move with them. A complete layout of the same text shows where it
+    belongs.
+*/
+- (void)testTheEmptyLastLineMovesWithTheLinesAboveIt
+{
+    // The characters that are replaced, and the text that takes their place.
+    var changes = [
+        [CPMakeRange(0, 0), @"x"],
+        [CPMakeRange(0, 0), @"\n"],
+        [CPMakeRange(14, 14), @""],
+        [CPMakeRange(28, 1), @""],
+        [CPMakeRange(29, 0), @"\n"]
+    ];
+
+    for (var i = 0; i < changes.length; i++)
+    {
+        [self showFourLinesInWidth:300.0];
+        [textView setMinSize:CGSizeMakeZero()];
+
+        var text = [[CPAttributedString alloc] initWithString:@"one two three\nfour five six\n\nseven\n" attributes:@{CPFontAttributeName: [textView font]}],
+            layoutManager = [textView layoutManager],
+            message = @"change " + i;
+
+        [[textView textStorage] setAttributedString:text];
+        [[textView textStorage] replaceCharactersInRange:changes[i][0] withString:changes[i][1]];
+
+        var emptyLine = CPStringFromRect([layoutManager extraLineFragmentRect]),
+            height = [textView frameSize].height;
+
+        [self assert:0.0 equals:[self rectOfLineAtCharacterIndex:0].origin.y message:message];
+
+        // Lays out the whole text.
+        [layoutManager textContainerChangedGeometry:[textView textContainer]];
+
+        [self assert:CPStringFromRect([layoutManager extraLineFragmentRect]) equals:emptyLine message:message];
+        [self assert:[textView frameSize].height equals:height message:message];
+    }
+}
+
 // MARK: - Height
 
 /*

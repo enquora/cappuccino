@@ -350,8 +350,6 @@ var _CPTypesetterDecimalSeparator = function()
         lineOrigin = CGPointCreateCopy([_layoutManager lineFragmentRectForGlyphAtIndex:glyphIndex effectiveRange:nil].origin);
         lineOrigin.x -= lineFragmentPadding;
     }
-    else if ([_layoutManager extraLineFragmentTextContainer])
-        lineOrigin = CGPointMake(0, [_layoutManager extraLineFragmentUsedRect].origin.y);
     else
         lineOrigin = CGPointMake(0, 0);
 

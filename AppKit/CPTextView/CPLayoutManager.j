@@ -464,9 +464,9 @@ _oncontextmenuhandler = function () { return false; };
     else
         _removeInvalidLineFragmentsRange = nil;
 
-    // We erased all lines
-    if (!startIndex)
-        [self setExtraLineFragmentRect:CGRectMake(0, 0) usedRect:CGRectMake(0, 0) textContainer:nil];
+    // The typesetter lays out nothing in an empty text.
+    if (![_textStorage length])
+        [self setExtraLineFragmentRect:CGRectMakeZero() usedRect:CGRectMakeZero() textContainer:nil];
 
     [_typesetter layoutGlyphsInLayoutManager:self startingAtGlyphIndex:startIndex maxNumberOfLineFragments:-1 nextGlyphIndex:nil];
 
@@ -567,6 +567,19 @@ _oncontextmenuhandler = function () { return false; };
             _lineFragmentsForRescue[newTargetLine]._isInvalid = NO;    // protect them from final removal
             [_lineFragmentsForRescue[newTargetLine] _relocateVerticallyByY:verticalOffset rangeOffset:rangeOffset];
             _lineFragments.push(_lineFragmentsForRescue[newTargetLine]);
+        }
+
+        /*
+            2026-12-24: Problem: after a change in the first or second line of a text that ends with an empty
+            line, the insertion point on the empty line stood in the upper left corner. After a change further
+            down that added or removed a line, it stood at its old height. The text view was too short or too
+            high. Cause: the rectangle of the empty line is stored at the end of a complete layout. This layout
+            ends here, and the rectangle was removed before it began, or was not moved with the lines.
+        */
+        if (_extraLineFragment)
+        {
+            _extraLineFragment._fragmentRect.origin.y += verticalOffset;
+            _extraLineFragment._usedRect.origin.y += verticalOffset;
         }
     }
 
