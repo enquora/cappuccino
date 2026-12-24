@@ -1369,6 +1369,7 @@ var _objectsInRange = function(aList, aRange)
 
     BOOL            _isInvalid;
     BOOL            _isLast;
+    BOOL            _isClipped;
     float           _wordSpacing;
     CGRect          _fragmentRect;
     CGRect          _usedRect;
@@ -1463,6 +1464,7 @@ var _objectsInRange = function(aList, aRange)
         _range = CPMakeRangeCopy(aRange);
         _textContainer = aContainer;
         _isInvalid = NO;
+        _isClipped = NO;
         _wordSpacing = 0.0;
         _runs = [];
         _glyphsFrames = [];
@@ -1658,7 +1660,13 @@ var _objectsInRange = function(aList, aRange)
     for (var i = 0; i < l; i++)
     {
         if (_runs[i].view && _runs[i].DOMactive)
-           [_runs[i].view removeFromSuperview];
+        {
+            [_runs[i].view removeFromSuperview];
+
+            // The view is shown again on another line, where it may have room.
+            if (_isClipped)
+                [self _setClipPath:"" ofRun:_runs[i]];
+        }
 
         /*
             2026-12-24: Problem: after a text container with visible text was given another text view, the
@@ -1671,6 +1679,15 @@ var _objectsInRange = function(aList, aRange)
         _runs[i].elem = nil;
         _runs[i].DOMactive = NO;
     }
+}
+
+/* @ignore
+    Sets the CSS clip path of the text or the attachment of a run.
+*/
+- (void)_setClipPath:(CPString)aClipPath ofRun:(JSObject)aRun
+{
+    if (CPDOMAvailable)
+        (aRun.elem || aRun.view._DOMElement).style.clipPath = aClipPath;
 }
 
 - (void)drawInContext:(CGContext)context atPoint:(CGPoint)aPoint forRange:(CPRange)aRange
@@ -1701,6 +1718,12 @@ var _objectsInRange = function(aList, aRange)
         if (loc < 0 || loc >= _glyphsFrames.length || !_glyphsFrames[loc] || !_glyphsOffsets || loc >= _glyphsOffsets.length)
             continue;
 
+        // The room from the start of the run to the end of the line. Text past the end of a clipped line has none.
+        var visibleWidth = CGRectGetMaxX(_fragmentRect) - _glyphsFrames[loc].origin.x;
+
+        if (_isClipped && visibleWidth <= 0.0)
+            continue;
+
         orig.x = _glyphsFrames[loc].origin.x + aPoint.x;
         orig.y = _glyphsFrames[loc].origin.y + aPoint.y + _glyphsOffsets[loc];
 
@@ -1714,6 +1737,14 @@ var _objectsInRange = function(aList, aRange)
 
             if (run.view)
                 [run.view setFrameOrigin:orig];
+
+            /*
+                Cuts the run off where the line ends. The other sides are 1em further out, because parts of a
+                letter can stand outside its box, for example in an italic font. A run that ends before the
+                line does is not cut.
+            */
+            if (_isClipped)
+                [self _setClipPath:"inset(-1em calc(100% - " + visibleWidth + "px) -1em -1em)" ofRun:run];
 
             if (!run.DOMactive)
             {

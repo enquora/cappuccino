@@ -87,6 +87,7 @@ var CPTextContainerDefaultLength = 1e7;
 {
     float           _lineFragmentPadding    @accessors(property=lineFragmentPadding);
     unsigned        _maximumNumberOfLines   @accessors(property=maximumNumberOfLines);
+    CPLineBreakMode _lineBreakMode          @accessors(property=lineBreakMode);
     CGSize          _size;
     CPLayoutManager _layoutManager          @accessors(property=layoutManager);
     CPTextView      _textView               @accessors(property=textView);
@@ -136,6 +137,7 @@ var CPTextContainerDefaultLength = 1e7;
     // Cocoa's default: room at each end of a line fragment, so that text does not touch the container's edges.
     _lineFragmentPadding = 5.0;
     _maximumNumberOfLines = 0;
+    _lineBreakMode = CPLineBreakByWordWrapping;
 }
 
 // MARK: -
@@ -263,6 +265,27 @@ var CPTextContainerDefaultLength = 1e7;
         return;
 
     _maximumNumberOfLines = aNumber;
+    [_layoutManager textContainerChangedGeometry:self];
+}
+
+/*!
+    Sets what happens to the last line in the text container if it is too long, and lays the text out again:
+
+    - \c CPLineBreakByWordWrapping, the default: the line breaks as its paragraph says.
+    - \c CPLineBreakByCharWrapping: the line breaks before the first character that does not fit.
+    - \c CPLineBreakByClipping: the line holds the rest of its paragraph, and ends at the margin.
+
+    The other modes have no effect yet. The last line is known only if the text container has a maximum
+    number of lines, see \c -setMaximumNumberOfLines:. For the lines above it, and for text without a
+    maximum, set the line break mode of the paragraph style.
+    @param aMode the line break mode
+*/
+- (void)setLineBreakMode:(CPLineBreakMode)aMode
+{
+    if (_lineBreakMode === aMode)
+        return;
+
+    _lineBreakMode = aMode;
     [_layoutManager textContainerChangedGeometry:self];
 }
 
@@ -434,7 +457,8 @@ var CPTextContainerSizeKey  = @"CPTextContainerSizeKey",
     CPTextContainerWidthTracksTextViewKey  = @"CPTextContainerWidthTracksTextViewKey",
     CPTextContainerHeightTracksTextViewKey  = @"CPTextContainerHeightTracksTextViewKey",
     CPTextContainerLineFragmentPaddingKey   = @"CPTextContainerLineFragmentPaddingKey",
-    CPTextContainerMaximumNumberOfLinesKey  = @"CPTextContainerMaximumNumberOfLinesKey";
+    CPTextContainerMaximumNumberOfLinesKey  = @"CPTextContainerMaximumNumberOfLinesKey",
+    CPTextContainerLineBreakModeKey  = @"CPTextContainerLineBreakModeKey";
 
 @implementation CPTextContainer (CPCoding)
 
@@ -455,6 +479,7 @@ var CPTextContainerSizeKey  = @"CPTextContainerSizeKey",
             _lineFragmentPadding = [aCoder decodeFloatForKey:CPTextContainerLineFragmentPaddingKey];
 
         _maximumNumberOfLines = [aCoder decodeIntForKey:CPTextContainerMaximumNumberOfLinesKey];
+        _lineBreakMode = [aCoder decodeIntForKey:CPTextContainerLineBreakModeKey];
 
         // The text is laid out now, so this follows the other settings.
         [[aCoder decodeObjectForKey:CPTextContainerLayoutManagerKey] addTextContainer:self];
@@ -471,6 +496,7 @@ var CPTextContainerSizeKey  = @"CPTextContainerSizeKey",
     [aCoder encodeBool:_heightTracksTextView forKey:CPTextContainerHeightTracksTextViewKey];
     [aCoder encodeFloat:_lineFragmentPadding forKey:CPTextContainerLineFragmentPaddingKey];
     [aCoder encodeInt:_maximumNumberOfLines forKey:CPTextContainerMaximumNumberOfLinesKey];
+    [aCoder encodeInt:_lineBreakMode forKey:CPTextContainerLineBreakModeKey];
 }
 
 @end

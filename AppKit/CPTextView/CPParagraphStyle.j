@@ -363,6 +363,17 @@ var _sharedDefaultParagraphStyle = nil;
     _maximumLineHeight = aMaximumLineHeight;
 }
 
+/*!
+    Sets what happens to a line of the paragraph that is too long:
+
+    - \c CPLineBreakByWordWrapping, the default: the line breaks between two words. A word that is longer
+      than the line breaks before the first character that does not fit.
+    - \c CPLineBreakByCharWrapping: the line breaks before the first character that does not fit.
+    - \c CPLineBreakByClipping: the paragraph has one line, which ends at the margin. The rest does not show.
+
+    A text view does not support the modes that show an ellipsis yet, and wraps words instead.
+    @param aLineBreakMode the line break mode
+*/
 - (void)setLineBreakMode:(CPLineBreakMode)aLineBreakMode
 {
     _lineBreakMode = aLineBreakMode;

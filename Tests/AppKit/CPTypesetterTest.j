@@ -430,6 +430,248 @@ var CPTypesetterTestMaximumLineCount = 20;
     }
 }
 
+// MARK: Line break modes
+
+- (void)layOutString:(CPString)aString lineBreakMode:(CPLineBreakMode)aMode
+{
+    var style = [self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0];
+
+    [style setLineBreakMode:aMode];
+    [self layOutString:aString attachments:[] style:style];
+}
+
+- (CPString)lettersWithCount:(int)aCount
+{
+    return new Array(aCount + 1).join("a");
+}
+
+/*
+    Returns the range of each line fragment. A line has one, and one more for each tab in it.
+*/
+- (CPArray)rangesOfLineFragments
+{
+    var ranges = [],
+        range = CPMakeRange(0, 0),
+        count = [layoutManager firstUnlaidCharacterIndex];
+
+    for (var i = 0; i < count; i = MAX(i + 1, CPMaxRange(range)))
+    {
+        [layoutManager lineFragmentRectForGlyphAtIndex:i effectiveRange:range];
+        ranges.push(CPStringFromRange(range));
+    }
+
+    return ranges;
+}
+
+/*
+    Returns where a character begins, and its width.
+*/
+- (CPArray)extentOfCharacterAtIndex:(unsigned)anIndex
+{
+    var rect = [layoutManager boundingRectForGlyphRange:CPMakeRange(anIndex, 1) inTextContainer:container];
+
+    return [CGRectGetMinX(rect), CGRectGetWidth(rect)];
+}
+
+/*
+    29 letters fit into a line.
+*/
+- (void)testEachModeBreaksTheLinesOfAParagraphInItsOwnWay
+{
+    var modes = [CPLineBreakByWordWrapping, CPLineBreakByCharWrapping, CPLineBreakByClipping],
+        expectedRanges = [[@"{0, 22}", @"{22, 22}", @"{44, 2}"],
+                          [@"{0, 29}", @"{29, 15}", @"{44, 2}"],
+                          [@"{0, 44}", @"{44, 2}"]];
+
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < modes.length; i++)
+    {
+        [self layOutString:@"aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd\nee" lineBreakMode:modes[i]];
+
+        [self assert:expectedRanges[i] equals:[self rangesOfLineFragments] message:@"mode " + modes[i]];
+    }
+}
+
+/*
+    A word that is longer than its line breaks in the same place in both modes. A space is a character like
+    any other when a line breaks at characters. Between words, it stays at the end of its line.
+*/
+- (void)testALineBreaksBeforeTheFirstCharacterThatDoesNotFit
+{
+    var modes = [CPLineBreakByWordWrapping, CPLineBreakByCharWrapping],
+        strings = [[self lettersWithCount:35], @"\t" + [self lettersWithCount:35], [self lettersWithCount:29] + @" bb"],
+        expectedRanges = [[[@"{0, 29}", @"{29, 6}"], [@"{0, 1}", @"{1, 26}", @"{27, 9}"], [@"{0, 30}", @"{30, 2}"]],
+                          [[@"{0, 29}", @"{29, 6}"], [@"{0, 1}", @"{1, 26}", @"{27, 9}"], [@"{0, 29}", @"{29, 3}"]]];
+
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < modes.length; i++)
+    {
+        for (var j = 0; j < strings.length; j++)
+        {
+            [self layOutString:strings[j] lineBreakMode:modes[i]];
+
+            [self assert:expectedRanges[i][j] equals:[self rangesOfLineFragments] message:@"mode " + modes[i] + @", text " + j];
+        }
+    }
+}
+
+/*
+    The tab ends 5 points before the margin, so not even the first letter after it fits.
+*/
+- (void)testAWordWithoutRoomAfterATabStartsTheNextLine
+{
+    var modes = [CPLineBreakByWordWrapping, CPLineBreakByCharWrapping];
+
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < modes.length; i++)
+    {
+        var style = [self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0];
+
+        [style setTabStops:[[[CPTextTab alloc] initWithType:CPLeftTabStopType location:285.0]]];
+        [style setLineBreakMode:modes[i]];
+        [self layOutString:@"a\tbb" attachments:[] style:style];
+
+        [self assertOrigin:CGPointMake(5.0, 20.0) ofLineFragmentAtIndex:2];
+        [self assertRange:CPMakeRange(2, 2) ofLineFragmentAtIndex:2];
+    }
+}
+
+/*
+    The line has room for 29 letters and a half. The selection ends with the line.
+*/
+- (void)testAClippedLineEndsAtTheMargin
+{
+    [container setSize:CGSizeMake(305.0, 1e7)];
+    [self makeLettersTenPointsWide];
+    [self layOutString:[self lettersWithCount:35] + @"\nb" lineBreakMode:CPLineBreakByClipping];
+
+    [self assert:[285.0, 10.0] equals:[self extentOfCharacterAtIndex:28]];
+    [self assert:[295.0, 5.0] equals:[self extentOfCharacterAtIndex:29]];
+    [self assert:[300.0, 0.0] equals:[self extentOfCharacterAtIndex:30]];
+    [self assert:[300.0, 0.0] equals:[self extentOfCharacterAtIndex:34]];
+    [self assert:[5.0, 10.0] equals:[self extentOfCharacterAtIndex:36]];
+    [self assertOrigin:CGPointMake(5.0, 20.0) ofLineFragmentAtIndex:36];
+
+    [self assert:295.0 equals:CGRectGetWidth([layoutManager usedRectForTextContainer:container])];
+
+    var rects = [layoutManager rectArrayForCharacterRange:CPMakeRange(25, 10)
+                             withinSelectedCharacterRange:CPMakeRange(25, 10)
+                                          inTextContainer:container
+                                                rectCount:nil];
+
+    [self assert:1 equals:rects.length];
+    [self assert:255.0 equals:CGRectGetMinX(rects[0])];
+    [self assert:45.0 equals:CGRectGetWidth(rects[0])];
+}
+
+- (void)testTabsStayOnAClippedLine
+{
+    [self makeLettersTenPointsWide];
+    [self layOutString:@"a\tb\n" + [self lettersWithCount:35] + @"\tb\nc" lineBreakMode:CPLineBreakByClipping];
+
+    [self assert:[33.0, 10.0] equals:[self extentOfCharacterAtIndex:2]];
+    [self assert:[285.0, 10.0] equals:[self extentOfCharacterAtIndex:32]];
+    [self assert:[295.0, 0.0] equals:[self extentOfCharacterAtIndex:40]];
+    [self assertOrigin:CGPointMake(5.0, 40.0) ofLineFragmentAtIndex:42];
+}
+
+/*
+    A line that is too long begins at the left, however the paragraph is aligned.
+*/
+- (void)testAClippedLineBeginsAtTheLeft
+{
+    var alignments = [CPCenterTextAlignment, CPRightTextAlignment],
+        expectedOrigins = [140.0, 275.0];
+
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < alignments.length; i++)
+    {
+        var style = [self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0];
+
+        [style setAlignment:alignments[i]];
+        [style setLineBreakMode:CPLineBreakByClipping];
+        [self layOutString:[self lettersWithCount:35] + @"\nbb" attachments:[] style:style];
+
+        [self assert:[5.0, 10.0] equals:[self extentOfCharacterAtIndex:0]];
+        [self assert:[expectedOrigins[i], 10.0] equals:[self extentOfCharacterAtIndex:36]];
+    }
+}
+
+/*
+    Lines above the last one break as the paragraph says. So does the last line, if the mode of the text
+    container is word wrapping, its default.
+*/
+- (void)testTheModeOfTheTextContainerIsForItsLastLine
+{
+    var modes = [CPLineBreakByWordWrapping, CPLineBreakByCharWrapping, CPLineBreakByClipping],
+        expectedRanges = [[@"{0, 22}", @"{22, 22}"],
+                          [@"{0, 22}", @"{22, 29}"],
+                          [@"{0, 22}", @"{22, 33}"]],
+        string = @"aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd eeeeeeeeee\nf";
+
+    [self makeLettersTenPointsWide];
+    [self layOutString:string lineBreakMode:CPLineBreakByWordWrapping];
+    [container setMaximumNumberOfLines:2];
+
+    for (var i = 0; i < modes.length; i++)
+    {
+        [container setLineBreakMode:modes[i]];
+
+        [self assert:expectedRanges[i] equals:[self rangesOfLineFragments] message:@"mode " + modes[i]];
+    }
+
+    // Without a maximum, the text container has room for every line.
+    [container setMaximumNumberOfLines:0];
+    [self assert:[@"{0, 22}", @"{22, 22}", @"{44, 11}", @"{55, 1}"] equals:[self rangesOfLineFragments]];
+
+    [container setLineBreakMode:CPLineBreakByWordWrapping];
+    [container setMaximumNumberOfLines:1];
+    [self layOutString:string lineBreakMode:CPLineBreakByCharWrapping];
+    [self assert:[@"{0, 29}"] equals:[self rangesOfLineFragments]];
+}
+
+/*
+    After a change, only some of the lines are laid out again. A complete layout of the same text shows
+    where they belong.
+*/
+- (void)testAChangeOfTheTextKeepsTheLineBreakMode
+{
+    var modes = [CPLineBreakByCharWrapping, CPLineBreakByClipping],
+        // The characters that are replaced, and the text that takes their place.
+        changes = [
+            [CPMakeRange(3, 0), @"xx"],
+            [CPMakeRange(38, 4), @""],
+            [CPMakeRange(38, 0), @"\n"],
+            [CPMakeRange(43, 1), @""]
+        ];
+
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < modes.length; i++)
+    {
+        for (var j = 0; j < changes.length; j++)
+        {
+            [self layOutString:@"aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd\nee\nff" lineBreakMode:modes[i]];
+            [textStorage replaceCharactersInRange:changes[j][0] withString:changes[j][1]];
+
+            var message = @"mode " + modes[i] + @", change " + j,
+                lastCharacter = [textStorage length] - 1,
+                ranges = [self rangesOfLineFragments],
+                origin = CPStringFromPoint([self originOfLineFragmentAtIndex:lastCharacter]);
+
+            // Lays out the whole text.
+            [layoutManager textContainerChangedGeometry:container];
+
+            [self assert:[self rangesOfLineFragments] equals:ranges message:message];
+            [self assert:CPStringFromPoint([self originOfLineFragmentAtIndex:lastCharacter]) equals:origin message:message];
+        }
+    }
+}
+
 - (void)testLargeImageInsertedInAListItemOfATextView
 {
     var theWindow = [[CPWindow alloc] initWithContentRect:CGRectMake(0.0, 0.0, 1024.0, 768.0) styleMask:CPWindowNotSizable],

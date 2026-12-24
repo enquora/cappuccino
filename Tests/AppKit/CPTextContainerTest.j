@@ -756,6 +756,19 @@
     [self assertFalse:[decoded isSimpleRectangularTextContainer]];
 }
 
+- (void)testTheLineBreakModeIsArchived
+{
+    var container = [[CPTextContainer alloc] init];
+
+    [self assert:CPLineBreakByWordWrapping equals:[container lineBreakMode]];
+
+    [container setLineBreakMode:CPLineBreakByClipping];
+
+    var decoded = [CPKeyedUnarchiver unarchiveObjectWithData:[CPKeyedArchiver archivedDataWithRootObject:container]];
+
+    [self assert:CPLineBreakByClipping equals:[decoded lineBreakMode]];
+}
+
 // MARK: - Layout
 
 /*

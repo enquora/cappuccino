@@ -1951,6 +1951,24 @@
 }
 
 /*
+    "one two three" needs 130 points, and the line is shorter. The last letter is past the end of the line.
+*/
+- (void)testTheInsertionPointInTextThatIsClippedStandsAtTheEndOfTheLine
+{
+    [self showFourLinesInWidth:125.0];
+
+    var style = [[CPParagraphStyle defaultParagraphStyle] mutableCopy],
+        textContainer = [textView textContainer],
+        endOfLine = [textView textContainerOrigin].x + [textContainer size].width - [textContainer lineFragmentPadding];
+
+    [style setLineBreakMode:CPLineBreakByClipping];
+    [[textView textStorage] addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(0, 34)];
+
+    [self assert:[self insertionPointAtCharacter:12] equals:[self insertionPointAtCharacter:13]];
+    [self assert:endOfLine equals:CGRectGetMinX([textView _getCaretRect])];
+}
+
+/*
     The part in view is one line high and first shows the first line.
 */
 - (void)testScrollingToTextThatIsNotLaidOutShowsTheLastLine

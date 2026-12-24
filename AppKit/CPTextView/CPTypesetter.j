@@ -132,6 +132,7 @@ var _CPTypesetterDecimalSeparator = function()
     float               _lineHeight;
     float               _lineBase;
     float               _lineWidth;
+    BOOL                _isLineClipped;
 
     unsigned            _indexOfCurrentContainer;
 
@@ -218,6 +219,7 @@ var _CPTypesetterDecimalSeparator = function()
 
     var fragment = [_layoutManager._lineFragments lastObject];
     fragment._isLast = !sameLine;
+    fragment._isClipped = _isLineClipped;
     _lineFragments.push(fragment);
 
     [_layoutManager setLineFragmentRect:rect forGlyphRange:lineRange usedRect:rect];
@@ -304,6 +306,7 @@ var _CPTypesetterDecimalSeparator = function()
     _lineHeight = 0;
     _lineBase = 0;
     _lineWidth = 0;
+    _isLineClipped = NO;
 
     // containerSizeWidth is the width inside the line fragment padding at both ends.
     var containerSize = [_currentTextContainer _layoutSize],
@@ -334,7 +337,8 @@ var _CPTypesetterDecimalSeparator = function()
         previousFont,
         currentParagraphMinimumLineHeight,
         currentParagraphMaximumLineHeight,
-        currentParagraphLineSpacing;
+        currentParagraphLineSpacing,
+        currentParagraphLineBreakMode;
 
     // Track physical line starts to prevent overwriting lineOrigin.x in tab segments
     var isStartOfPhysicalLine = YES;
@@ -360,6 +364,7 @@ var _CPTypesetterDecimalSeparator = function()
 
     // Lines that stay in the first text container count towards its maximum.
     var maximumNumberOfLines = [_currentTextContainer maximumNumberOfLines],
+        containerLineBreakMode = [_currentTextContainer lineBreakMode],
         numLinesInContainer = maximumNumberOfLines ? [_layoutManager _numberOfLinesInTextContainer:_currentTextContainer] : 0;
 
     // The rest of the text has no line, and nothing has changed before it.
@@ -379,6 +384,7 @@ var _CPTypesetterDecimalSeparator = function()
             currentParagraphMinimumLineHeight = [_currentParagraph minimumLineHeight];
             currentParagraphMaximumLineHeight = [_currentParagraph maximumLineHeight];
             currentParagraphLineSpacing = [_currentParagraph lineSpacing];
+            currentParagraphLineBreakMode = [_currentParagraph lineBreakMode];
 
             // Recalculate right margin on paragraph style change
             var tailIndent = [_currentParagraph tailIndent];
@@ -471,6 +477,16 @@ var _CPTypesetterDecimalSeparator = function()
 
         }
 
+        // The line break mode of a text container is for its last line. Word wrapping, the default, leaves that
+        // line to its paragraph.
+        var isLastLineInContainer = maximumNumberOfLines && numLinesInContainer === maximumNumberOfLines - 1,
+            lineBreakMode = isLastLineInContainer && containerLineBreakMode !== CPLineBreakByWordWrapping ? containerLineBreakMode : currentParagraphLineBreakMode;
+
+        // The line as it is before this character. It keeps this size if it breaks here.
+        var previousLineHeight = _lineHeight,
+            previousLineBase = _lineBase,
+            previousLineWidth = prevRangeWidth;
+
         // Clean bounds logic to prevent NaN and layout calculation overhead
         var currentAscent = (ascent === undefined || isNaN(ascent)) ? 0.0 : ascent,
             currentLineHeight = (currentFontLineHeight === undefined || isNaN(currentFontLineHeight)) ? 12.0 : currentFontLineHeight;
@@ -487,8 +503,9 @@ var _CPTypesetterDecimalSeparator = function()
         // We are processing characters, so we are no longer at the start of a physical line
         isStartOfPhysicalLine = NO;
 
+        // Text past the end of a clipped line takes no room, so it is not measured. It can be very long.
         var currentCharCode = theString.charCodeAt(glyphIndex),
-            rangeWidth = [theString.substr(measuringRange.location, measuringRange.length) sizeWithFont:currentFont inWidth:NULL].width + currentAnchor;
+            rangeWidth = _isLineClipped ? prevRangeWidth : [theString.substr(measuringRange.location, measuringRange.length) sizeWithFont:currentFont inWidth:NULL].width + currentAnchor;
 
         switch (currentCharCode)
         {
@@ -647,12 +664,28 @@ var _CPTypesetterDecimalSeparator = function()
                 isNewline = YES;
         }
 
+        // A clipped line goes on to the end of its paragraph, but is no wider than the room up to the margin. The
+        // character at the margin has the width that is left, and the characters after it have none.
+        if (lineBreakMode === CPLineBreakByClipping)
+        {
+            var widthUpToMargin = MAX(0.0, rightMargin - lineOrigin.x);
+
+            if (rangeWidth > widthUpToMargin)
+            {
+                rangeWidth = widthUpToMargin;
+                _isLineClipped = YES;
+            }
+        }
+
         advancements.push({width: rangeWidth - prevRangeWidth, height: ascent, descent: descent});
         prevRangeWidth = _lineWidth = rangeWidth;
 
         // Wrap lines against the tail indent (rightMargin) instead of container boundaries
-        if (lineOrigin.x + rangeWidth > rightMargin)
+        if (lineBreakMode !== CPLineBreakByClipping && lineOrigin.x + rangeWidth > rightMargin)
         {
+            // An attachment is placed in the same way in both wrapping modes, see above.
+            var breaksAtCharacter = lineBreakMode === CPLineBreakByCharWrapping && !isAttachment;
+
             /*
                 2026-12-23: The first letter after an image that filled its line could not be seen.
                 The typesetter knew no place to break after an attachment, so the first letter that
@@ -660,12 +693,25 @@ var _CPTypesetterDecimalSeparator = function()
                 the letter after it. The line now breaks after the attachment, and the word moves
                 down as a whole. wrapRange is empty then: the line holds nothing more.
             */
-            if (wrapWidth || followsAttachment)
+            if ((wrapWidth || followsAttachment) && !breaksAtCharacter)
             {
                 lineRange   = wrapRange;
                _lineWidth   = wrapWidth;
                _lineHeight  = wrapRange._height;
                _lineBase    = wrapRange._base;
+            }
+
+            /*
+                2026-12-24: Problem: if a word was longer than its line, the last letter on the line stood
+                outside the margin. Cause: the line broke after the first character that does not fit, not
+                before it. The first character on a line stays there, so that each line takes at least one.
+            */
+            else if (!isNewline && !isAttachment && (breaksAtCharacter || !isTabStop) && (lineRange.length > 1 || _lineFragments.length))
+            {
+                lineRange.length--;
+               _lineWidth   = previousLineWidth;
+               _lineHeight  = previousLineHeight;
+               _lineBase    = previousLineBase;
             }
 
             isNewline = YES;
@@ -709,6 +755,7 @@ var _CPTypesetterDecimalSeparator = function()
                     containerSizeWidth = containerSize.width - 2.0 * lineFragmentPadding;
                     containerSizeHeight = containerSize.height;
                     maximumNumberOfLines = [_currentTextContainer maximumNumberOfLines];
+                    containerLineBreakMode = [_currentTextContainer lineBreakMode];
                     numLinesInContainer = 0;
                 }
                 else if (hasMaximumNumberOfLines)
@@ -732,6 +779,7 @@ var _CPTypesetterDecimalSeparator = function()
             isTabStop       = NO;
             isAttachment    = NO;
             isWordWrapped   = NO;
+            _isLineClipped  = NO;
             _lineWidth      = 0;
             advancements    = [];
             currentAnchor   = 0;

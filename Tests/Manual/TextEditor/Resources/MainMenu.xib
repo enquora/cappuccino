@@ -536,6 +536,31 @@
                                     </items>
                                 </menu>
                             </menuItem>
+                            <menuItem title="Line Break" id="lB4-mD-i0m">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <menu key="submenu" title="Line Break" id="lB4-mD-s0b">
+                                    <items>
+                                        <menuItem title="Word Wrap" id="lB5-wW-i1m">
+                                            <modifierMask key="keyEquivalentModifierMask"/>
+                                            <connections>
+                                                <action selector="changeLineBreakMode:" target="-1" id="lB5-wW-a1c"/>
+                                            </connections>
+                                        </menuItem>
+                                        <menuItem title="Character Wrap" tag="1" id="lB6-cW-i2m">
+                                            <modifierMask key="keyEquivalentModifierMask"/>
+                                            <connections>
+                                                <action selector="changeLineBreakMode:" target="-1" id="lB6-cW-a2c"/>
+                                            </connections>
+                                        </menuItem>
+                                        <menuItem title="Clip" tag="2" id="lB7-cL-i3m">
+                                            <modifierMask key="keyEquivalentModifierMask"/>
+                                            <connections>
+                                                <action selector="changeLineBreakMode:" target="-1" id="lB7-cL-a3c"/>
+                                            </connections>
+                                        </menuItem>
+                                    </items>
+                                </menu>
+                            </menuItem>
                             <menuItem isSeparatorItem="YES" id="c67-9o-y2K">
                                 <modifierMask key="keyEquivalentModifierMask" command="YES"/>
                             </menuItem>
