@@ -478,9 +478,13 @@ var CPTypesetterTestMaximumLineCount = 20;
 */
 - (void)testEachModeBreaksTheLinesOfAParagraphInItsOwnWay
 {
-    var modes = [CPLineBreakByWordWrapping, CPLineBreakByCharWrapping, CPLineBreakByClipping],
+    var modes = [CPLineBreakByWordWrapping, CPLineBreakByCharWrapping, CPLineBreakByClipping,
+                 CPLineBreakByTruncatingHead, CPLineBreakByTruncatingTail, CPLineBreakByTruncatingMiddle],
         expectedRanges = [[@"{0, 22}", @"{22, 22}", @"{44, 2}"],
                           [@"{0, 29}", @"{29, 15}", @"{44, 2}"],
+                          [@"{0, 44}", @"{44, 2}"],
+                          [@"{0, 44}", @"{44, 2}"],
+                          [@"{0, 44}", @"{44, 2}"],
                           [@"{0, 44}", @"{44, 2}"]];
 
     [self makeLettersTenPointsWide];
@@ -668,6 +672,404 @@ var CPTypesetterTestMaximumLineCount = 20;
 
             [self assert:[self rangesOfLineFragments] equals:ranges message:message];
             [self assert:CPStringFromPoint([self originOfLineFragmentAtIndex:lastCharacter]) equals:origin message:message];
+        }
+    }
+}
+
+// MARK: Lines with an ellipsis
+
+/*
+    The three modes, in the order of the expected values in the tests below: head, tail, middle.
+*/
+- (CPArray)truncatingModes
+{
+    return [CPLineBreakByTruncatingHead, CPLineBreakByTruncatingTail, CPLineBreakByTruncatingMiddle];
+}
+
+/*
+    Returns the range of the text that is missing from the line with a character.
+*/
+- (CPString)missingRangeAtIndex:(unsigned)anIndex
+{
+    return CPStringFromRange([layoutManager truncatedGlyphRangeInLineFragmentForGlyphAtIndex:anIndex]);
+}
+
+- (CPString)noRange
+{
+    return CPStringFromRange(CPMakeRange(CPNotFound, 0));
+}
+
+/*
+    Returns the runs that show the line with a character. In a browser, each run with text is an element.
+*/
+- (CPArray)runsOfLineAtIndex:(unsigned)anIndex
+{
+    var fragments = layoutManager._lineFragments,
+        index = [fragments indexOfObject:[layoutManager _firstLineFragmentForLineFromLocation:anIndex]],
+        runs = [];
+
+    do
+        runs = runs.concat(fragments[index]._runs);
+    while (!fragments[index++]._isLast && index < fragments.length);
+
+    return runs;
+}
+
+/*
+    Returns the text that the line with a character shows, without its line end.
+*/
+- (CPString)textShownOnLineAtIndex:(unsigned)anIndex
+{
+    var runs = [self runsOfLineAtIndex:anIndex],
+        text = @"";
+
+    for (var i = 0; i < runs.length; i++)
+        text += runs[i].string || @"";
+
+    return text.replace(/\n/g, "");
+}
+
+/*
+    The line has room for 28 letters and the ellipsis. In the middle mode, the beginning and the end keep 14
+    letters each. The line end is not missing.
+*/
+- (void)testAnEllipsisStandsInPlaceOfTheMissingText
+{
+    var modes = [self truncatingModes],
+        expectedRanges = [@"{0, 7}", @"{28, 7}", @"{14, 7}"],
+        expectedTexts = [@"…hijklmnopqrstuvwxyzABCDEFGHI", @"abcdefghijklmnopqrstuvwxyzAB…", @"abcdefghijklmn…vwxyzABCDEFGHI"];
+
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < modes.length; i++)
+    {
+        var message = @"mode " + modes[i];
+
+        [self layOutString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHI\nb" lineBreakMode:modes[i]];
+
+        [self assert:expectedTexts[i] equals:[self textShownOnLineAtIndex:0] message:message];
+        [self assert:expectedRanges[i] equals:[self missingRangeAtIndex:0] message:message];
+        [self assert:expectedRanges[i] equals:[self missingRangeAtIndex:20] message:message];
+        [self assert:expectedRanges[i] equals:[self missingRangeAtIndex:35] message:message];
+
+        [self assert:@"b" equals:[self textShownOnLineAtIndex:36] message:message];
+        [self assert:[self noRange] equals:[self missingRangeAtIndex:36] message:message];
+    }
+}
+
+/*
+    The first missing character has the width of the ellipsis, and the others have none.
+*/
+- (void)testTheMissingTextTakesNoRoomBesideTheEllipsis
+{
+    var modes = [self truncatingModes],
+        indexes = [0, 1, 13, 14, 15, 21, 28, 29, 34, 35],
+        expectedExtents = [
+            [[5.0, 10.0], [15.0, 0.0], [75.0, 10.0], [85.0, 10.0], [95.0, 10.0], [155.0, 10.0], [225.0, 10.0], [235.0, 10.0], [285.0, 10.0], [295.0, 0.0]],
+            [[5.0, 10.0], [15.0, 10.0], [135.0, 10.0], [145.0, 10.0], [155.0, 10.0], [215.0, 10.0], [285.0, 10.0], [295.0, 0.0], [295.0, 0.0], [295.0, 0.0]],
+            [[5.0, 10.0], [15.0, 10.0], [135.0, 10.0], [145.0, 10.0], [155.0, 0.0], [155.0, 10.0], [225.0, 10.0], [235.0, 10.0], [285.0, 10.0], [295.0, 0.0]]
+        ];
+
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < modes.length; i++)
+    {
+        [self layOutString:[self lettersWithCount:35] + @"\nb" lineBreakMode:modes[i]];
+
+        for (var j = 0; j < indexes.length; j++)
+            [self assert:expectedExtents[i][j]
+                  equals:[self extentOfCharacterAtIndex:indexes[j]]
+                 message:@"mode " + modes[i] + @", character " + indexes[j]];
+
+        [self assert:290.0 equals:CGRectGetWidth([layoutManager usedRectForTextContainer:container])];
+        [self assertOrigin:CGPointMake(5.0, 20.0) ofLineFragmentAtIndex:36];
+    }
+}
+
+/*
+    29 letters fill the line. The other modes never show an ellipsis.
+*/
+- (void)testTextThatIsNotTruncatedHasNoEllipsis
+{
+    var modes = [self truncatingModes],
+        otherModes = [CPLineBreakByWordWrapping, CPLineBreakByCharWrapping, CPLineBreakByClipping];
+
+    [self assert:[self noRange] equals:[self missingRangeAtIndex:0]];
+
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < modes.length; i++)
+    {
+        [self layOutString:[self lettersWithCount:29] + @"\nb" lineBreakMode:modes[i]];
+
+        [self assert:[self lettersWithCount:29] equals:[self textShownOnLineAtIndex:0] message:@"mode " + modes[i]];
+        [self assert:[self noRange] equals:[self missingRangeAtIndex:0] message:@"mode " + modes[i]];
+    }
+
+    for (var i = 0; i < otherModes.length; i++)
+    {
+        [self layOutString:[self lettersWithCount:35] lineBreakMode:otherModes[i]];
+
+        [self assert:[self noRange] equals:[self missingRangeAtIndex:0] message:@"mode " + otherModes[i]];
+    }
+}
+
+/*
+    A tab keeps the width that it has in the complete line. Each of these lines has more than one line fragment.
+*/
+- (void)testALineWithTabsIsTruncatedAsAWhole
+{
+    [self makeLettersTenPointsWide];
+
+    // The tabs end at 28 and 56 points. 22 letters and the ellipsis fit after them.
+    [self layOutString:@"a\tb\t" + [self lettersWithCount:30] lineBreakMode:CPLineBreakByTruncatingTail];
+
+    [self assert:@"{26, 8}" equals:[self missingRangeAtIndex:0]];
+    [self assert:@"{26, 8}" equals:[self missingRangeAtIndex:33]];
+    [self assert:[33.0, 10.0] equals:[self extentOfCharacterAtIndex:2]];
+    [self assert:[281.0, 10.0] equals:[self extentOfCharacterAtIndex:26]];
+    [self assert:[291.0, 0.0] equals:[self extentOfCharacterAtIndex:33]];
+
+    // The tabs are 8 and 18 points wide.
+    [self layOutString:[self lettersWithCount:30] + @"\ta\tb" lineBreakMode:CPLineBreakByTruncatingHead];
+
+    [self assert:@"{0, 7}" equals:[self missingRangeAtIndex:33]];
+    [self assert:[15.0, 10.0] equals:[self extentOfCharacterAtIndex:7]];
+    [self assert:[245.0, 8.0] equals:[self extentOfCharacterAtIndex:30]];
+    [self assert:[253.0, 10.0] equals:[self extentOfCharacterAtIndex:31]];
+    [self assert:[263.0, 18.0] equals:[self extentOfCharacterAtIndex:32]];
+    [self assert:[281.0, 10.0] equals:[self extentOfCharacterAtIndex:33]];
+    [self assertOrigin:CGPointMake(253.0, 0.0) ofLineFragmentAtIndex:31];
+
+    // The missing text begins before the tab and ends after it.
+    [self layOutString:[self lettersWithCount:20] + @"\t" + [self lettersWithCount:20] lineBreakMode:CPLineBreakByTruncatingMiddle];
+
+    [self assert:@"{14, 13}" equals:[self missingRangeAtIndex:40]];
+    [self assert:[self lettersWithCount:14] + @"…" + [self lettersWithCount:14] equals:[self textShownOnLineAtIndex:0]];
+    [self assert:[155.0, 0.0] equals:[self extentOfCharacterAtIndex:20]];
+    [self assert:[155.0, 10.0] equals:[self extentOfCharacterAtIndex:27]];
+
+    // A tab that is the last character of the text can be missing as well.
+    [self layOutString:[self lettersWithCount:28] + @"\t" lineBreakMode:CPLineBreakByTruncatingTail];
+
+    [self assert:@"{28, 1}" equals:[self missingRangeAtIndex:0]];
+    [self assert:[285.0, 10.0] equals:[self extentOfCharacterAtIndex:28]];
+}
+
+- (unsigned)numberOfViewsOnLineAtIndex:(unsigned)anIndex
+{
+    var runs = [self runsOfLineAtIndex:anIndex],
+        count = 0;
+
+    for (var i = 0; i < runs.length; i++)
+    {
+        if (runs[i].view)
+            count++;
+    }
+
+    return count;
+}
+
+/*
+    The view is 100 points wide. At the head, 16 letters, the view and the last two letters remain.
+*/
+- (void)testAnAttachmentInTheMissingTextDoesNotShow
+{
+    var string = [self lettersWithCount:25] + _CPAttachmentCharacterAsString + @"aa",
+        modes = [CPLineBreakByTruncatingTail, CPLineBreakByTruncatingHead],
+        expectedRanges = [@"{25, 3}", @"{0, 9}"],
+        expectedCounts = [0, 1];
+
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < modes.length; i++)
+    {
+        var style = [self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0];
+
+        [style setLineBreakMode:modes[i]];
+        [self layOutString:string attachments:[[self viewWithSize:CGSizeMake(100.0, 50.0)]] style:style];
+
+        [self assert:expectedRanges[i] equals:[self missingRangeAtIndex:0] message:@"mode " + modes[i]];
+        [self assert:expectedCounts[i] equals:[self numberOfViewsOnLineAtIndex:0] message:@"mode " + modes[i]];
+    }
+}
+
+/*
+    The two parts of the emoji are 10 points wide each. There is room for the first part only.
+*/
+- (void)testAnEmojiIsMissingAsAWhole
+{
+    [self makeLettersTenPointsWide];
+    [self layOutString:[self lettersWithCount:27] + @"\uD83D\uDE00" + [self lettersWithCount:10] lineBreakMode:CPLineBreakByTruncatingTail];
+
+    [self assert:@"{27, 12}" equals:[self missingRangeAtIndex:0]];
+    [self assert:[self lettersWithCount:27] + @"…" equals:[self textShownOnLineAtIndex:0]];
+}
+
+/*
+    The line has room for 29 letters and a half, so 5 points are left beside the text.
+*/
+- (void)testALineWithAnEllipsisIsAligned
+{
+    var alignments = [CPLeftTextAlignment, CPCenterTextAlignment, CPRightTextAlignment, CPJustifiedTextAlignment],
+        expectedOrigins = [5.0, 7.5, 10.0, 5.0];
+
+    [container setSize:CGSizeMake(305.0, 1e7)];
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < alignments.length; i++)
+    {
+        var style = [self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0];
+
+        [style setAlignment:alignments[i]];
+        [style setLineBreakMode:CPLineBreakByTruncatingTail];
+        [self layOutString:[self lettersWithCount:35] attachments:[] style:style];
+
+        [self assert:[expectedOrigins[i], 10.0] equals:[self extentOfCharacterAtIndex:0] message:@"alignment " + alignments[i]];
+        [self assert:[expectedOrigins[i] + 280.0, 10.0] equals:[self extentOfCharacterAtIndex:28] message:@"alignment " + alignments[i]];
+    }
+}
+
+/*
+    The line has room for half a letter.
+*/
+- (void)testALineTooNarrowForTheEllipsisEndsAtTheMargin
+{
+    [container setSize:CGSizeMake(15.0, 1e7)];
+    [self makeLettersTenPointsWide];
+    [self layOutString:@"aaa" lineBreakMode:CPLineBreakByTruncatingTail];
+
+    [self assert:@"{0, 3}" equals:[self missingRangeAtIndex:0]];
+    [self assert:[5.0, 5.0] equals:[self extentOfCharacterAtIndex:0]];
+    [self assert:[10.0, 0.0] equals:[self extentOfCharacterAtIndex:2]];
+}
+
+- (void)testTheEllipsisHasTheColorOfTheTextThatItReplaces
+{
+    [self makeLettersTenPointsWide];
+    [self layOutString:[self lettersWithCount:35] lineBreakMode:CPLineBreakByTruncatingTail];
+    [textStorage addAttribute:CPForegroundColorAttributeName value:[CPColor redColor] range:CPMakeRange(20, 15)];
+
+    var runs = [self runsOfLineAtIndex:0];
+
+    [self assert:[[self lettersWithCount:20], [self lettersWithCount:8], @"…"] equals:[runs[0].string, runs[1].string, runs[2].string]];
+    [self assertTrue:![runs[0].color isEqual:[CPColor redColor]]];
+    [self assertTrue:[runs[2].color isEqual:[CPColor redColor]]];
+}
+
+/*
+    The rectangle covers the upper half of the first line, which is 12 points high. Text that takes no room
+    counts if there is a visible character after it. Without the last characters, the view would not draw them.
+*/
+- (void)testTheRangeOfALinePartlyInViewIncludesItsLastCharacter
+{
+    var modes = [CPLineBreakByWordWrapping, CPLineBreakByClipping, CPLineBreakByTruncatingHead, CPLineBreakByTruncatingTail, CPLineBreakByTruncatingMiddle],
+        expectedRanges = [@"{0, 29}", @"{0, 29}", @"{0, 35}", @"{0, 29}", @"{0, 35}"],
+        // Fonts are shared, so this one has a name of its own. The typesetter adds a fifth between the lines.
+        font = [CPFont fontWithName:@"CPTypesetterTest" size:10.0];
+
+    font._ascender = 8.0;
+    font._descender = -2.0;
+    font._lineHeight = 12.0;
+
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < modes.length; i++)
+    {
+        [self layOutString:[self lettersWithCount:35] lineBreakMode:modes[i]];
+        [textStorage addAttribute:CPFontAttributeName value:font range:CPMakeRange(0, 35)];
+
+        [self assert:expectedRanges[i]
+              equals:CPStringFromRange([layoutManager glyphRangeForBoundingRect:CGRectMake(0.0, 0.0, 300.0, 6.0) inTextContainer:container])
+             message:@"mode " + modes[i]];
+    }
+}
+
+/*
+    The first line holds "aaaa " and the second a word of 26 letters. The typesetter measures the word on the
+    first line, up to the first letter that does not fit, before it moves the word down.
+*/
+- (void)testTheRectangleAroundTwoLinesIsAsWideAsTheirText
+{
+    [self makeLettersTenPointsWide];
+    [self layOutString:@"aaaa " + [self lettersWithCount:26] lineBreakMode:CPLineBreakByWordWrapping];
+
+    [self assert:[@"{0, 5}", @"{5, 26}"] equals:[self rangesOfLineFragments]];
+
+    // The last letter of the first word, the space, and the first two letters of the second word.
+    var rect = [layoutManager boundingRectForGlyphRange:CPMakeRange(3, 4) inTextContainer:container];
+
+    [self assert:5.0 equals:CGRectGetMinX(rect)];
+    [self assert:55.0 equals:CGRectGetMaxX(rect)];
+}
+
+/*
+    The second line holds the rest of its paragraph, 32 characters. The first line breaks between words.
+*/
+- (void)testATextContainerTruncatesItsLastLine
+{
+    [self makeLettersTenPointsWide];
+    [self layOutString:@"aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd eeeeeeeeee\nf" lineBreakMode:CPLineBreakByWordWrapping];
+    [container setMaximumNumberOfLines:2];
+    [container setLineBreakMode:CPLineBreakByTruncatingTail];
+
+    [self assert:[@"{0, 22}", @"{22, 33}"] equals:[self rangesOfLineFragments]];
+    [self assert:[self noRange] equals:[self missingRangeAtIndex:0]];
+    [self assert:@"{50, 4}" equals:[self missingRangeAtIndex:22]];
+    [self assert:@"cccccccccc dddddddddd eeeeee…" equals:[self textShownOnLineAtIndex:22]];
+}
+
+/*
+    Returns where each character stands, the missing text of its line, and the text that its line shows.
+*/
+- (CPArray)descriptionOfLayout
+{
+    var descriptions = [],
+        count = [textStorage length];
+
+    for (var i = 0; i < count; i++)
+        descriptions.push([CPStringFromRect([layoutManager boundingRectForGlyphRange:CPMakeRange(i, 1) inTextContainer:container]),
+                           [self missingRangeAtIndex:i],
+                           [self textShownOnLineAtIndex:i]].join(@" "));
+
+    return descriptions;
+}
+
+/*
+    After a change, only some of the lines are laid out again. A complete layout of the same text shows
+    what they should be. The long line has a tab, so it has two line fragments.
+*/
+- (void)testAChangeOfTheTextKeepsTheEllipsis
+{
+    var modes = [self truncatingModes],
+        // The characters that are replaced, and the text that takes their place.
+        changes = [
+            [CPMakeRange(0, 0), @"x"],
+            [CPMakeRange(2, 1), @""],
+            [CPMakeRange(3, 0), @"\n"],
+            [CPMakeRange(6, 1), @""],
+            [CPMakeRange(20, 0), @"xx"],
+            [CPMakeRange(38, 1), @""],
+            [CPMakeRange(20, 0), @"\n"],
+            [CPMakeRange(41, 1), @""],
+            [CPMakeRange(10, 25), @""]
+        ];
+
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < modes.length; i++)
+    {
+        for (var j = 0; j < changes.length; j++)
+        {
+            [self layOutString:@"aa\n\n" + [self lettersWithCount:35] + @"\tb\nc" lineBreakMode:modes[i]];
+            [textStorage replaceCharactersInRange:changes[j][0] withString:changes[j][1]];
+
+            var description = [self descriptionOfLayout];
+
+            // Lays out the whole text.
+            [layoutManager textContainerChangedGeometry:container];
+
+            [self assert:[self descriptionOfLayout] equals:description message:@"mode " + modes[i] + @", change " + j];
         }
     }
 }

@@ -274,10 +274,13 @@ var CPTextContainerDefaultLength = 1e7;
     - \c CPLineBreakByWordWrapping, the default: the line breaks as its paragraph says.
     - \c CPLineBreakByCharWrapping: the line breaks before the first character that does not fit.
     - \c CPLineBreakByClipping: the line holds the rest of its paragraph, and ends at the margin.
+    - \c CPLineBreakByTruncatingHead, \c CPLineBreakByTruncatingTail, \c CPLineBreakByTruncatingMiddle: the
+      line holds the rest of its paragraph. An ellipsis stands in place of the text that has no room, at the
+      beginning, at the end or in the middle of the line.
 
-    The other modes have no effect yet. The last line is known only if the text container has a maximum
-    number of lines, see \c -setMaximumNumberOfLines:. For the lines above it, and for text without a
-    maximum, set the line break mode of the paragraph style.
+    The last line is known only if the text container has a maximum number of lines, see
+    \c -setMaximumNumberOfLines:. For the lines above it, and for text without a maximum, set the line break
+    mode of the paragraph style.
     @param aMode the line break mode
 */
 - (void)setLineBreakMode:(CPLineBreakMode)aMode

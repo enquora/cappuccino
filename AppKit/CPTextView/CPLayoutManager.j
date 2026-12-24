@@ -686,14 +686,19 @@ _oncontextmenuhandler = function () { return false; };
                 var glyphRange = CPMakeRange(CPNotFound, 0),
                     frames = [fragment glyphFrames];
 
+                /*
+                    2026-12-24: Problem: the last character of a line that is partly in view was left out.
+                    Cause: the length was counted from the second character on. It is now the distance to the
+                    last character in view, because missing text between two characters has no room to count.
+                */
                 for (var j = 0; j < frames.length; j++)
                 {
                     if (CGRectIntersectsRect(aRect, frames[j]))
                     {
                         if (glyphRange.location == CPNotFound)
                             glyphRange.location = fragment._range.location + j;
-                        else
-                            glyphRange.length++;
+
+                        glyphRange.length = fragment._range.location + j + 1 - glyphRange.location;
                     }
                 }
 
@@ -1116,6 +1121,25 @@ _oncontextmenuhandler = function () { return false; };
     return CGRectCreateCopy(lineFragment._usedRect);
 }
 
+/*!
+    Returns the range of the text that is missing from the line with a character, because the line is too long
+    and shows an ellipsis instead. If nothing is missing, the location of the range is \c CPNotFound and its
+    length is 0.
+
+    Text is missing if the line break mode is \c CPLineBreakByTruncatingHead, \c CPLineBreakByTruncatingTail
+    or \c CPLineBreakByTruncatingMiddle.
+    @param glyphIndex the index of any character on the line
+*/
+- (CPRange)truncatedGlyphRangeInLineFragmentForGlyphAtIndex:(unsigned)glyphIndex
+{
+    var lineFragment = _objectWithLocationInRange(_lineFragments, glyphIndex);
+
+    if (!lineFragment || !lineFragment._truncatedRange)
+        return CPMakeRange(CPNotFound, 0);
+
+    return CPMakeRangeCopy(lineFragment._truncatedRange);
+}
+
 - (CGPoint)locationForGlyphAtIndex:(unsigned)index
 {
     if (_lineFragments.length > 0 && index >= [self numberOfGlyphs] - 1)
@@ -1375,6 +1399,7 @@ var _objectsInRange = function(aList, aRange)
     CGRect          _usedRect;
     CGPoint         _location;
     CPRange         _range;
+    CPRange         _truncatedRange;    // the text that is missing from the whole line, nil if none is
     CPTextContainer _textContainer;
     CPMutableArray  _runs;
 }
@@ -1492,38 +1517,6 @@ var _objectsInRange = function(aList, aRange)
             }
             else
             {
-                var color = [attributes objectForKey:CPForegroundColorAttributeName],
-                    bgcolor = [attributes objectForKey:CPBackgroundColorAttributeName],
-                    font = [attributes objectForKey:CPFontAttributeName] || [textStorage font] || [CPFont systemFontOfSize:12.0];
-
-                var baselineOffset = [attributes objectForKey:CPBaselineOffsetAttributeName],
-                    superscript = [attributes objectForKey:CPSuperscriptAttributeName];
-
-                if (baselineOffset === nil || baselineOffset === undefined || typeof baselineOffset !== "number")
-                    baselineOffset = 0.0;
-
-                if (superscript === nil || superscript === undefined || typeof superscript !== "number")
-                    superscript = 0;
-
-                if (superscript !== 0)
-                {
-                    var size = [font size],
-                        scaledSize = size * 0.65,
-                        fontName = [font familyName],
-                        isBold = [font isBold],
-                        isItalic = [font isItalic];
-
-                    font = [CPFont _fontWithName:fontName size:scaledSize bold:isBold italic:isItalic];
-
-                    if (baselineOffset === 0.0)
-                    {
-                        if (superscript > 0)
-                            baselineOffset = size * 0.35;
-                        else
-                            baselineOffset = -size * 0.15;
-                    }
-                }
-
                 var currentLoc = effectiveRange.location,
                     strLen = string.length,
                     startIdx = 0;
@@ -1533,22 +1526,10 @@ var _objectsInRange = function(aList, aRange)
                     if (string.charCodeAt(i) === 9) // Tabulator-Zeichen '\t'
                     {
                         if (i > startIdx)
-                        {
-                            var subString = string.substring(startIdx, i),
-                                subRange = CPMakeRange(currentLoc + startIdx, i - startIdx),
-                                run = {
-                                    _range: subRange,
-                                    color: color,
-                                    font: font,
-                                    elem: nil,
-                                    string: subString,
-                                    bgcolor: bgcolor,
-                                    paragraphStyle: paragraphStyle,
-                                    underline: underline,
-                                    baselineOffset: baselineOffset
-                                };
-                            _runs.push(run);
-                        }
+                            _runs.push([self _runWithString:string.substring(startIdx, i)
+                                                      range:CPMakeRange(currentLoc + startIdx, i - startIdx)
+                                                 attributes:attributes
+                                                textStorage:textStorage]);
 
                         var tabRange = CPMakeRange(currentLoc + i, 1),
                             tabRun = {
@@ -1569,22 +1550,10 @@ var _objectsInRange = function(aList, aRange)
                 }
 
                 if (startIdx < strLen)
-                {
-                    var subString = string.substring(startIdx, strLen),
-                        subRange = CPMakeRange(currentLoc + startIdx, strLen - startIdx),
-                        run = {
-                            _range: subRange,
-                            color: color,
-                            font: font,
-                            elem: nil,
-                            string: subString,
-                            bgcolor: bgcolor,
-                            paragraphStyle: paragraphStyle,
-                            underline: underline,
-                            baselineOffset: baselineOffset
-                        };
-                    _runs.push(run);
-                }
+                    _runs.push([self _runWithString:string.substring(startIdx, strLen)
+                                              range:CPMakeRange(currentLoc + startIdx, strLen - startIdx)
+                                         attributes:attributes
+                                        textStorage:textStorage]);
             }
 
             if (!CPMaxRange(effectiveRange))
@@ -1593,6 +1562,53 @@ var _objectsInRange = function(aList, aRange)
     }
 
     return self;
+}
+
+/* @ignore
+    Returns a run that shows aString in place of the characters in aRange, which have these attributes.
+*/
+- (JSObject)_runWithString:(CPString)aString range:(CPRange)aRange attributes:(CPDictionary)attributes textStorage:(CPTextStorage)textStorage
+{
+    var font = [attributes objectForKey:CPFontAttributeName] || [textStorage font] || [CPFont systemFontOfSize:12.0],
+        baselineOffset = [attributes objectForKey:CPBaselineOffsetAttributeName],
+        superscript = [attributes objectForKey:CPSuperscriptAttributeName];
+
+    if (baselineOffset === nil || baselineOffset === undefined || typeof baselineOffset !== "number")
+        baselineOffset = 0.0;
+
+    if (superscript === nil || superscript === undefined || typeof superscript !== "number")
+        superscript = 0;
+
+    if (superscript !== 0)
+    {
+        var size = [font size],
+            scaledSize = size * 0.65,
+            fontName = [font familyName],
+            isBold = [font isBold],
+            isItalic = [font isItalic];
+
+        font = [CPFont _fontWithName:fontName size:scaledSize bold:isBold italic:isItalic];
+
+        if (baselineOffset === 0.0)
+        {
+            if (superscript > 0)
+                baselineOffset = size * 0.35;
+            else
+                baselineOffset = -size * 0.15;
+        }
+    }
+
+    return {
+        _range: aRange,
+        color: [attributes objectForKey:CPForegroundColorAttributeName],
+        font: font,
+        elem: nil,
+        string: aString,
+        bgcolor: [attributes objectForKey:CPBackgroundColorAttributeName],
+        paragraphStyle: [attributes objectForKey:CPParagraphStyleAttributeName] || [CPParagraphStyle defaultParagraphStyle],
+        underline: [attributes objectForKey:CPUnderlineStyleAttributeName] || CPUnderlineStyleNone,
+        baselineOffset: baselineOffset
+    };
 }
 
 - (void)setAdvancements:(CPArray)someAdvancements
@@ -1624,6 +1640,94 @@ var _objectsInRange = function(aList, aRange)
         _glyphsFrames[i].origin.y += (height - _fragmentRect.size.height);
 
     _fragmentRect.size.height = height;
+}
+
+/* @ignore
+    Shows an ellipsis in place of the text in aRange. The first character of that text gets the width of the
+    ellipsis, and the others take no room. A line with tabs or attachments has several fragments, and each of
+    them gets this message, so aRange can begin before the fragment and end after it.
+    @param aRange the range of the missing text
+    @param anEllipsis a run with the ellipsis and its attributes
+    @param aWidth the room that the ellipsis takes
+*/
+- (void)_replaceGlyphsInRange:(CPRange)aRange withEllipsis:(JSObject)anEllipsis width:(float)aWidth
+{
+    var missingRange = CPIntersectionRange(aRange, _range),
+        runs = [],
+        count = _runs.length;
+
+    _truncatedRange = CPMakeRangeCopy(aRange);
+
+    if (!missingRange.length)
+        return;
+
+    for (var i = missingRange.location; i < CPMaxRange(missingRange); i++)
+        _glyphsFrames[i - _range.location].size.width = 0.0;
+
+    if (missingRange.location === aRange.location)
+    {
+        var index = aRange.location - _range.location;
+
+        _glyphsFrames[index].size.width = aWidth;
+        _glyphsFrames[index]._descent = ([anEllipsis.font descender] || 0.0) + anEllipsis.baselineOffset;
+        _glyphsOffsets[index] = _location.y - ([anEllipsis.font ascender] || 0.0) - anEllipsis.baselineOffset;
+    }
+
+    for (var i = 0; i < count; i++)
+    {
+        var run = _runs[i],
+            range = run._range,
+            missingPart = CPIntersectionRange(aRange, range);
+
+        if (!missingPart.length)
+        {
+            runs.push(run);
+            continue;
+        }
+
+        if (range.location < missingPart.location)
+            runs.push([self _partOfRun:run range:CPMakeRange(range.location, missingPart.location - range.location)]);
+
+        // Like a tab, missing text has a run without a string. An attachment there has no view, so it does not show.
+        if (missingPart.location === aRange.location)
+            runs.push(Object.assign({}, anEllipsis, {_range: missingPart}));
+        else
+            runs.push(Object.assign({}, run, {_range: missingPart, string: nil, view: nil}));
+
+        if (CPMaxRange(missingPart) < CPMaxRange(range))
+            runs.push([self _partOfRun:run range:CPMakeRange(CPMaxRange(missingPart), CPMaxRange(range) - CPMaxRange(missingPart))]);
+    }
+
+    _runs = runs;
+}
+
+/* @ignore
+    Returns a run with the text of aRun that is in aRange.
+*/
+- (JSObject)_partOfRun:(JSObject)aRun range:(CPRange)aRange
+{
+    return Object.assign({}, aRun, {_range: aRange, string: aRun.string.substr(aRange.location - aRun._range.location, aRange.length)});
+}
+
+/* @ignore
+    Moves the fragment to a new place on its line, and makes it as wide as its glyphs.
+    @param anX where the fragment begins
+    @param anOffset how far the alignment of the paragraph moves the glyphs from there
+*/
+- (void)_setOriginX:(float)anX glyphOffset:(float)anOffset
+{
+    var x = anX + anOffset,
+        count = _glyphsFrames.length;
+
+    for (var i = 0; i < count; i++)
+    {
+        _glyphsFrames[i].origin.x = x;
+        x += _glyphsFrames[i].size.width;
+    }
+
+    _location.x = anOffset;
+    _fragmentRect.origin.x = _usedRect.origin.x = anX;
+    _fragmentRect.size.width = _usedRect.size.width = x - anX - anOffset;
 }
 
 - (CPString)description
@@ -1814,6 +1918,9 @@ var _objectsInRange = function(aList, aRange)
     var l = _runs.length;
 
     _range.location += rangeOffset;
+
+    if (_truncatedRange)
+        _truncatedRange.location += rangeOffset;
 
     for (var i = 0; i < l; i++)
     {

@@ -370,8 +370,9 @@ var _sharedDefaultParagraphStyle = nil;
       than the line breaks before the first character that does not fit.
     - \c CPLineBreakByCharWrapping: the line breaks before the first character that does not fit.
     - \c CPLineBreakByClipping: the paragraph has one line, which ends at the margin. The rest does not show.
-
-    A text view does not support the modes that show an ellipsis yet, and wraps words instead.
+    - \c CPLineBreakByTruncatingHead, \c CPLineBreakByTruncatingTail, \c CPLineBreakByTruncatingMiddle: the
+      paragraph has one line. An ellipsis stands in place of the text that has no room, at the beginning, at
+      the end or in the middle of the line.
     @param aLineBreakMode the line break mode
 */
 - (void)setLineBreakMode:(CPLineBreakMode)aLineBreakMode

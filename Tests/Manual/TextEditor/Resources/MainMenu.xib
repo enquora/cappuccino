@@ -558,6 +558,24 @@
                                                 <action selector="changeLineBreakMode:" target="-1" id="lB7-cL-a3c"/>
                                             </connections>
                                         </menuItem>
+                                        <menuItem title="Truncate Head" tag="3" id="lB8-tH-i4m">
+                                            <modifierMask key="keyEquivalentModifierMask"/>
+                                            <connections>
+                                                <action selector="changeLineBreakMode:" target="-1" id="lB8-tH-a4c"/>
+                                            </connections>
+                                        </menuItem>
+                                        <menuItem title="Truncate Tail" tag="4" id="lB9-tT-i5m">
+                                            <modifierMask key="keyEquivalentModifierMask"/>
+                                            <connections>
+                                                <action selector="changeLineBreakMode:" target="-1" id="lB9-tT-a5c"/>
+                                            </connections>
+                                        </menuItem>
+                                        <menuItem title="Truncate Middle" tag="5" id="lB0-tM-i6m">
+                                            <modifierMask key="keyEquivalentModifierMask"/>
+                                            <connections>
+                                                <action selector="changeLineBreakMode:" target="-1" id="lB0-tM-a6c"/>
+                                            </connections>
+                                        </menuItem>
                                     </items>
                                 </menu>
                             </menuItem>

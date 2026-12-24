@@ -1969,6 +1969,26 @@
 }
 
 /*
+    The line shows "one two th" and the ellipsis, which ends 110 points from its beginning.
+*/
+- (void)testTheInsertionPointInMissingTextStandsAfterTheEllipsis
+{
+    [self showFourLinesInWidth:125.0];
+
+    var style = [[CPParagraphStyle defaultParagraphStyle] mutableCopy],
+        endOfEllipsis = [textView textContainerOrigin].x + [[textView textContainer] lineFragmentPadding] + 110.0;
+
+    [style setLineBreakMode:CPLineBreakByTruncatingTail];
+    [[textView textStorage] addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(0, 34)];
+
+    [self assert:[self insertionPointAtCharacter:11] equals:[self insertionPointAtCharacter:13]];
+    [self assert:endOfEllipsis equals:CGRectGetMinX([textView _getCaretRect])];
+
+    [textView setSelectedRange:CPMakeRange(10, 0)];
+    [self assert:endOfEllipsis - 10.0 equals:CGRectGetMinX([textView _getCaretRect])];
+}
+
+/*
     The part in view is one line high and first shows the first line.
 */
 - (void)testScrollingToTextThatIsNotLaidOutShowsTheLastLine

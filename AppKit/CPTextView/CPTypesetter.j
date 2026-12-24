@@ -33,6 +33,7 @@
 
 @global CPBaselineOffsetAttributeName
 @global CPSuperscriptAttributeName
+@global _CPCellTextUnits
 
 // forward declare these classes for type matching
 @class CPLayoutManager
@@ -49,7 +50,8 @@ CPTypesetterLineBreakAction       = 1 << 3;
 CPTypesetterParagraphBreakAction  = 1 << 4;
 CPTypesetterContainerBreakAction  = 1 << 5;
 
-var CPSystemTypesetterFactory,
+var CPTypesetterEllipsis = @"…",
+    CPSystemTypesetterFactory,
     _sharedSimpleTypesetter,
     _CPTypesetterCachedDecimalSeparator = nil;
 
@@ -132,7 +134,8 @@ var _CPTypesetterDecimalSeparator = function()
     float               _lineHeight;
     float               _lineBase;
     float               _lineWidth;
-    BOOL                _isLineClipped;
+    CPLineBreakMode     _lineBreakMode;
+    BOOL                _isLineTooLong;     // for a line that does not break, if it reaches past the margin
 
     unsigned            _indexOfCurrentContainer;
 
@@ -219,7 +222,7 @@ var _CPTypesetterDecimalSeparator = function()
 
     var fragment = [_layoutManager._lineFragments lastObject];
     fragment._isLast = !sameLine;
-    fragment._isClipped = _isLineClipped;
+    fragment._isClipped = _isLineTooLong && _lineBreakMode === CPLineBreakByClipping;
     _lineFragments.push(fragment);
 
     [_layoutManager setLineFragmentRect:rect forGlyphRange:lineRange usedRect:rect];
@@ -278,10 +281,126 @@ var _CPTypesetterDecimalSeparator = function()
     for (var i = 0 ; i < l ; i++)
         [_lineFragments[i] _adjustForHeight:_lineHeight];
 
+    if (!sameLine)
+        [self _truncateLineAtRightMargin:rightMargin];
+
     if (!lineCount)  // do not rescue on first line
         return NO;
 
+    // Only a complete line shows whether an ellipsis is needed, and where. Its first fragments can still change.
+    if (sameLine && [self _truncatesLine])
+        return NO;
+
     return ([_layoutManager _rescuingInvalidFragmentsWasPossibleForGlyphRange:lineRange]);
+}
+
+/* @ignore
+    Returns whether the current line shows an ellipsis if it is too long.
+*/
+- (BOOL)_truncatesLine
+{
+    return _lineBreakMode === CPLineBreakByTruncatingHead || _lineBreakMode === CPLineBreakByTruncatingTail || _lineBreakMode === CPLineBreakByTruncatingMiddle;
+}
+
+/* @ignore
+    Shortens the current line to the room up to the margin, if it is too long and its line break mode shows an
+    ellipsis. The line is complete, and _lineFragments holds all of its text.
+
+    As many characters stay as fit beside the ellipsis: those at the end, those at the beginning, or the same
+    number at both ends. The beginning then keeps the odd one, as in a cell. The line end is never missing.
+    If there is no room for the whole ellipsis, it is cut off at the margin.
+*/
+- (void)_truncateLineAtRightMargin:(float)rightMargin
+{
+    if (!_isLineTooLong || ![self _truncatesLine])
+        return;
+
+    var count = _lineFragments.length,
+        firstFragment = _lineFragments[0],
+        lineStart = firstFragment._range.location,
+        lineEnd = CPMaxRange(_lineFragments[count - 1]._range),
+        x = CGRectGetMinX(firstFragment._fragmentRect),
+        availableWidth = MAX(0.0, rightMargin + [_currentTextContainer lineFragmentPadding] - x),
+        theString = [_textStorage string],
+        lastCharCode = theString.charCodeAt(lineEnd - 1),
+        frames = [];
+
+    for (var i = 0; i < count; i++)
+        frames = frames.concat([_lineFragments[i] glyphFrames]);
+
+    if (lastCharCode === 10 || lastCharCode === 13)
+        lineEnd--;
+
+    var units = _CPCellTextUnits(theString.substring(lineStart, lineEnd)),
+        missingRange = CPMakeRange(lineStart, lineEnd - lineStart),
+        ellipsis = [self _ellipsisForGlyphAtIndex:lineStart],
+        keptWidth = 0.0,
+        countAtStart = 0,
+        countAtEnd = 0;
+
+    // Keeps one more character, until the next one does not fit. At least one character is missing.
+    while (countAtStart + countAtEnd < units.length - 1)
+    {
+        var isAtStart = _lineBreakMode === CPLineBreakByTruncatingTail || (_lineBreakMode === CPLineBreakByTruncatingMiddle && countAtStart <= countAtEnd),
+            unitLength = units[isAtStart ? countAtStart : units.length - 1 - countAtEnd].length,
+            range = CPMakeRange(missingRange.location + (isAtStart ? unitLength : 0), missingRange.length - unitLength),
+            unitIndex = (isAtStart ? missingRange.location : CPMaxRange(range)) - lineStart,
+            rangeEllipsis = isAtStart ? [self _ellipsisForGlyphAtIndex:range.location] : ellipsis,
+            width = keptWidth;
+
+        for (var i = 0; i < unitLength; i++)
+            width += frames[unitIndex + i].size.width;
+
+        if (width + rangeEllipsis.width > availableWidth)
+            break;
+
+        if (isAtStart)
+            countAtStart++;
+        else
+            countAtEnd++;
+
+        missingRange = range;
+        ellipsis = rangeEllipsis;
+        keptWidth = width;
+    }
+
+    var ellipsisWidth = MIN(ellipsis.width, availableWidth),
+        glyphOffset = 0.0;
+
+    switch ([_currentParagraph alignment])
+    {
+        case CPCenterTextAlignment:
+            glyphOffset = (availableWidth - keptWidth - ellipsisWidth) / 2.0;
+            break;
+
+        case CPRightTextAlignment:
+            glyphOffset = availableWidth - keptWidth - ellipsisWidth;
+            break;
+    }
+
+    for (var i = 0; i < count; i++)
+    {
+        var fragment = _lineFragments[i];
+
+        [fragment _replaceGlyphsInRange:missingRange withEllipsis:ellipsis.run width:ellipsisWidth];
+        [fragment _setOriginX:x glyphOffset:glyphOffset];
+        fragment._isClipped = ellipsisWidth < ellipsis.width;
+
+        x = CGRectGetMaxX(fragment._fragmentRect);
+    }
+}
+
+/* @ignore
+    Returns an ellipsis with the attributes of the character that it replaces, and its width.
+*/
+- (JSObject)_ellipsisForGlyphAtIndex:(unsigned)anIndex
+{
+    var run = [_lineFragments[0] _runWithString:CPTypesetterEllipsis
+                                          range:CPMakeRange(anIndex, 1)
+                                     attributes:[_textStorage attributesAtIndex:anIndex effectiveRange:nil]
+                                    textStorage:_textStorage];
+
+    return {run: run, width: [CPTypesetterEllipsis sizeWithFont:run.font inWidth:NULL].width};
 }
 
 - (void)layoutGlyphsInLayoutManager:(CPLayoutManager)layoutManager
@@ -306,7 +425,8 @@ var _CPTypesetterDecimalSeparator = function()
     _lineHeight = 0;
     _lineBase = 0;
     _lineWidth = 0;
-    _isLineClipped = NO;
+    _lineBreakMode = CPLineBreakByWordWrapping;
+    _isLineTooLong = NO;
 
     // containerSizeWidth is the width inside the line fragment padding at both ends.
     var containerSize = [_currentTextContainer _layoutSize],
@@ -479,8 +599,9 @@ var _CPTypesetterDecimalSeparator = function()
 
         // The line break mode of a text container is for its last line. Word wrapping, the default, leaves that
         // line to its paragraph.
-        var isLastLineInContainer = maximumNumberOfLines && numLinesInContainer === maximumNumberOfLines - 1,
-            lineBreakMode = isLastLineInContainer && containerLineBreakMode !== CPLineBreakByWordWrapping ? containerLineBreakMode : currentParagraphLineBreakMode;
+        var isLastLineInContainer = maximumNumberOfLines && numLinesInContainer === maximumNumberOfLines - 1;
+
+        _lineBreakMode = isLastLineInContainer && containerLineBreakMode !== CPLineBreakByWordWrapping ? containerLineBreakMode : currentParagraphLineBreakMode;
 
         // The line as it is before this character. It keeps this size if it breaks here.
         var previousLineHeight = _lineHeight,
@@ -505,7 +626,9 @@ var _CPTypesetterDecimalSeparator = function()
 
         // Text past the end of a clipped line takes no room, so it is not measured. It can be very long.
         var currentCharCode = theString.charCodeAt(glyphIndex),
-            rangeWidth = _isLineClipped ? prevRangeWidth : [theString.substr(measuringRange.location, measuringRange.length) sizeWithFont:currentFont inWidth:NULL].width + currentAnchor;
+            clipsLine = _lineBreakMode === CPLineBreakByClipping,
+            truncatesLine = [self _truncatesLine],
+            rangeWidth = clipsLine && _isLineTooLong ? prevRangeWidth : [theString.substr(measuringRange.location, measuringRange.length) sizeWithFont:currentFont inWidth:NULL].width + currentAnchor;
 
         switch (currentCharCode)
         {
@@ -666,14 +789,27 @@ var _CPTypesetterDecimalSeparator = function()
 
         // A clipped line goes on to the end of its paragraph, but is no wider than the room up to the margin. The
         // character at the margin has the width that is left, and the characters after it have none.
-        if (lineBreakMode === CPLineBreakByClipping)
+        if (clipsLine && lineOrigin.x + rangeWidth > rightMargin)
         {
-            var widthUpToMargin = MAX(0.0, rightMargin - lineOrigin.x);
+            rangeWidth = MAX(0.0, rightMargin - lineOrigin.x);
+            _isLineTooLong = YES;
+        }
 
-            if (rangeWidth > widthUpToMargin)
+        // A line with an ellipsis also goes on to the end of its paragraph. It is shortened when it is complete.
+        // The last character decides, because an emoji can be wider until all of its code units are measured.
+        if (truncatesLine)
+        {
+            if (!isNewline)
+                _isLineTooLong = lineOrigin.x + rangeWidth > rightMargin;
+
+            // Text without spaces is measured in parts that are no longer than a line, because it can be very
+            // long. A character of two code units stays in one part.
+            var nextCharCode = theString.charCodeAt(glyphIndex + 1);
+
+            if (rangeWidth - currentAnchor > containerSizeWidth && !(nextCharCode >= 0xDC00 && nextCharCode <= 0xDFFF))
             {
-                rangeWidth = widthUpToMargin;
-                _isLineClipped = YES;
+                measuringRange = CPMakeRange(glyphIndex + 1, 0);
+                currentAnchor = rangeWidth;
             }
         }
 
@@ -681,10 +817,10 @@ var _CPTypesetterDecimalSeparator = function()
         prevRangeWidth = _lineWidth = rangeWidth;
 
         // Wrap lines against the tail indent (rightMargin) instead of container boundaries
-        if (lineBreakMode !== CPLineBreakByClipping && lineOrigin.x + rangeWidth > rightMargin)
+        if (!clipsLine && !truncatesLine && lineOrigin.x + rangeWidth > rightMargin)
         {
             // An attachment is placed in the same way in both wrapping modes, see above.
-            var breaksAtCharacter = lineBreakMode === CPLineBreakByCharWrapping && !isAttachment;
+            var breaksAtCharacter = _lineBreakMode === CPLineBreakByCharWrapping && !isAttachment;
 
             /*
                 2026-12-23: The first letter after an image that filled its line could not be seen.
@@ -713,6 +849,13 @@ var _CPTypesetterDecimalSeparator = function()
                _lineHeight  = previousLineHeight;
                _lineBase    = previousLineBase;
             }
+
+            /*
+                2026-12-24: Problem: the range of the characters in a rectangle could go on into the next line,
+                and the rectangle around characters on two lines could be too wide. Cause: the characters that
+                move to the next line had been measured, and their widths stayed with this line.
+            */
+            advancements.length = lineRange.length;
 
             isNewline = YES;
             isWordWrapped = YES;
@@ -770,6 +913,7 @@ var _CPTypesetterDecimalSeparator = function()
 
                 numLines++;
                 isNewline = NO;
+                _isLineTooLong = NO;
                 _lineFragments = [];
                 _lineHeight    = 0;
                 _lineBase      = 0;
@@ -779,7 +923,6 @@ var _CPTypesetterDecimalSeparator = function()
             isTabStop       = NO;
             isAttachment    = NO;
             isWordWrapped   = NO;
-            _isLineClipped  = NO;
             _lineWidth      = 0;
             advancements    = [];
             currentAnchor   = 0;
@@ -798,6 +941,10 @@ var _CPTypesetterDecimalSeparator = function()
     // Flush remaining characters
     if (lineRange.length)
         [self _flushRange:lineRange lineOrigin:lineOrigin currentContainer:_currentTextContainer advancements:advancements lineCount:numLines sameLine:NO wordWrapped:NO rightMargin:rightMargin];
+
+    // A text that ends with a tab or an attachment has no characters left, but its last line ends here as well.
+    else
+        [self _truncateLineAtRightMargin:rightMargin];
 
     // The empty line after the text starts inside the padding, and at least 1 point in, so the insertion point stays visible.
     var rect = CGRectMake(MAX(1.0, lineFragmentPadding), lineOrigin.y - descent, containerSizeWidth, currentFontLineHeight);
