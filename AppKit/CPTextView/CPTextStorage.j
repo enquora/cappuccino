@@ -78,11 +78,11 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
 {
     CPColor                         _foregroundColor @accessors(property=foregroundColor);
     CPFont                          _font            @accessors(property=font);
-    CPMutableArray                  _layoutManagers  @accessors(getter=layoutManagers);
-    CPRange                         _editedRange     @accessors(getter=editedRange);
+    CPMutableArray                  _layoutManagers;
+    CPRange                         _editedRange;
     id <CPTextStorageDelegate>      _delegate        @accessors(property=delegate);
-    int                             _changeInLength  @accessors(property=changeInLength);
-    unsigned                        _editedMask      @accessors(property=editedMask);
+    int                             _changeInLength;
+    unsigned                        _editedMask;
 
     int                             _editCount; // {begin,end}Editing counter
     unsigned                        _implementedDelegateMethods;
@@ -150,6 +150,15 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
 // MARK: -
 // MARK: Layout manager methods
 
+/*!
+    Returns a new array with the layout managers of the text storage. Changes to the array do not change
+    the text storage. Use \c -addLayoutManager: and \c -removeLayoutManager: for that.
+*/
+- (CPArray)layoutManagers
+{
+    return [_layoutManagers copy];
+}
+
 - (void)addLayoutManager:(CPLayoutManager)aManager
 {
     if ([_layoutManagers containsObject:aManager])
@@ -171,6 +180,44 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
 
 // MARK: -
 // MARK: Editing methods
+
+/*
+    The three methods below describe the change that the layout managers have not been told of yet. The
+    delegate can use them while it is told of a change. They only return values. The change itself is
+    recorded by -edited:range:changeInLength:.
+
+    2026-12-24: Problem: if a delegate extended the range from -editedRange, for example to whole
+    paragraphs, the layout managers were told of that range instead of the changed one. Cause: the
+    method returned the object in which the text storage records the range. A range is an object in
+    JavaScript, where it is a value in C.
+*/
+
+/*!
+    Returns what has changed: \c CPTextStorageEditedCharacters, \c CPTextStorageEditedAttributes or
+    both, or 0 if nothing has.
+*/
+- (CPTextStorageEditActions)editedMask
+{
+    return _editedMask;
+}
+
+/*!
+    Returns the range of the changed characters, as it is after the change, or {CPNotFound, 0} if
+    nothing has changed.
+*/
+- (CPRange)editedRange
+{
+    return CPMakeRangeCopy(_editedRange);
+}
+
+/*!
+    Returns the number of characters that the change has added to the text, or the negative number of
+    characters that it has removed.
+*/
+- (CPInteger)changeInLength
+{
+    return _changeInLength;
+}
 
 /*!
     Fixes the attributes of the characters in \c aRange, see \c -fixAttributesInRange:.

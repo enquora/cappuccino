@@ -664,6 +664,62 @@ var descriptionOfStyles = function(aText)
     [self assert:0 equals:[textStorage changeInLength]];
 }
 
+/*
+    A delegate often extends the range of the change, for example to whole paragraphs, to color the
+    text there. The layout managers are told of the change as it was made.
+*/
+- (void)testChangingTheReturnedRangeLeavesTheReportAsItIs
+{
+    var changeReturnedRange = function()
+        {
+            var range = [textStorage editedRange];
+
+            range.location = 0;
+            range.length = 1;
+        },
+        delegate = [[_CPTextStorageTestDelegate alloc] init];
+
+    // While nothing has changed.
+    changeReturnedRange();
+    [textStorage replaceCharactersInRange:CPMakeRange(4, 3) withString:@"2"];
+    [self assert:@"characters {4, 1} -2" equals:[self reports]];
+
+    // Within a group.
+    [self makeTextStorage];
+    [textStorage beginEditing];
+    [textStorage replaceCharactersInRange:CPMakeRange(4, 3) withString:@"2"];
+    changeReturnedRange();
+    [textStorage endEditing];
+    [self assert:@"characters {4, 1} -2" equals:[self reports]];
+
+    // In the delegate.
+    [self makeTextStorage];
+    [delegate setChangeInDid:changeReturnedRange];
+    [textStorage setDelegate:delegate];
+    [textStorage replaceCharactersInRange:CPMakeRange(4, 3) withString:@"2"];
+    [self assert:@"characters {4, 1} -2" equals:[self reports]];
+}
+
+/*
+    Only a change of the text, or -edited:range:changeInLength:, records a change.
+*/
+- (void)testTheRecordOfAChangeCannotBeSet
+{
+    [self assertFalse:[textStorage respondsToSelector:@selector(setEditedMask:)]];
+    [self assertFalse:[textStorage respondsToSelector:@selector(setEditedRange:)]];
+    [self assertFalse:[textStorage respondsToSelector:@selector(setChangeInLength:)]];
+}
+
+- (void)testChangingTheReturnedLayoutManagersLeavesThoseOfTheTextStorage
+{
+    [[textStorage layoutManagers] removeAllObjects];
+
+    [self assert:[recorder] equals:[textStorage layoutManagers]];
+
+    [textStorage replaceCharactersInRange:CPMakeRange(4, 3) withString:@"2"];
+    [self assert:@"characters {4, 1} -2" equals:[self reports]];
+}
+
 - (void)testTheDeprecatedMethodsOfTheDelegateAreBothSent
 {
     var delegate = [[_CPTextStorageTestDeprecatedDelegate alloc] init];
