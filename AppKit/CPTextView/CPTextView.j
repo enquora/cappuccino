@@ -319,6 +319,12 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
     _isVerticallyResizable = YES;
     _isHorizontallyResizable = NO;
 
+    /*
+        As in Cocoa. In a CPView the notifications are off at first. A text view posted them only while its
+        text container tracked its size.
+    */
+    [self setPostsFrameChangedNotifications:YES];
+
     _typingAttributes = [CPMutableDictionary new];
     _selectedTextAttributes = [CPMutableDictionary new];
 
@@ -1104,7 +1110,7 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
     [self invalidateTextContainerOrigin];
 
     // A container that tracks the text view's size must shrink or grow with the new inset.
-    [_textContainer textViewFrameChanged:nil];
+    [_textContainer _fitToTextView];
 
     // The lines start at another place, also in a container that keeps its size.
     [self _updateRulerIfClient];
@@ -3292,6 +3298,14 @@ Sets the selection to a range of characters in response to user action.
     }
 
     [super setFrameSize:desiredSize];
+}
+
+/* @ignore
+    Fits a text container that tracks the size of the text view, before observers learn of the new size.
+*/
+- (void)_frameSizeDidChange
+{
+    [_textContainer _fitToTextView];
 }
 
 - (void)scrollRangeToVisible:(CPRange)aRange

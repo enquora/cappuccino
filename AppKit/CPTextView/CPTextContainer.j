@@ -51,7 +51,7 @@ CPLineSweepUp = 3;
     @global
     @group CPLineMovementDirection
 */
-CPLineDoesntMoves = 0;
+CPLineDoesntMove = 0;
 /*
     @global
     @group CPLineMovementDirection
@@ -292,59 +292,64 @@ var CPTextContainerDefaultLength = 1e7;
     [_layoutManager textContainerChangedGeometry:self];
 }
 
-// Controls whether the receiver adjusts the width of its bounding rectangle when its text view is resized.
+/*!
+    Returns whether the width of the text container follows the width of its text view. The default is \c NO.
+*/
 - (BOOL)widthTracksTextView
 {
     return _widthTracksTextView;
 }
 
+/*!
+    Sets whether the width of the text container follows the width of its text view. The text container is
+    narrower than the text view by twice the width of the text container inset.
+
+    Do not use this in a text view that is horizontally resizable: the text view takes its width from the
+    text, and the text would take its width from the text view.
+    @param flag \c YES if the text container follows the text view. This takes effect at the next change
+           of the text view's size.
+*/
 - (void)setWidthTracksTextView:(BOOL)flag
 {
-    if (_widthTracksTextView === flag)
-        return;
-
     _widthTracksTextView = flag;
-    [self _updateFrameObserver];
 }
 
-// Controls whether the receiver adjusts the height of its bounding rectangle when its text view is resized.
+/*!
+    Returns whether the height of the text container follows the height of its text view. The default is \c NO.
+*/
 - (BOOL)heightTracksTextView
 {
     return _heightTracksTextView;
 }
 
+/*!
+    Sets whether the height of the text container follows the height of its text view. The text container is
+    lower than the text view by twice the height of the text container inset.
+
+    Do not use this in a text view that is vertically resizable: the text view takes its height from the
+    text, and the room for the text would depend on the height of the text view.
+    @param flag \c YES if the text container follows the text view. This takes effect at the next change
+           of the text view's size.
+*/
 - (void)setHeightTracksTextView:(BOOL)flag
 {
-    if (_heightTracksTextView === flag)
+    _heightTracksTextView = flag;
+}
+
+/* @ignore
+    Fits the text container inside the text container inset of its text view, in each direction that it
+    tracks. The text view sends this message when its size or its inset changes.
+
+    2026-12-24: Problem: an application that observed the frame of a text view received no more
+    notifications once its text container stopped tracking its size. If the application turned the
+    notifications off, the text no longer followed the text view. Cause: the text container observed the
+    same notifications, and turned them on and off for its own use. The text view now sends this message.
+*/
+- (void)_fitToTextView
+{
+    if (!_textView)
         return;
 
-    _heightTracksTextView = flag;
-    [self _updateFrameObserver];
-}
-
-- (void)_updateFrameObserver
-{
-    if (_textView)
-    {
-        [[CPNotificationCenter defaultCenter] removeObserver:self
-                                                        name:CPViewFrameDidChangeNotification
-                                                      object:_textView];
-
-        var flag = _widthTracksTextView || _heightTracksTextView;
-        [_textView setPostsFrameChangedNotifications:flag];
-
-        if (flag)
-        {
-            [[CPNotificationCenter defaultCenter] addObserver:self
-                                                     selector:@selector(textViewFrameChanged:)
-                                                         name:CPViewFrameDidChangeNotification
-                                                       object:_textView];
-        }
-    }
-}
-
-- (void)textViewFrameChanged:(CPNotification)aNotification
-{
     // As in Cocoa, a tracking container fills the text view inside its text container inset on both sides.
     var newSize = CGSizeMake(_size.width, _size.height),
         frameSize = [_textView frame].size,
@@ -381,11 +386,8 @@ var CPTextContainerDefaultLength = 1e7;
         return;
 
     _textView = aTextView;
-    [self _updateFrameObserver];
     [_textView setTextContainer:self];
-
-    // Fit a container that tracks the text view's size inside the text container inset.
-    [self textViewFrameChanged:nil];
+    [self _fitToTextView];
     [_layoutManager textContainerChangedTextView:self];
 }
 
@@ -398,9 +400,6 @@ var CPTextContainerDefaultLength = 1e7;
     if (!_textView)
         return;
 
-    [[CPNotificationCenter defaultCenter] removeObserver:self
-                                                    name:CPViewFrameDidChangeNotification
-                                                  object:_textView];
     _textView = nil;
     [_layoutManager textContainerChangedTextView:self];
 }

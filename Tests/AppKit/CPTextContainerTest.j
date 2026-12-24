@@ -11,7 +11,8 @@
 */
 @implementation CPTextContainerTest : OJTestCase
 {
-    CPFont font;
+    CPFont  font;
+    CPArray observedWidths;
 }
 
 - (void)setUp
@@ -690,6 +691,91 @@
         [self assert:widths[i] equals:CGRectGetWidth(lineRect)];
         [self assert:i === 1 equals:[container containsPoint:CGPointMake(400.0, 400.0)]];
     }
+}
+
+// MARK: - Tracking the size of the text view
+
+/*
+    An application decides whether a text view posts notifications about its frame. They are on in a new
+    text view, as in Cocoa.
+*/
+- (void)testATextContainerLeavesTheNotificationsOfItsTextViewAlone
+{
+    var textView = [self textViewShowing:[self textStorageWithString:@"one"]],
+        container = [textView textContainer];
+
+    [self assertTrue:[textView postsFrameChangedNotifications]];
+
+    [container setWidthTracksTextView:YES];
+    [container setWidthTracksTextView:NO];
+    [self assertTrue:[textView postsFrameChangedNotifications]];
+
+    [textView setPostsFrameChangedNotifications:NO];
+    [container setWidthTracksTextView:YES];
+    [self assertFalse:[textView postsFrameChangedNotifications]];
+}
+
+/*
+    The text container is smaller than the text view by twice the inset, in each direction that it tracks.
+*/
+- (void)testATextContainerTracksItsTextViewWithoutNotifications
+{
+    var textView = [self textViewShowing:[self textStorageWithString:@"one"]],
+        container = [textView textContainer];
+
+    // The height of the text view would otherwise follow the text.
+    [textView setVerticallyResizable:NO];
+    [textView setPostsFrameChangedNotifications:NO];
+    [textView setTextContainerInset:CGSizeMake(10.0, 5.0)];
+    [container setWidthTracksTextView:YES];
+    [container setHeightTracksTextView:YES];
+
+    [textView setFrameSize:CGSizeMake(138.0, 100.0)];
+    [self assert:@"{118, 90}" equals:CPStringFromSize([container size])];
+
+    [textView setFrame:CGRectMake(10.0, 10.0, 238.0, 200.0)];
+    [self assert:@"{218, 190}" equals:CPStringFromSize([container size])];
+
+    [container setWidthTracksTextView:NO];
+    [textView setFrameSize:CGSizeMake(338.0, 100.0)];
+    [self assert:@"{218, 90}" equals:CPStringFromSize([container size])];
+}
+
+/*
+    An observer of the text view, such as a view with line numbers, finds the text laid out for the new
+    width, even if it was added before the text container began to track the text view.
+*/
+- (void)testTheTextIsLaidOutBeforeTheTextViewPostsItsNewFrame
+{
+    var textView = [self textViewShowing:[self textStorageWithString:@"one\ntwo"]],
+        center = [CPNotificationCenter defaultCenter];
+
+    observedWidths = [];
+    [textView setPostsFrameChangedNotifications:YES];
+    [center addObserver:self
+               selector:@selector(textViewFrameDidChange:)
+                   name:CPViewFrameDidChangeNotification
+                 object:textView];
+
+    [[textView textContainer] setWidthTracksTextView:YES];
+    [textView setFrameSize:CGSizeMake(200.0, 100.0)];
+    [textView setFrame:CGRectMake(10.0, 0.0, 100.0, 100.0)];
+
+    [center removeObserver:self name:CPViewFrameDidChangeNotification object:textView];
+
+    // The inset is 2 points on each side.
+    [self assert:[196.0, 96.0] equals:observedWidths];
+}
+
+- (void)textViewFrameDidChange:(CPNotification)aNotification
+{
+    observedWidths.push([[[aNotification object] textContainer] size].width);
+}
+
+- (void)testTheDirectionsOfLineMovementHaveTheNamesOfCocoa
+{
+    [self assert:[0, 1, 2, 3, 4]
+          equals:[CPLineDoesntMove, CPLineMovesLeft, CPLineMovesRight, CPLineMovesDown, CPLineMovesUp]];
 }
 
 // MARK: - Maximum number of lines

@@ -1418,6 +1418,8 @@ function _CPViewResolvedColorsAreSame(aColor, anotherColor)
     }
     }
 
+    [self _frameSizeDidChange];
+
     if (_postsFrameChangedNotifications && !_inhibitFrameAndBoundsChangedNotifications)
         [CachedNotificationCenter postNotificationName:CPViewFrameDidChangeNotification object:self];
 
@@ -1426,6 +1428,15 @@ function _CPViewResolvedColorsAreSame(aColor, anotherColor)
 
     if (_window && !_window._inhibitUpdateTrackingAreas && !_inhibitFrameAndBoundsChangedNotifications)
         [self _updateTrackingAreasWithRecursion:!_autoresizesSubviews];
+}
+
+/* @ignore
+    The frame has a new size, and CPViewFrameDidChangeNotification has not been posted yet. A subclass can
+    bring what depends on its size up to date here, so that observers find it done. The message is also
+    sent if the view posts no notifications. This implementation does nothing.
+*/
+- (void)_frameSizeDidChange
+{
 }
 
 /*!

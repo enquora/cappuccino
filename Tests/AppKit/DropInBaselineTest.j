@@ -96,6 +96,11 @@ var DropInTextBackgroundColor = "CPColor:rgba(255, 255, 255, 1)",
     processed. In canonical AppKit both properties are read-only. A subclass
     reports a change with -edited:range:changeInLength:, which updates the
     record.
+
+    2026-12-24: -[CPTextContainer textViewFrameChanged:] received the
+    notification of a text view's new frame. NSTextContainer has no such
+    method. The text view now fits its text container itself, and nothing
+    takes the method's place.
 */
 var DropInRemovedInstanceMethods = {
         "CPComboBox":           ["comboBoxCompletedString:", "comboBoxSelectionDidChange:",
@@ -113,6 +118,7 @@ var DropInRemovedInstanceMethods = {
                                  "searchTextRectForBounds:", "themedLayoutFunctionCompletionHandler",
                                  "updateSearchButton"],
         "CPSecureTextField":    ["isSecure"],
+        "CPTextContainer":      ["textViewFrameChanged:"],
         "CPTextField":          ["isSecure", "setSecure:"],
         "CPTextStorage":        ["setChangeInLength:", "setEditedMask:"]
     };
