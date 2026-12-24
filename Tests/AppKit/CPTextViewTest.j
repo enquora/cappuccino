@@ -13,7 +13,9 @@
 
     CPString    stringValue;
 
-    OJMoqSpy    delegateSpy
+    OJMoqSpy    delegateSpy;
+
+    JSObject    measuringMethod;
 }
 
 - (void)setUp
@@ -39,6 +41,9 @@
 - (void)tearDown
 {
     [delegateSpy reset];
+
+    if (measuringMethod)
+        class_replaceMethod([CPString class], @selector(sizeWithFont:inWidth:), measuringMethod);
 }
 
 - (void)testMakeCPTextViewInstance
@@ -862,6 +867,656 @@
     [self assert:stringValue equals:[value string]];
 }
 
+// MARK: - Extending the selection
+
+/*
+    Four lines: characters 0 to 13, 14 to 27, 28, which is an empty line, and 29 to 33. The first
+    three end with a line break. The text has 34 characters.
+*/
+- (void)setFourLines
+{
+    [textView setRichText:YES];
+    [textView setString:@"one two three\nfour five six\n\nseven"];
+}
+
+/*
+    Selects aRange in the four lines, sends the commands one after the other, and returns the
+    selection after each of them.
+*/
+- (CPArray)selectionsFrom:(CPRange)aRange afterCommands:(CPArray)someCommands
+{
+    var selections = [];
+
+    [self setFourLines];
+    [textView setSelectedRange:aRange];
+
+    for (var i = 0; i < someCommands.length; i++)
+    {
+        [textView performSelector:someCommands[i] withObject:nil];
+        selections.push(CPStringFromRange([textView selectedRange]));
+    }
+
+    return selections;
+}
+
+/*
+    A selection made in code has no fixed end. The first command decides which end moves, and the
+    commands after it move the same end.
+*/
+- (void)testTheFirstShiftCommandDecidesWhichEndOfTheSelectionMoves
+{
+    var left = @selector(moveLeftAndModifySelection:),
+        right = @selector(moveRightAndModifySelection:);
+
+    [self assert:[@"{3, 4}", @"{2, 5}", @"{3, 4}"] equals:[self selectionsFrom:CPMakeRange(4, 3) afterCommands:[left, left, right]]];
+    [self assert:[@"{4, 4}", @"{4, 5}", @"{4, 4}"] equals:[self selectionsFrom:CPMakeRange(4, 3) afterCommands:[right, right, left]]];
+    [self assert:[@"{3, 4}", @"{4, 3}", @"{5, 2}"] equals:[self selectionsFrom:CPMakeRange(4, 3) afterCommands:[left, right, right]]];
+}
+
+- (void)testShiftCommandsExtendTheSelectionToBothSidesOfTheInsertionPoint
+{
+    var left = @selector(moveLeftAndModifySelection:),
+        right = @selector(moveRightAndModifySelection:);
+
+    [self assert:[@"{4, 1}", @"{3, 2}", @"{4, 1}", @"{5, 0}", @"{5, 1}"]
+          equals:[self selectionsFrom:CPMakeRange(5, 0) afterCommands:[left, left, right, right, right]]];
+}
+
+- (void)testShiftCommandsLeaveAllOfTheTextSelectedAfterSelectAll
+{
+    var all = @selector(selectAll:),
+        left = @selector(moveLeftAndModifySelection:),
+        right = @selector(moveRightAndModifySelection:);
+
+    [self assert:[@"{0, 34}", @"{0, 34}", @"{0, 34}"] equals:[self selectionsFrom:CPMakeRange(34, 0) afterCommands:[all, left, left]]];
+    [self assert:[@"{0, 34}", @"{0, 34}", @"{0, 34}"] equals:[self selectionsFrom:CPMakeRange(0, 0) afterCommands:[all, right, right]]];
+}
+
+- (void)testExtendingPastTheEndOfTheTextKeepsTheSelection
+{
+    var right = @selector(moveRightAndModifySelection:);
+
+    [self assert:[@"{33, 1}", @"{33, 1}"] equals:[self selectionsFrom:CPMakeRange(33, 0) afterCommands:[right, right]]];
+}
+
+/*
+    A command that would move the selection by a word past its fixed end stops there.
+*/
+- (void)testExtendingByWordStopsAtTheFixedEnd
+{
+    var left = @selector(moveWordLeftAndModifySelection:),
+        right = @selector(moveWordRightAndModifySelection:);
+
+    [self assert:[@"{0, 7}", @"{3, 4}"] equals:[self selectionsFrom:CPMakeRange(4, 3) afterCommands:[left, right]]];
+    [self assert:[@"{4, 9}", @"{4, 4}"] equals:[self selectionsFrom:CPMakeRange(4, 3) afterCommands:[right, left]]];
+    [self assert:[@"{4, 1}", @"{5, 0}"] equals:[self selectionsFrom:CPMakeRange(5, 0) afterCommands:[left, right]]];
+}
+
+- (void)testExtendingByParagraphStopsAtTheFixedEnd
+{
+    var left = @selector(moveLeftAndModifySelection:),
+        right = @selector(moveRightAndModifySelection:),
+        forward = @selector(moveParagraphForwardAndModifySelection:),
+        backward = @selector(moveParagraphBackwardAndModifySelection:);
+
+    [self assert:[@"{6, 1}", @"{5, 2}", @"{7, 0}"] equals:[self selectionsFrom:CPMakeRange(7, 0) afterCommands:[left, left, forward]]];
+    [self assert:[@"{18, 1}", @"{18, 2}", @"{18, 0}"] equals:[self selectionsFrom:CPMakeRange(18, 0) afterCommands:[right, right, backward]]];
+    [self assert:[@"{4, 10}", @"{4, 24}"] equals:[self selectionsFrom:CPMakeRange(4, 0) afterCommands:[forward, forward]]];
+    [self assert:[@"{14, 4}", @"{0, 18}"] equals:[self selectionsFrom:CPMakeRange(18, 0) afterCommands:[backward, backward]]];
+}
+
+/*
+    A command that extends the selection to the start or end of a line only makes it larger. The
+    end that moved before still moves afterwards.
+*/
+- (void)testExtendingToTheEndsOfALineOnlyGrowsTheSelection
+{
+    var left = @selector(moveLeftAndModifySelection:),
+        right = @selector(moveRightAndModifySelection:),
+        lineStart = @selector(moveToLeftEndOfLineAndModifySelection:),
+        lineEnd = @selector(moveToRightEndOfLineAndModifySelection:);
+
+    [self assert:[@"{6, 1}", @"{5, 2}", @"{5, 8}", @"{4, 9}"] equals:[self selectionsFrom:CPMakeRange(7, 0) afterCommands:[left, left, lineEnd, left]]];
+    [self assert:[@"{4, 1}", @"{4, 2}", @"{0, 6}", @"{0, 7}"] equals:[self selectionsFrom:CPMakeRange(4, 0) afterCommands:[right, right, lineStart, right]]];
+    [self assert:[@"{0, 4}", @"{1, 3}"] equals:[self selectionsFrom:CPMakeRange(4, 0) afterCommands:[lineStart, right]] message:@"from an insertion point"];
+}
+
+/*
+    The same for a paragraph and for the whole text, but the end that the command moves is the one
+    that moves afterwards.
+*/
+- (void)testExtendingToTheEndsOfAParagraphOrTheTextOnlyGrowsTheSelection
+{
+    var left = @selector(moveLeftAndModifySelection:),
+        right = @selector(moveRightAndModifySelection:),
+        paragraphStart = @selector(moveToBeginningOfParagraphAndModifySelection:),
+        paragraphEnd = @selector(moveToEndOfParagraphAndModifySelection:),
+        textStart = @selector(moveToBeginningOfDocumentAndModifySelection:),
+        textEnd = @selector(moveToEndOfDocumentAndModifySelection:);
+
+    [self assert:[@"{6, 1}", @"{5, 2}", @"{5, 8}", @"{5, 7}"] equals:[self selectionsFrom:CPMakeRange(7, 0) afterCommands:[left, left, paragraphEnd, left]]];
+    [self assert:[@"{4, 1}", @"{4, 2}", @"{0, 6}", @"{1, 5}"] equals:[self selectionsFrom:CPMakeRange(4, 0) afterCommands:[right, right, paragraphStart, right]]];
+    [self assert:[@"{6, 1}", @"{5, 2}", @"{5, 29}", @"{5, 28}"] equals:[self selectionsFrom:CPMakeRange(7, 0) afterCommands:[left, left, textEnd, left]]];
+    [self assert:[@"{4, 1}", @"{4, 2}", @"{0, 6}", @"{1, 5}"] equals:[self selectionsFrom:CPMakeRange(4, 0) afterCommands:[right, right, textStart, right]]];
+
+    [self assert:[@"{4, 9}", @"{4, 9}"] equals:[self selectionsFrom:CPMakeRange(4, 0) afterCommands:[paragraphEnd, paragraphEnd]] message:@"without the line break"];
+    [self assert:[@"{14, 4}", @"{14, 4}"] equals:[self selectionsFrom:CPMakeRange(18, 0) afterCommands:[paragraphStart, paragraphStart]]];
+}
+
+// MARK: - Extending the selection from the keyboard
+
+/*
+    Sends a key as the platform window does for the browser's events. The arrow and delete keys are
+    action keys, and letters are not.
+*/
+- (void)pressKey:(CPString)aKey modifierFlags:(unsigned)someFlags
+{
+    var isLetter = /[a-z]/.test(aKey);
+
+    [textView keyDown:[CPEvent keyEventWithType:CPKeyDown
+                                       location:CGPointMakeZero()
+                                  modifierFlags:someFlags
+                                      timestamp:0
+                                   windowNumber:[theWindow windowNumber]
+                                        context:nil
+                                     characters:aKey
+                    charactersIgnoringModifiers:aKey
+                                      isARepeat:NO
+                                        keyCode:0
+                                    isActionKey:!isLetter]];
+}
+
+/*
+    Selects aRange in the four lines, presses the key, and returns the selection.
+*/
+- (CPString)selectionFrom:(CPRange)aRange afterKey:(CPString)aKey modifierFlags:(unsigned)someFlags
+{
+    [self setFourLines];
+    [textView setSelectedRange:aRange];
+    [self pressKey:aKey modifierFlags:someFlags];
+
+    return CPStringFromRange([textView selectedRange]);
+}
+
+/*
+    The "v" of "five" is selected.
+*/
+- (void)testTheKeysThatExtendTheSelectionBackward
+{
+    var range = CPMakeRange(21, 1),
+        shift = CPShiftKeyMask;
+
+    [self assert:@"{20, 2}" equals:[self selectionFrom:range afterKey:CPLeftArrowFunctionKey modifierFlags:shift]];
+    [self assert:@"{19, 3}" equals:[self selectionFrom:range afterKey:CPLeftArrowFunctionKey modifierFlags:shift | CPAlternateKeyMask]];
+    [self assert:@"{14, 8}" equals:[self selectionFrom:range afterKey:CPLeftArrowFunctionKey modifierFlags:shift | CPCommandKeyMask]];
+    [self assert:@"{14, 8}" equals:[self selectionFrom:range afterKey:CPLeftArrowFunctionKey modifierFlags:shift | CPControlKeyMask]];
+    [self assert:@"{14, 8}" equals:[self selectionFrom:range afterKey:CPUpArrowFunctionKey modifierFlags:shift | CPAlternateKeyMask]];
+    [self assert:@"{0, 22}" equals:[self selectionFrom:range afterKey:CPUpArrowFunctionKey modifierFlags:shift | CPCommandKeyMask]];
+
+    [self assert:@"{14, 8}" equals:[self selectionFrom:range afterKey:@"a" modifierFlags:shift | CPControlKeyMask]];
+    [self assert:@"{20, 2}" equals:[self selectionFrom:range afterKey:@"b" modifierFlags:shift | CPControlKeyMask]];
+    [self assert:@"{19, 3}" equals:[self selectionFrom:range afterKey:@"b" modifierFlags:shift | CPControlKeyMask | CPAlternateKeyMask]];
+}
+
+/*
+    The "i" of "five" is selected.
+*/
+- (void)testTheKeysThatExtendTheSelectionForward
+{
+    var range = CPMakeRange(20, 1),
+        shift = CPShiftKeyMask;
+
+    [self assert:@"{20, 2}" equals:[self selectionFrom:range afterKey:CPRightArrowFunctionKey modifierFlags:shift]];
+    [self assert:@"{20, 3}" equals:[self selectionFrom:range afterKey:CPRightArrowFunctionKey modifierFlags:shift | CPAlternateKeyMask]];
+    [self assert:@"{20, 7}" equals:[self selectionFrom:range afterKey:CPRightArrowFunctionKey modifierFlags:shift | CPCommandKeyMask]];
+    [self assert:@"{20, 7}" equals:[self selectionFrom:range afterKey:CPRightArrowFunctionKey modifierFlags:shift | CPControlKeyMask]];
+    [self assert:@"{20, 8}" equals:[self selectionFrom:range afterKey:CPDownArrowFunctionKey modifierFlags:shift | CPAlternateKeyMask]];
+    [self assert:@"{20, 14}" equals:[self selectionFrom:range afterKey:CPDownArrowFunctionKey modifierFlags:shift | CPCommandKeyMask]];
+
+    [self assert:@"{20, 7}" equals:[self selectionFrom:range afterKey:@"e" modifierFlags:shift | CPControlKeyMask]];
+    [self assert:@"{20, 3}" equals:[self selectionFrom:range afterKey:@"f" modifierFlags:shift | CPControlKeyMask | CPAlternateKeyMask]];
+}
+
+// MARK: - Extending the selection by position
+
+/*
+    Shows the four lines in a text view of aWidth. Without a browser, text has no size. Here each
+    letter is 10 points wide, a line break has no width, and a line is 12 points high. -tearDown
+    puts the method that measures text back.
+*/
+- (void)showFourLinesInWidth:(float)aWidth
+{
+    if (!measuringMethod)
+        measuringMethod = class_replaceMethod([CPString class], @selector(sizeWithFont:inWidth:), function(aReceiver, aSelector, aFont, aLineWidth)
+        {
+            return CGSizeMake(10.0 * aReceiver.replace(/\n/g, "").length, 0.0);
+        });
+
+    // Fonts are shared, so this one has a name of its own. The typesetter adds a fifth between the lines.
+    var font = [CPFont fontWithName:@"CPTextViewTest" size:10.0];
+
+    font._ascender = 8.0;
+    font._descender = -2.0;
+    font._lineHeight = 12.0;
+
+    textView = [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, aWidth, 300.0)];
+
+    [[theWindow contentView] addSubview:textView];
+    [self setFourLines];
+    [textView setFont:font];
+}
+
+/*
+    The selection keeps its column, also across the empty line.
+*/
+- (void)testUpAndDownKeepTheColumn
+{
+    var right = @selector(moveRight:),
+        up = @selector(moveUp:),
+        down = @selector(moveDown:);
+
+    [self showFourLinesInWidth:300.0];
+
+    [self assert:[@"{2, 0}", @"{16, 0}", @"{28, 0}", @"{31, 0}", @"{28, 0}", @"{16, 0}"]
+          equals:[self selectionsFrom:CPMakeRange(1, 0) afterCommands:[right, down, down, down, up, up]]];
+}
+
+- (void)testShiftUpAndShiftDownMoveOneEndOfTheSelection
+{
+    var left = @selector(moveLeftAndModifySelection:),
+        right = @selector(moveRightAndModifySelection:),
+        up = @selector(moveUpAndModifySelection:),
+        down = @selector(moveDownAndModifySelection:);
+
+    [self showFourLinesInWidth:300.0];
+
+    [self assert:[@"{4, 14}", @"{18, 0}", @"{18, 10}"] equals:[self selectionsFrom:CPMakeRange(18, 0) afterCommands:[up, down, down]]];
+    [self assert:[@"{5, 18}", @"{19, 4}"] equals:[self selectionsFrom:CPMakeRange(19, 4) afterCommands:[up, down]]];
+    [self assert:[@"{19, 9}", @"{19, 8}"] equals:[self selectionsFrom:CPMakeRange(19, 4) afterCommands:[down, left]]];
+    [self assert:[@"{31, 3}"] equals:[self selectionsFrom:CPMakeRange(31, 0) afterCommands:[down]] message:@"from the last line"];
+
+    [self assert:[@"{16, 1}", @"{16, 2}", @"{4, 12}", @"{5, 11}"]
+          equals:[self selectionsFrom:CPMakeRange(16, 0) afterCommands:[right, right, up, right]]
+         message:@"past the fixed end"];
+}
+
+- (void)testShiftUpAndShiftDownLeaveAllOfTheTextSelectedAfterSelectAll
+{
+    [self showFourLinesInWidth:300.0];
+
+    [self assert:[@"{0, 34}", @"{0, 34}", @"{0, 34}"]
+          equals:[self selectionsFrom:CPMakeRange(34, 0) afterCommands:[@selector(selectAll:), @selector(moveUpAndModifySelection:), @selector(moveDownAndModifySelection:)]]];
+}
+
+- (void)testTheKeysThatExtendTheSelectionByALine
+{
+    var range = CPMakeRange(18, 0),
+        shift = CPShiftKeyMask;
+
+    [self showFourLinesInWidth:300.0];
+
+    [self assert:@"{4, 14}" equals:[self selectionFrom:range afterKey:CPUpArrowFunctionKey modifierFlags:shift]];
+    [self assert:@"{4, 14}" equals:[self selectionFrom:range afterKey:@"p" modifierFlags:shift | CPControlKeyMask]];
+    [self assert:@"{18, 10}" equals:[self selectionFrom:range afterKey:CPDownArrowFunctionKey modifierFlags:shift]];
+    [self assert:@"{18, 10}" equals:[self selectionFrom:range afterKey:@"n" modifierFlags:shift | CPControlKeyMask]];
+}
+
+/*
+    Eleven letters fit on a line, so "one two three" and "four five six" break before their last
+    word. The line that starts with "three" is not a paragraph.
+*/
+- (void)testWrappedLinesAreNotParagraphs
+{
+    var insideThree = CPMakeRange(10, 0);
+
+    [self showFourLinesInWidth:125.0];
+
+    [self assert:[@"{2, 8}"] equals:[self selectionsFrom:insideThree afterCommands:[@selector(moveUpAndModifySelection:)]]];
+    [self assert:[@"{10, 6}"] equals:[self selectionsFrom:insideThree afterCommands:[@selector(moveDownAndModifySelection:)]]];
+    [self assert:[@"{8, 2}"] equals:[self selectionsFrom:insideThree afterCommands:[@selector(moveToLeftEndOfLineAndModifySelection:)]]];
+    [self assert:[@"{0, 10}"] equals:[self selectionsFrom:insideThree afterCommands:[@selector(moveToBeginningOfParagraphAndModifySelection:)]]];
+
+    [self assert:@"one tthree/four five six//seven {5, 0}" equals:[self textAfter:@selector(deleteToEndOfLine:) withSelection:CPMakeRange(5, 0)]];
+    [self assert:@"one t/four five six//seven {5, 0}" equals:[self textAfter:@selector(deleteToEndOfParagraph:) withSelection:CPMakeRange(5, 0)]];
+    [self assert:@"one two ree/four five six//seven {8, 0}" equals:[self textAfter:@selector(deleteToBeginningOfLine:) withSelection:insideThree]];
+    [self assert:@"ree/four five six//seven {0, 0}" equals:[self textAfter:@selector(deleteToBeginningOfParagraph:) withSelection:insideThree]];
+    [self assert:@"one two three/four five six//seven {8, 0}" equals:[self textAfter:@selector(deleteToBeginningOfLine:) withSelection:CPMakeRange(8, 0)] message:@"at the start of the line"];
+}
+
+// MARK: - Extending the selection with the pointer
+
+/*
+    Returns the point in the window at the left side of a character. The lines may not be wrapped.
+*/
+- (CGPoint)windowPointOfCharacter:(int)aCharacter
+{
+    var origin = [textView textContainerOrigin],
+        lines = [textView string].substring(0, aCharacter).split("\n"),
+        column = lines[lines.length - 1].length,
+        x = origin.x + [[textView textContainer] lineFragmentPadding] + 10.0 * column + 2.0,
+        y = origin.y + 12.0 * (lines.length - 1) + 6.0;
+
+    return [textView convertPoint:CGPointMake(x, y) toView:nil];
+}
+
+/*
+    Presses at the first character, moves the pointer to the others in turn, releases it, and
+    returns the selection.
+*/
+- (CPString)selectionAfterPressingAt:(CPArray)someCharacters modifierFlags:(unsigned)someFlags
+{
+    return [self selectionAfterPressingAt:someCharacters modifierFlags:someFlags clickCount:1];
+}
+
+- (CPString)selectionAfterPressingAt:(CPArray)someCharacters modifierFlags:(unsigned)someFlags clickCount:(int)aClickCount
+{
+    var types = [CPLeftMouseDown, CPLeftMouseDragged, CPLeftMouseUp],
+        actions = [@selector(mouseDown:), @selector(mouseDragged:), @selector(mouseUp:)];
+
+    for (var i = 0; i <= someCharacters.length; i++)
+    {
+        var phase = i === 0 ? 0 : (i < someCharacters.length ? 1 : 2),
+            character = someCharacters[MIN(i, someCharacters.length - 1)],
+            event = [CPEvent mouseEventWithType:types[phase]
+                                       location:[self windowPointOfCharacter:character]
+                                  modifierFlags:someFlags
+                                      timestamp:0
+                                   windowNumber:[theWindow windowNumber]
+                                        context:nil
+                                    eventNumber:0
+                                     clickCount:aClickCount
+                                       pressure:0];
+
+        [textView performSelector:actions[phase] withObject:event];
+    }
+
+    return CPStringFromRange([textView selectedRange]);
+}
+
+- (void)testTheFirstShiftCommandAfterADragDecidesWhichEndMoves
+{
+    [self showFourLinesInWidth:300.0];
+
+    [self assert:@"{4, 3}" equals:[self selectionAfterPressingAt:[4, 7] modifierFlags:0]];
+    [textView moveLeftAndModifySelection:nil];
+    [self assert:@"{3, 4}" equals:CPStringFromRange([textView selectedRange])];
+
+    [textView setSelectedRange:CPMakeRange(34, 0)];
+    [self assert:@"{4, 3}" equals:[self selectionAfterPressingAt:[7, 4] modifierFlags:0]];
+    [textView moveRightAndModifySelection:nil];
+    [self assert:@"{4, 4}" equals:CPStringFromRange([textView selectedRange])];
+}
+
+- (void)testAShiftPressMovesTheNearerEndOfTheSelection
+{
+    [self showFourLinesInWidth:300.0];
+
+    var pressed = [2, 11, 5, 7, 6],
+        expected = [@"{2, 6}", @"{4, 7}", @"{5, 3}", @"{4, 3}", @"{6, 2}"];
+
+    for (var i = 0; i < pressed.length; i++)
+    {
+        [textView setSelectedRange:CPMakeRange(4, 4)];
+
+        [self assert:expected[i] equals:[self selectionAfterPressingAt:[pressed[i]] modifierFlags:CPShiftKeyMask] message:@"pressed at " + pressed[i]];
+    }
+}
+
+- (void)testMovingThePointerAfterAShiftPressKeepsTheFixedEnd
+{
+    [self showFourLinesInWidth:300.0];
+
+    [textView setSelectedRange:CPMakeRange(7, 0)];
+    [self assert:@"{1, 6}" equals:[self selectionAfterPressingAt:[2, 1] modifierFlags:CPShiftKeyMask]];
+
+    [textView setSelectedRange:CPMakeRange(7, 0)];
+    [self assert:@"{7, 3}" equals:[self selectionAfterPressingAt:[2, 5, 10] modifierFlags:CPShiftKeyMask]];
+}
+
+- (void)testDraggingAcrossLinesSelectsTheTextBetween
+{
+    [self showFourLinesInWidth:300.0];
+
+    [self assert:@"{4, 14}" equals:[self selectionAfterPressingAt:[4, 18] modifierFlags:0]];
+    [self assert:@"{5, 23}" equals:[self selectionAfterPressingAt:[28, 5] modifierFlags:0] message:@"from the empty line"];
+}
+
+/*
+    A double-click selects "five". A Shift-press on "two" then keeps the end of "five".
+*/
+- (void)testAShiftPressExtendsAWordSelectedByADoubleClick
+{
+    [self showFourLinesInWidth:300.0];
+
+    [self assert:@"{19, 4}" equals:[self selectionAfterPressingAt:[20] modifierFlags:0 clickCount:2]];
+    [self assert:@"{5, 18}" equals:[self selectionAfterPressingAt:[5] modifierFlags:CPShiftKeyMask]];
+    [self assert:@"{2, 21}" equals:[self selectionAfterPressingAt:[5, 2] modifierFlags:CPShiftKeyMask]];
+}
+
+// MARK: - Deleting
+
+/*
+    Selects aRange in the four lines, sends the command, and returns the text and the selection.
+    The text has a slash for each line break.
+*/
+- (CPString)textAfter:(SEL)aCommand withSelection:(CPRange)aRange
+{
+    [self setFourLines];
+    [textView setSelectedRange:aRange];
+    [textView performSelector:aCommand withObject:nil];
+
+    return [textView string].replace(/\n/g, "/") + " " + CPStringFromRange([textView selectedRange]);
+}
+
+/*
+    At the end of a line or paragraph, the command deletes the line break.
+*/
+- (void)testDeletingToTheEndOfALineOrParagraph
+{
+    var commands = [@selector(deleteToEndOfParagraph:), @selector(deleteToEndOfLine:)];
+
+    for (var i = 0; i < commands.length; i++)
+    {
+        [self assert:@"one t/four five six//seven {5, 0}" equals:[self textAfter:commands[i] withSelection:CPMakeRange(5, 0)]];
+        [self assert:@"one two threefour five six//seven {13, 0}" equals:[self textAfter:commands[i] withSelection:CPMakeRange(13, 0)]];
+        [self assert:@"one two three///seven {14, 0}" equals:[self textAfter:commands[i] withSelection:CPMakeRange(14, 0)]];
+        [self assert:@"one two three/four five six/seven {28, 0}" equals:[self textAfter:commands[i] withSelection:CPMakeRange(28, 0)]];
+        [self assert:@"one two three/four five six//seven {34, 0}" equals:[self textAfter:commands[i] withSelection:CPMakeRange(34, 0)]];
+    }
+}
+
+/*
+    At the start of a line or paragraph, the command deletes nothing.
+*/
+- (void)testDeletingToTheStartOfALineOrParagraph
+{
+    var commands = [@selector(deleteToBeginningOfParagraph:), @selector(deleteToBeginningOfLine:)];
+
+    for (var i = 0; i < commands.length; i++)
+    {
+        [self assert:@"one two three/four five six//seven {0, 0}" equals:[self textAfter:commands[i] withSelection:CPMakeRange(0, 0)]];
+        [self assert:@"wo three/four five six//seven {0, 0}" equals:[self textAfter:commands[i] withSelection:CPMakeRange(5, 0)]];
+        [self assert:@"/four five six//seven {0, 0}" equals:[self textAfter:commands[i] withSelection:CPMakeRange(13, 0)]];
+        [self assert:@"one two three/four five six//seven {14, 0}" equals:[self textAfter:commands[i] withSelection:CPMakeRange(14, 0)]];
+        [self assert:@"one two three/four five six//seven {28, 0}" equals:[self textAfter:commands[i] withSelection:CPMakeRange(28, 0)]];
+        [self assert:@"one two three/four five six// {29, 0}" equals:[self textAfter:commands[i] withSelection:CPMakeRange(34, 0)]];
+    }
+}
+
+- (void)testDeletingToTheStartOfAnEmptyLastLineLeavesTheLineAbove
+{
+    [textView setString:@"one\n"];
+    [textView setSelectedRange:CPMakeRange(4, 0)];
+    [textView deleteToBeginningOfLine:nil];
+
+    [self assert:@"one\n" equals:[textView string]];
+}
+
+- (void)testDeletingInAnEmptyTextLeavesItEmpty
+{
+    var commands = [self deleteCommands];
+
+    for (var i = 0; i < commands.length; i++)
+    {
+        [textView setString:@""];
+        [textView performSelector:commands[i] withObject:nil];
+
+        [self assert:@"" equals:[textView string]];
+    }
+}
+
+- (void)testDeletingAWordBackward
+{
+    var command = @selector(deleteWordBackward:);
+
+    [self assert:@"one two three/four five six//seven {0, 0}" equals:[self textAfter:command withSelection:CPMakeRange(0, 0)]];
+    [self assert:@"one wo three/four five six//seven {4, 0}" equals:[self textAfter:command withSelection:CPMakeRange(5, 0)]];
+    [self assert:@"one three/four five six//seven {4, 0}" equals:[self textAfter:command withSelection:CPMakeRange(8, 0)]];
+    [self assert:@"one two /four five six//seven {8, 0}" equals:[self textAfter:command withSelection:CPMakeRange(13, 0)]];
+    [self assert:@"one two four five six//seven {8, 0}" equals:[self textAfter:command withSelection:CPMakeRange(14, 0)]];
+    [self assert:@"one two three/four five /seven {24, 0}" equals:[self textAfter:command withSelection:CPMakeRange(28, 0)]];
+    [self assert:@"one two three/four five six// {29, 0}" equals:[self textAfter:command withSelection:CPMakeRange(34, 0)]];
+}
+
+- (void)testDeletingAWordForward
+{
+    var command = @selector(deleteWordForward:);
+
+    [self assert:@" two three/four five six//seven {0, 0}" equals:[self textAfter:command withSelection:CPMakeRange(0, 0)]];
+    [self assert:@"one three/four five six//seven {3, 0}" equals:[self textAfter:command withSelection:CPMakeRange(3, 0)]];
+    [self assert:@"one t three/four five six//seven {5, 0}" equals:[self textAfter:command withSelection:CPMakeRange(5, 0)]];
+    [self assert:@"one two three five six//seven {13, 0}" equals:[self textAfter:command withSelection:CPMakeRange(13, 0)]];
+    [self assert:@"one two three/four five six/ {28, 0}" equals:[self textAfter:command withSelection:CPMakeRange(28, 0)]];
+    [self assert:@"one two three/four five six//seven {34, 0}" equals:[self textAfter:command withSelection:CPMakeRange(34, 0)]];
+}
+
+/*
+    The end of a word with one letter left, and a word that has only one letter.
+*/
+- (void)testDeletingTheLastLetterOfAWordForwardLeavesTheNextWord
+{
+    [self assert:@"one tw three/four five six//seven {6, 0}" equals:[self textAfter:@selector(deleteWordForward:) withSelection:CPMakeRange(6, 0)]];
+
+    [textView setString:@"I am"];
+    [textView setSelectedRange:CPMakeRange(0, 0)];
+    [textView deleteWordForward:nil];
+
+    [self assert:@" am" equals:[textView string]];
+}
+
+- (CPArray)deleteCommands
+{
+    return [
+        @selector(deleteToEndOfParagraph:), @selector(deleteToEndOfLine:), @selector(deleteToBeginningOfParagraph:),
+        @selector(deleteToBeginningOfLine:), @selector(deleteWordBackward:), @selector(deleteWordForward:)
+    ];
+}
+
+- (void)testEveryDeleteCommandDeletesTheSelectedText
+{
+    var commands = [self deleteCommands];
+
+    for (var i = 0; i < commands.length; i++)
+        [self assert:@"one  three/four five six//seven {4, 0}" equals:[self textAfter:commands[i] withSelection:CPMakeRange(4, 3)] message:CPStringFromSelector(commands[i])];
+}
+
+- (void)testTheKeysThatDelete
+{
+    // "Delete" on the keyboard sends CPDeleteCharacter, and forward delete CPDeleteFunctionKey.
+    var presses = [
+        [CPDeleteCharacter, 0, 5, @"one wo three/four five six//seven {4, 0}"],
+        [@"h", CPControlKeyMask, 5, @"one wo three/four five six//seven {4, 0}"],
+        [CPDeleteFunctionKey, 0, 5, @"one to three/four five six//seven {5, 0}"],
+        [@"d", CPControlKeyMask, 5, @"one to three/four five six//seven {5, 0}"],
+        [CPDeleteCharacter, CPAlternateKeyMask, 8, @"one three/four five six//seven {4, 0}"],
+        [CPDeleteFunctionKey, CPAlternateKeyMask, 5, @"one t three/four five six//seven {5, 0}"],
+        [CPDeleteCharacter, CPCommandKeyMask, 5, @"wo three/four five six//seven {0, 0}"],
+        [@"k", CPControlKeyMask, 5, @"one t/four five six//seven {5, 0}"]
+    ];
+
+    for (var i = 0; i < presses.length; i++)
+    {
+        var selection = [self selectionFrom:CPMakeRange(presses[i][2], 0) afterKey:presses[i][0] modifierFlags:presses[i][1]];
+
+        [self assert:presses[i][3] equals:[textView string].replace(/\n/g, "/") + " " + selection];
+    }
+}
+
+/*
+    The word to delete starts from the insertion point that Undo restored, not from the place
+    where the undone text ended.
+*/
+- (void)testDeletingAWordAfterUndoDeletesOnlyThatWord
+{
+    var undoManager = [theWindow undoManager];
+
+    [textView setString:@"one two three"];
+    [textView setSelectedRange:CPMakeRange(7, 0)];
+    [undoManager removeAllActions];
+    [textView insertText:@" and more"];
+    [undoManager undo];
+    [textView deleteWordBackward:nil];
+
+    [self assert:@"one  three" equals:[textView string]];
+}
+
+- (void)testUndoOfADeletedWordSelectsTheWord
+{
+    var undoManager = [theWindow undoManager];
+
+    [self setFourLines];
+    [textView setSelectedRange:CPMakeRange(13, 0)];
+    [undoManager removeAllActions];
+    [textView deleteWordBackward:nil];
+    [undoManager undo];
+
+    [self assert:@"one two three\nfour five six\n\nseven" equals:[textView string]];
+    [self assert:@"{8, 5}" equals:CPStringFromRange([textView selectedRange])];
+}
+
+/*
+    The delegate is asked once, for the text that goes. If it refuses, the insertion point stays,
+    and the delegate has heard of no selection that the user did not make.
+*/
+- (void)testADelegateThatRefusesADeletionLeavesTheTextAndTheSelection
+{
+    var delegate = [[_CPTextViewTestRefusingDelegate alloc] init];
+
+    [self setFourLines];
+    [textView setSelectedRange:CPMakeRange(5, 0)];
+    [textView setDelegate:delegate];
+    [textView deleteToEndOfParagraph:nil];
+
+    [self assert:[@"{5, 8}"] equals:[delegate refusedRanges]];
+    [self assert:0 equals:[delegate selectionChangeCount]];
+    [self assert:@"one two three\nfour five six\n\nseven" equals:[textView string]];
+    [self assert:@"{5, 0}" equals:CPStringFromRange([textView selectedRange])];
+}
+
+/*
+    Backspace at the start of the text and forward delete at its end have nothing to delete. The
+    change that was undone before can still be redone.
+*/
+- (void)testDeletingNothingIsNoChange
+{
+    var undoManager = [theWindow undoManager];
+
+    [self setFourLines];
+    [textView setSelectedRange:CPMakeRange(0, 0)];
+    [undoManager removeAllActions];
+    [textView insertText:@"x"];
+    [undoManager undo];
+    [delegateSpy reset];
+    [delegateSpy selector:@selector(textDidChange:) times:0];
+
+    [textView deleteBackward:nil];
+    [textView setSelectedRange:CPMakeRange(34, 0)];
+    [textView deleteForward:nil];
+
+    [delegateSpy verifyThatAllExpectationsHaveBeenMet];
+    [self assertTrue:[undoManager canRedo]];
+}
+
 // MARK: - Height
 
 /*
@@ -952,6 +1607,40 @@
 - (CPFont)convertFont:(CPFont)aFont
 {
     return [[CPFontManager sharedFontManager] convertFont:aFont toSize:[aFont size] + 1.0];
+}
+
+@end
+
+/*
+    Refuses every change of the text, and records what it is asked and told.
+*/
+@implementation _CPTextViewTestRefusingDelegate : CPObject
+{
+    CPArray refusedRanges @accessors;
+    int     selectionChangeCount @accessors;
+}
+
+- (id)init
+{
+    if (self = [super init])
+    {
+        refusedRanges = [];
+        selectionChangeCount = 0;
+    }
+
+    return self;
+}
+
+- (BOOL)textView:(CPTextView)aTextView shouldChangeTextInRange:(CPRange)aRange replacementString:(CPString)aString
+{
+    refusedRanges.push(CPStringFromRange(aRange));
+
+    return NO;
+}
+
+- (void)textViewDidChangeSelection:(CPNotification)aNotification
+{
+    selectionChangeCount++;
 }
 
 @end

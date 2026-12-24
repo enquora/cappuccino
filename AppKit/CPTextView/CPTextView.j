@@ -181,7 +181,11 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
 
     unsigned                    _delegateRespondsToSelectorMask;
 
+    /* The end of the selection that stays while the pointer is down. */
     int                         _startTrackingLocation;
+
+    /* The end of the selection that Shift moves: 1 for its end, -1 for its start, 0 for neither yet. */
+    int                         _selectionDirection;
 
     _CPCaret                    _caret;
 
@@ -283,6 +287,7 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
     }
 
     _selectionRange = CPMakeRange(0, 0);
+    _selectionDirection = 0;
     _usesRuler = YES;
     _textContainerInset = CGSizeMake(2, 0);
     _textContainerOrigin = CGPointMake(_bounds.origin.x, _bounds.origin.y);
@@ -1147,8 +1152,6 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
 
     [self _setSelectedRange:CPMakeRange(_selectionRange.location + [string length], 0) affinity:0 stillSelecting:NO overwriteTypingAttributes:NO];
     [self _updateTextListMarkersAroundRange:CPMakeRange(insertionLocation, [string length])];
-    _startTrackingLocation = _selectionRange.location;
-
     [self didChangeText];
     [_layoutManager _validateLayoutAndGlyphs];
     [self sizeToFit];
@@ -1311,6 +1314,9 @@ Sets the selection to a range of characters in response to user action.
     if (isNewSelection)
         _selectionRange = newSelectionRange;
 
+    // Whoever extends the selection says afterwards which end moved.
+    _selectionDirection = 0;
+
     if (newSelectionRange.length)
     {
         if (isNewSelection)
@@ -1420,7 +1426,7 @@ Sets the selection to a range of characters in response to user action.
                           }, 1000);
 }
 
-- (CGPoint)_characterIndexFromRawPoint:(CGPoint)point
+- (int)_characterIndexFromRawPoint:(CGPoint)point
 {
     var fraction = [],
         point = [self convertPoint:point fromView:nil];
@@ -1438,7 +1444,7 @@ Sets the selection to a range of characters in response to user action.
 
     return index;
 }
-- (CGPoint)_characterIndexFromEvent:(CPEvent)event
+- (int)_characterIndexFromEvent:(CPEvent)event
 {
     return [self _characterIndexFromRawPoint:[event locationInWindow]];
 }
@@ -1479,13 +1485,14 @@ Sets the selection to a range of characters in response to user action.
     [_CPNativeInputManager cancelCurrentInputSessionIfNeeded];
     [_caret setVisibility:NO];
 
-    _startTrackingLocation = [self _characterIndexFromEvent:event];
+    var pressedLocation = [self _characterIndexFromEvent:event],
+        extendsSelection = [event modifierFlags] & CPShiftKeyMask,
+        granularities = [CPNotFound, CPSelectByCharacter, CPSelectByWord, CPSelectByParagraph];
 
-    var granularities = [CPNotFound, CPSelectByCharacter, CPSelectByWord, CPSelectByParagraph];
     [self setSelectionGranularity:granularities[[event clickCount]]];
 
     // dragging the selection
-    if ([self selectionGranularity] == CPSelectByCharacter && CPLocationInRange(_startTrackingLocation, _selectionRange))
+    if (!extendsSelection && [self selectionGranularity] == CPSelectByCharacter && CPLocationInRange(pressedLocation, _selectionRange))
     {
         var visibleRange = [_layoutManager glyphRangeForBoundingRect:[self exposedRect] inTextContainer:_textContainer],
             firstFragment = [_layoutManager _firstLineFragmentForLineFromLocation:_selectionRange.location],
@@ -1503,7 +1510,7 @@ Sets the selection to a range of characters in response to user action.
         [self _hideRange:rangeToHideLHS inDragPlaceholderString:placeholderString];
         [self _hideRange:rangeToHideRHS inDragPlaceholderString:placeholderString];
 
-        _movingSelection = CPMakeRange(_startTrackingLocation, 0);
+        _movingSelection = CPMakeRange(pressedLocation, 0);
 
         dragPlaceholder = [[CPTextView alloc] initWithFrame:_frame];
         [dragPlaceholder._textStorage replaceCharactersInRange:CPMakeRange(0, 0) withAttributedString:placeholderString];
@@ -1529,16 +1536,27 @@ Sets the selection to a range of characters in response to user action.
         return;
     }
 
-    var setRange = CPMakeRange(_startTrackingLocation, 0);
+    if (extendsSelection)
+    {
+        /*
+            A Shift-press moves the end of the selection that is nearer to it, or the start if
+            both are equally near, as WebKit bug 36542 describes for NSTextView.
 
-    if ([event modifierFlags] & CPShiftKeyMask)
-        setRange = _MakeRangeFromAbs(_startTrackingLocation < _MidRange(_selectionRange) ? CPMaxRange(_selectionRange) : _selectionRange.location, _startTrackingLocation);
+            2026-12-23: Problem: the selection collapsed when the pointer moved after a Shift-press,
+            and a Shift-press inside the selection started to drag the text. Cause: the place
+            pressed became the end that stays, instead of the other end of the selection.
+        */
+        _startTrackingLocation = pressedLocation <= _MidRange(_selectionRange) ? CPMaxRange(_selectionRange) : _selectionRange.location;
+    }
     else
+    {
+        _startTrackingLocation = pressedLocation;
         _scrollingTimer = [CPTimer scheduledTimerWithTimeInterval:0.1 target:self selector:@selector(_supportScrolling:) userInfo:nil repeats:YES];  // fixme: only start if we are in the scrolling areas
+    }
 
     // Save old selection so we can only send textViewDidChangeTypingAttribute notification when selection is changed on mouse up.
     _mouseDownOldSelection = _selectionRange;
-    [self setSelectedRange:setRange affinity:0 stillSelecting:YES];
+    [self setSelectedRange:_MakeRangeFromAbs(pressedLocation, _startTrackingLocation) affinity:0 stillSelecting:YES];
 }
 
 /*
@@ -1616,7 +1634,6 @@ Sets the selection to a range of characters in response to user action.
 
     var point = [_layoutManager locationForGlyphAtIndex:[self selectedRange].location];
     _stickyXLocation = point.x;
-    _startTrackingLocation = _selectionRange.location;
 
     if (_scrollingTimer)
     {
@@ -1625,15 +1642,15 @@ Sets the selection to a range of characters in response to user action.
     }
 }
 
-- (void)moveDown:(id)sender
+/* @ignore
+    Returns the location on the line below aLocation that is nearest to _stickyXLocation, or the
+    end of the text if there is no line below.
+*/
+- (int)_locationBelowLocation:(int)aLocation
 {
-    if (![self isSelectable])
-        return;
-
     var fraction = [],
         nglyphs = [_layoutManager numberOfCharacters],
-        sindex = CPMaxRange([self selectedRange]),
-        rectSource = [_layoutManager boundingRectForGlyphRange:CPMakeRange(sindex, 1) inTextContainer:_textContainer],
+        rectSource = [_layoutManager boundingRectForGlyphRange:CPMakeRange(aLocation, 1) inTextContainer:_textContainer],
         rectEnd = nglyphs ? [_layoutManager boundingRectForGlyphRange:CPMakeRange(nglyphs - 1, 1) inTextContainer:_textContainer] : rectSource,
         point = rectSource.origin;
 
@@ -1643,16 +1660,25 @@ Sets the selection to a range of characters in response to user action.
     // <!> FIXME: find a better way for getting the coordinates of the next line
     point.y += 2 + rectSource.size.height;
 
-    var dindex = point.y >= CGRectGetMaxY(rectEnd) ? nglyphs : [_layoutManager glyphIndexForPoint:point inTextContainer:_textContainer fractionOfDistanceThroughGlyph:fraction],
-        oldStickyLoc = _stickyXLocation;
+    var dindex = point.y >= CGRectGetMaxY(rectEnd) ? nglyphs : [_layoutManager glyphIndexForPoint:point inTextContainer:_textContainer fractionOfDistanceThroughGlyph:fraction];
 
     if (fraction[0] > 0.5)
         dindex++;
 
-    [self _establishSelection:CPMakeRange(dindex, 0) byExtending:NO];
-    _stickyXLocation = oldStickyLoc;
-    [self scrollRangeToVisible:CPMakeRange(dindex, 0)]
+    return dindex;
+}
 
+- (void)moveDown:(id)sender
+{
+    if (![self isSelectable])
+        return;
+
+    var location = [self _locationBelowLocation:CPMaxRange(_selectionRange)],
+        oldStickyLoc = _stickyXLocation;
+
+    [self _performSelectionFixupForRange:CPMakeRange(location, 0)];
+    _stickyXLocation = oldStickyLoc;
+    [self scrollRangeToVisible:CPMakeRange(location, 0)];
 }
 
 - (void)moveDownAndModifySelection:(id)sender
@@ -1660,23 +1686,27 @@ Sets the selection to a range of characters in response to user action.
     if (![self isSelectable])
         return;
 
-    var oldStartTrackingLocation = _startTrackingLocation;
+    var fixedEnd = [self _fixedSelectionEndForDirection:1],
+        movingEnd = [self _movingSelectionEndForDirection:1];
 
-    [self _performSelectionFixupForRange:CPMakeRange(_selectionRange.location < _startTrackingLocation ? _selectionRange.location : CPMaxRange(_selectionRange), 0)];
-    [self moveDown:sender];
-    _startTrackingLocation = oldStartTrackingLocation;
-    [self _performSelectionFixupForRange:_MakeRangeFromAbs(_startTrackingLocation, (_selectionRange.location < _startTrackingLocation ? _selectionRange.location : CPMaxRange(_selectionRange)))];
+    _stickyXLocation = [_layoutManager locationForGlyphAtIndex:movingEnd].x;
+
+    var location = [self _locationBelowLocation:movingEnd];
+
+    [self _selectFromFixedEnd:fixedEnd toMovingEnd:location];
+    [self scrollRangeToVisible:CPMakeRange(location, 0)];
 }
 
-- (void)moveUp:(id)sender
+/* @ignore
+    Returns the location on the line above aLocation that is nearest to _stickyXLocation, or
+    \c CPNotFound if there is no line above.
+*/
+- (int)_locationAboveLocation:(int)aLocation
 {
-    if (![self isSelectable])
-        return;
-
-    var dindex = [self selectedRange].location;
+    var dindex = aLocation;
 
     if (dindex < 1)
-        return;
+        return CPNotFound;
 
     var rectSource = [_layoutManager boundingRectForGlyphRange:CPMakeRange(dindex, 1) inTextContainer:_textContainer];
 
@@ -1684,7 +1714,7 @@ Sets the selection to a range of characters in response to user action.
         dindex = [_layoutManager glyphIndexForPoint:CGPointMake(0, rectSource.origin.y + 1) inTextContainer:_textContainer fractionOfDistanceThroughGlyph:nil];
 
     if (dindex < 1)
-       return;
+        return CPNotFound;
 
     var fraction = [];
     rectSource = [_layoutManager boundingRectForGlyphRange:CPMakeRange(dindex - 1, 1) inTextContainer:_textContainer];
@@ -1693,11 +1723,23 @@ Sets the selection to a range of characters in response to user action.
     if (fraction[0] > 0.5)
         dindex++;
 
-    var  oldStickyLoc = _stickyXLocation;
-    [self _establishSelection:CPMakeRange(dindex,0) byExtending:NO];
-    _stickyXLocation = oldStickyLoc;
+    return dindex;
+}
 
-    [self scrollRangeToVisible:CPMakeRange(dindex, 0)];
+- (void)moveUp:(id)sender
+{
+    if (![self isSelectable])
+        return;
+
+    var location = [self _locationAboveLocation:_selectionRange.location],
+        oldStickyLoc = _stickyXLocation;
+
+    if (location === CPNotFound)
+        return;
+
+    [self _performSelectionFixupForRange:CPMakeRange(location, 0)];
+    _stickyXLocation = oldStickyLoc;
+    [self scrollRangeToVisible:CPMakeRange(location, 0)];
 }
 
 - (void)moveUpAndModifySelection:(id)sender
@@ -1705,12 +1747,18 @@ Sets the selection to a range of characters in response to user action.
     if (![self isSelectable])
         return;
 
-    var oldStartTrackingLocation = _startTrackingLocation;
+    var fixedEnd = [self _fixedSelectionEndForDirection:-1],
+        movingEnd = [self _movingSelectionEndForDirection:-1];
 
-    [self _performSelectionFixupForRange:CPMakeRange(_selectionRange.location < _startTrackingLocation ? _selectionRange.location : CPMaxRange(_selectionRange), 0)];
-    [self moveUp:sender];
-    _startTrackingLocation = oldStartTrackingLocation;
-    [self _performSelectionFixupForRange:_MakeRangeFromAbs(_startTrackingLocation, (_selectionRange.location < _startTrackingLocation ? _selectionRange.location : CPMaxRange(_selectionRange)))];
+    _stickyXLocation = [_layoutManager locationForGlyphAtIndex:movingEnd].x;
+
+    var location = [self _locationAboveLocation:movingEnd];
+
+    if (location === CPNotFound)
+        return;
+
+    [self _selectFromFixedEnd:fixedEnd toMovingEnd:location];
+    [self scrollRangeToVisible:CPMakeRange(location, 0)];
 }
 
 - (void)_performSelectionFixupForRange:(CPRange)aSel
@@ -1727,17 +1775,151 @@ Sets the selection to a range of characters in response to user action.
     _stickyXLocation = point.x;
 }
 
-- (void)_establishSelection:(CPSelection)aSel byExtending:(BOOL)flag
-{
-    if (flag)
-        aSel = CPUnionRange(aSel, _selectionRange);
+/* @ignore
+    Returns the end of the selection that stays while a Shift command moves the other end.
 
-    [self _performSelectionFixupForRange:aSel];
-    _startTrackingLocation = _selectionRange.location;
+    A selection made with the pointer, with Select All or in code has no such end yet. The first
+    command then keeps the end away from aDirection, which is 1 for forward and -1 for backward.
+    WebKit has the same rule for the Mac, see FrameSelection::willBeModified and bug 25451.
+
+    2026-12-23: Problem: Shift commands extended the selection from an unrelated place, and after
+    Undo the command that deletes a word deleted other text. Cause: the end that stays was stored
+    as a place in the text, and only some of the methods that change the selection updated it.
+    Now each new selection starts without a direction.
+*/
+- (int)_fixedSelectionEndForDirection:(int)aDirection
+{
+    return (_selectionDirection || aDirection) > 0 ? _selectionRange.location : CPMaxRange(_selectionRange);
+}
+
+/* @ignore
+    Returns the end of the selection that a Shift command moves, see
+    -_fixedSelectionEndForDirection:.
+*/
+- (int)_movingSelectionEndForDirection:(int)aDirection
+{
+    return (_selectionDirection || aDirection) > 0 ? CPMaxRange(_selectionRange) : _selectionRange.location;
+}
+
+/* @ignore
+    Selects the text between two locations. Shift commands then move the second one.
+*/
+- (void)_selectFromFixedEnd:(int)aFixedEnd toMovingEnd:(int)aMovingEnd
+{
+    var movingEnd = MIN(MAX(0, aMovingEnd), [_layoutManager numberOfCharacters]);
+
+    [self _performSelectionFixupForRange:_MakeRangeFromAbs(aFixedEnd, movingEnd)];
+
+    if (movingEnd !== aFixedEnd)
+        _selectionDirection = movingEnd > aFixedEnd ? 1 : -1;
+}
+
+/* @ignore
+    Extends the selection to aLocation, the start or end of a line, of a paragraph or of the
+    text. As in NSTextView, the selection only grows, whichever end stayed before. Shift commands
+    then move the end in aDirection.
+*/
+- (void)_growSelectionToLocation:(int)aLocation direction:(int)aDirection
+{
+    [self _performSelectionFixupForRange:CPUnionRange(CPMakeRange(aLocation, 0), _selectionRange)];
+    _selectionDirection = aDirection;
+}
+
+/* @ignore
+    Returns the start of the line at aLocation.
+*/
+- (int)_startOfLineAtLocation:(int)aLocation
+{
+    var length = [_layoutManager numberOfCharacters];
+
+    // The empty line after a final line break has no characters, and so no line fragment.
+    if (aLocation >= length && (!length || _isNewlineCharacter([[_textStorage string] characterAtIndex:length - 1])))
+        return length;
+
+    var fragment = [_layoutManager _firstLineFragmentForLineFromLocation:MIN(aLocation, length - 1)];
+
+    return fragment ? fragment._range.location : aLocation;
+}
+
+/* @ignore
+    Returns the end of the line at aLocation, before its line break if it has one.
+*/
+- (int)_endOfLineAtLocation:(int)aLocation
+{
+    var length = [_layoutManager numberOfCharacters];
+
+    if (aLocation >= length)
+        return length;
+
+    var fragment = [_layoutManager _lastLineFragmentForLineFromLocation:aLocation],
+        end = fragment ? CPMaxRange(fragment._range) : aLocation;
+
+    return end > aLocation && _isNewlineCharacter([[_textStorage string] characterAtIndex:end - 1]) ? end - 1 : end;
+}
+
+/* @ignore
+    Returns the end of the paragraph at aLocation, before its line break if it has one.
+*/
+- (int)_endOfParagraphAtLocation:(int)aLocation
+{
+    var end = CPMaxRange([_textStorage _paragraphRangeForIndex:aLocation]);
+
+    return end > aLocation && _isNewlineCharacter([[_textStorage string] characterAtIndex:end - 1]) ? end - 1 : end;
+}
+
+/* @ignore
+    Returns YES if the character at anIndex belongs to a word.
+*/
+- (BOOL)_isWordCharacterAtIndex:(int)anIndex
+{
+    var string = [_textStorage string],
+        previousCharacter = anIndex > 0 ? string.charAt(anIndex - 1) : " ";
+
+    // The expression looks at the second of two characters, and the first can't be a line break.
+    if (_isNewlineCharacter(previousCharacter))
+        previousCharacter = " ";
+
+    return [[self class] _wordBoundaryRegex].test(previousCharacter + string.charAt(anIndex));
+}
+
+/* @ignore
+    Returns the end of the next word after aLocation if aDirection is 1, or the start of the word
+    before it if aDirection is -1. In the middle of a word, that is the end or start of this word.
+
+    2026-12-23: Problem: with one letter of a word left, the commands that move or delete to the
+    end of the word went to the end of the next word. Cause: they looked at the character after the
+    next one.
+*/
+- (int)_locationOfWordFromLocation:(int)aLocation direction:(int)aDirection
+{
+    var length = [_layoutManager numberOfCharacters],
+        location = aLocation;
+
+    if (aDirection > 0)
+    {
+        while (location < length && ![self _isWordCharacterAtIndex:location])
+            location++;
+
+        while (location < length && [self _isWordCharacterAtIndex:location])
+            location++;
+    }
+    else
+    {
+        while (location > 0 && ![self _isWordCharacterAtIndex:location - 1])
+            location--;
+
+        while (location > 0 && [self _isWordCharacterAtIndex:location - 1])
+            location--;
+    }
+
+    return location;
 }
 
 - (unsigned)_calculateMoveSelectionFromRange:(CPRange)aRange intoDirection:(int)move granularity:(CPSelectionGranularity)granularity
 {
+    if (granularity === CPSelectByWord)
+        return [self _locationOfWordFromLocation:(move > 0 ? CPMaxRange(aRange) : aRange.location) direction:move];
+
     var inWord = [self _isCharacterAtIndex:(move > 0 ? CPMaxRange(aRange) : aRange.location) + move granularity:granularity],
         aSel = [self selectionRangeForProposedRange:CPMakeRange((move > 0 ? CPMaxRange(aRange) : aRange.location) + move, 0) granularity:granularity],
         bSel = [self selectionRangeForProposedRange:CPMakeRange((move > 0 ? CPMaxRange(aSel) : aSel.location) + move, 0) granularity:granularity];
@@ -1750,26 +1932,24 @@ Sets the selection to a range of characters in response to user action.
     var pos = [self _calculateMoveSelectionFromRange:_selectionRange intoDirection:move granularity:granularity];
 
     [self _performSelectionFixupForRange:CPMakeRange(pos, 0)];
-    _startTrackingLocation = _selectionRange.location;
 }
 
 - (void)_extendSelectionIntoDirection:(int)move granularity:(CPSelectionGranularity)granularity
 {
-    var aSel = CPMakeRangeCopy(_selectionRange);
+    var fixedEnd = [self _fixedSelectionEndForDirection:move],
+        movingEnd = [self _movingSelectionEndForDirection:move],
+        newEnd = movingEnd + move;
 
     if (granularity !== CPSelectByCharacter)
     {
-        var pos = [self _calculateMoveSelectionFromRange:CPMakeRange(aSel.location < _startTrackingLocation ? aSel.location : CPMaxRange(aSel), 0)
-                                           intoDirection:move
-                                             granularity:granularity];
-        aSel = CPMakeRange(pos, 0);
+        newEnd = [self _calculateMoveSelectionFromRange:CPMakeRange(movingEnd, 0) intoDirection:move granularity:granularity];
+
+        // As on the Mac, a word or paragraph that reaches past the fixed end stops there, see FrameSelection::modify in WebKit.
+        if ((movingEnd < fixedEnd && newEnd > fixedEnd) || (movingEnd > fixedEnd && newEnd < fixedEnd))
+            newEnd = fixedEnd;
     }
 
-    else
-        aSel = CPMakeRange((aSel.location < _startTrackingLocation? aSel.location : CPMaxRange(aSel)) + move, 0);
-
-    aSel = _MakeRangeFromAbs(_startTrackingLocation, aSel.location);
-    [self _performSelectionFixupForRange:aSel];
+    [self _selectFromFixedEnd:fixedEnd toMovingEnd:newEnd];
 }
 
 - (void)moveLeftAndModifySelection:(id)sender
@@ -1801,7 +1981,7 @@ Sets the selection to a range of characters in response to user action.
 {
     if ([self isSelectable])
     {
-        [self _establishSelection:CPMakeRange(_selectionRange.location - (_selectionRange.length ? 0 : 1), 0) byExtending:NO];
+        [self _performSelectionFixupForRange:CPMakeRange(_selectionRange.location - (_selectionRange.length ? 0 : 1), 0)];
         [self scrollRangeToVisible:_selectionRange];
     }
 }
@@ -1821,7 +2001,7 @@ Sets the selection to a range of characters in response to user action.
 - (void)moveToEndOfParagraphAndModifySelection:(id)sender
 {
     if ([self isSelectable])
-       [self _extendSelectionIntoDirection:1 granularity:CPSelectByParagraph];
+        [self _growSelectionToLocation:[self _endOfParagraphAtLocation:CPMaxRange(_selectionRange)] direction:1];
 }
 
 - (void)moveParagraphForwardAndModifySelection:(id)sender
@@ -1859,25 +2039,25 @@ Sets the selection to a range of characters in response to user action.
 - (void)moveToBeginningOfDocument:(id)sender
 {
     if ([self isSelectable])
-         [self _establishSelection:CPMakeRange(0, 0) byExtending:NO];
+        [self _performSelectionFixupForRange:CPMakeRange(0, 0)];
 }
 
 - (void)moveToBeginningOfDocumentAndModifySelection:(id)sender
 {
     if ([self isSelectable])
-         [self _establishSelection:CPMakeRange(0, 0) byExtending:YES];
+        [self _growSelectionToLocation:0 direction:-1];
 }
 
 - (void)moveToEndOfDocument:(id)sender
 {
     if ([self isSelectable])
-         [self _establishSelection:CPMakeRange([_layoutManager numberOfCharacters], 0) byExtending:NO];
+        [self _performSelectionFixupForRange:CPMakeRange([_layoutManager numberOfCharacters], 0)];
 }
 
 - (void)moveToEndOfDocumentAndModifySelection:(id)sender
 {
     if ([self isSelectable])
-         [self _establishSelection:CPMakeRange([_layoutManager numberOfCharacters], 0) byExtending:YES];
+        [self _growSelectionToLocation:[_layoutManager numberOfCharacters] direction:1];
 }
 
 - (void)moveWordRight:(id)sender
@@ -1898,7 +2078,7 @@ Sets the selection to a range of characters in response to user action.
 - (void)moveToBeginningOfParagraphAndModifySelection:(id)sender
 {
     if ([self isSelectable])
-       [self _extendSelectionIntoDirection:-1 granularity:CPSelectByParagraph];
+        [self _growSelectionToLocation:[_textStorage _paragraphRangeForIndex:_selectionRange.location].location direction:-1];
 }
 
 - (void)moveParagraphBackward:(id)sender
@@ -1919,58 +2099,72 @@ Sets the selection to a range of characters in response to user action.
          [self _extendSelectionIntoDirection:+1 granularity:CPSelectByWord];
 }
 
-- (void)deleteToEndOfParagraph:(id)sender
+/* @ignore
+    Deletes the text between the insertion point and aLocation. If text is selected, only that is
+    deleted, as NSTextSelectionNavigation.h describes for deletions.
+
+    2026-12-23: Problem: the commands that delete a word, or up to the end of a line or paragraph,
+    deleted other text than they should: the character before the insertion point at the end of
+    the text, or the space next to a selected word. Cause: they extended the selection and then
+    sent Backspace, which deletes one character when nothing is selected. The delegate was also
+    told of that selection, and it stayed if the delegate refused the deletion.
+*/
+- (void)_deleteToLocation:(int)aLocation
 {
     if (![self isSelectable] || ![self isEditable])
         return;
 
-    [self moveToEndOfParagraphAndModifySelection:self];
-    [self delete:self];
+    if (_selectionRange.length)
+    {
+        [self deleteBackward:self];
+        return;
+    }
+
+    var range = _MakeRangeFromAbs(_selectionRange.location, aLocation);
+
+    // Undo selects the text that it brings back.
+    [self _deleteForRange:range selectionRangeAfterUndo:range];
+}
+
+/* @ignore
+    Deletes the text up to anEnd, the end of the line or paragraph, or the line break if the
+    insertion point is already there. WebKit describes this in EditorCommand.cpp.
+*/
+- (void)_deleteToEnd:(int)anEnd
+{
+    var isAtEnd = anEnd === _selectionRange.location && anEnd < [_layoutManager numberOfCharacters];
+
+    [self _deleteToLocation:isAtEnd ? anEnd + 1 : anEnd];
+}
+
+- (void)deleteToEndOfParagraph:(id)sender
+{
+    [self _deleteToEnd:[self _endOfParagraphAtLocation:_selectionRange.location]];
 }
 
 - (void)deleteToBeginningOfParagraph:(id)sender
 {
-    if (![self isSelectable] || ![self isEditable])
-        return;
-
-    [self moveToBeginningOfParagraphAndModifySelection:self];
-    [self delete:self];
+    [self _deleteToLocation:[_textStorage _paragraphRangeForIndex:_selectionRange.location].location];
 }
 
 - (void)deleteToBeginningOfLine:(id)sender
 {
-    if (![self isSelectable] || ![self isEditable])
-        return;
-
-    [self moveToLeftEndOfLineAndModifySelection:self];
-    [self delete:self];
+    [self _deleteToLocation:[self _startOfLineAtLocation:_selectionRange.location]];
 }
 
 - (void)deleteToEndOfLine:(id)sender
 {
-    if (![self isSelectable] || ![self isEditable])
-        return;
-
-    [self moveToRightEndOfLineAndModifySelection:self];
-    [self delete:self];
+    [self _deleteToEnd:[self _endOfLineAtLocation:_selectionRange.location]];
 }
 
 - (void)deleteWordBackward:(id)sender
 {
-    if (![self isSelectable] || ![self isEditable])
-        return;
-
-    [self moveWordLeftAndModifySelection:self];
-    [self delete:self];
+    [self _deleteToLocation:[self _locationOfWordFromLocation:_selectionRange.location direction:-1]];
 }
 
 - (void)deleteWordForward:(id)sender
 {
-    if (![self isSelectable] || ![self isEditable])
-        return;
-
-    [self moveWordRightAndModifySelection:self];
-    [self delete:self];
+    [self _deleteToLocation:[self _locationOfWordFromLocation:_selectionRange.location direction:1]];
 }
 
 - (void)moveToLeftEndOfLine:(id)sender byExtending:(BOOL)flag
@@ -1978,12 +2172,12 @@ Sets the selection to a range of characters in response to user action.
     if (![self isSelectable])
         return;
 
-    var nglyphs = [_layoutManager numberOfCharacters],
-        loc = nglyphs == _selectionRange.location ? MAX(0, _selectionRange.location - 1) : _selectionRange.location,
-        fragment = [_layoutManager _firstLineFragmentForLineFromLocation:loc];
+    var location = [self _startOfLineAtLocation:_selectionRange.location];
 
-    if (fragment)
-        [self _establishSelection:CPMakeRange(fragment._range.location, 0) byExtending:flag];
+    if (flag)
+        [self _growSelectionToLocation:location direction:_selectionDirection || -1];
+    else
+        [self _performSelectionFixupForRange:CPMakeRange(location, 0)];
 }
 
 - (void)moveToLeftEndOfLine:(id)sender
@@ -2001,15 +2195,17 @@ Sets the selection to a range of characters in response to user action.
     if (![self isSelectable])
         return;
 
-    var fragment = [_layoutManager _lastLineFragmentForLineFromLocation:_selectionRange.location];
+    var start = flag ? CPMaxRange(_selectionRange) : _selectionRange.location,
+        location = [self _endOfLineAtLocation:start];
 
-    if (!fragment)
-        return;
+    // FIXME: The place after a line that is wrapped is shown at the start of the next line, so stay before its last character.
+    if ([self _startOfLineAtLocation:location] > start)
+        location--;
 
-    var nglyphs = [_layoutManager numberOfCharacters],
-        loc = nglyphs == CPMaxRange(fragment._range) ? nglyphs : MAX(0, CPMaxRange(fragment._range) - 1);
-
-    [self _establishSelection:CPMakeRange(loc, 0) byExtending:flag];
+    if (flag)
+        [self _growSelectionToLocation:location direction:_selectionDirection || 1];
+    else
+        [self _performSelectionFixupForRange:CPMakeRange(location, 0)];
 }
 
 - (void)moveToRightEndOfLine:(id)sender
@@ -2038,13 +2234,26 @@ Sets the selection to a range of characters in response to user action.
 {
     if ([self isSelectable])
     {
-        [self _establishSelection:CPMakeRange(CPMaxRange(_selectionRange) + (_selectionRange.length ? 0 : 1), 0) byExtending:NO];
+        [self _performSelectionFixupForRange:CPMakeRange(CPMaxRange(_selectionRange) + (_selectionRange.length ? 0 : 1), 0)];
         [self scrollRangeToVisible:_selectionRange];
     }
 }
 
 - (void)_deleteForRange:(CPRange)changedRange
 {
+    [self _deleteForRange:changedRange selectionRangeAfterUndo:_selectionRange];
+}
+
+- (void)_deleteForRange:(CPRange)changedRange selectionRangeAfterUndo:(CPRange)aSelectionRange
+{
+    /*
+        2026-12-23: Problem: Backspace at the start of the text, or forward delete at its end,
+        cleared what could be redone. Cause: a deletion of nothing was registered for undo and
+        announced as a change.
+    */
+    if (!changedRange.length)
+        return;
+
     if (![self _didBeginEditing] || ![self shouldChangeTextInRange:changedRange replacementString:@""])
         return;
 
@@ -2052,7 +2261,7 @@ Sets the selection to a range of characters in response to user action.
 
     [[[self _registeringUndoManager] prepareWithInvocationTarget:self] _replaceCharactersInRange:CPMakeRange(changedRange.location, 0)
                                                                    withAttributedString:[_textStorage attributedSubstringFromRange:CPMakeRangeCopy(changedRange)]
-                                                                         selectionRange:CPMakeRangeCopy(_selectionRange)];
+                                                                         selectionRange:CPMakeRangeCopy(aSelectionRange)];
     [self willChangeValueForKey:@"objectValue"];
     [_textStorage deleteCharactersInRange:CPMakeRangeCopy(changedRange)];
     [self didChangeValueForKey:@"objectValue"];
@@ -2088,7 +2297,6 @@ Sets the selection to a range of characters in response to user action.
         changedRange.length++;
 
     [self _deleteForRange:changedRange];
-    _startTrackingLocation = _selectionRange.location;
 }
 
 - (void)deleteBackward:(id)sender
