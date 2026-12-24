@@ -2,9 +2,89 @@
 @import <AppKit/CPTextView.j>
 
 /*
-    Takes the place of a layout manager and of an observer, and keeps what a text storage tells them.
-    A report reads "characters {4, 2} 2": what changed, the range of the changed text, and by how
+    Returns a change as "characters {4, 2} 2": what changed, the range of the changed text, and by how
     many characters the text grew.
+*/
+var descriptionOfChange = function(aMask, aRange, aChange)
+{
+    var changedParts = [];
+
+    if (aMask & CPTextStorageEditedCharacters)
+        changedParts.push("characters");
+
+    if (aMask & CPTextStorageEditedAttributes)
+        changedParts.push("attributes");
+
+    return changedParts.join(" and ") + " " + CPStringFromRange(aRange) + " " + aChange;
+};
+
+/*
+    Is the delegate of a text storage, and keeps what it is told. It can change the text itself, before
+    the attributes are fixed and after.
+*/
+@implementation _CPTextStorageTestDelegate : CPObject <CPTextStorageDelegate>
+{
+    CPArray     _messages       @accessors(getter=messages);
+    Function    _changeInWill   @accessors(property=changeInWill);
+    Function    _changeInDid    @accessors(property=changeInDid);
+}
+
+- (id)init
+{
+    if (self = [super init])
+        _messages = [];
+
+    return self;
+}
+
+- (void)textStorage:(CPTextStorage)aTextStorage willProcessEditing:(CPTextStorageEditActions)aMask range:(CPRange)aRange changeInLength:(CPInteger)aChange
+{
+    _messages.push("will " + descriptionOfChange(aMask, aRange, aChange));
+
+    if (_changeInWill)
+        _changeInWill();
+}
+
+- (void)textStorage:(CPTextStorage)aTextStorage didProcessEditing:(CPTextStorageEditActions)aMask range:(CPRange)aRange changeInLength:(CPInteger)aChange
+{
+    _messages.push("did " + descriptionOfChange(aMask, aRange, aChange));
+
+    if (_changeInDid)
+        _changeInDid();
+}
+
+@end
+
+/*
+    Is a delegate with the two deprecated methods, and keeps the names of the notifications.
+*/
+@implementation _CPTextStorageTestDeprecatedDelegate : CPObject <CPTextStorageDelegate>
+{
+    CPArray _messages   @accessors(getter=messages);
+}
+
+- (id)init
+{
+    if (self = [super init])
+        _messages = [];
+
+    return self;
+}
+
+- (void)textStorageWillProcessEditing:(CPNotification)aNotification
+{
+    _messages.push("will " + [aNotification name]);
+}
+
+- (void)textStorageDidProcessEditing:(CPNotification)aNotification
+{
+    _messages.push("did " + [aNotification name]);
+}
+
+@end
+
+/*
+    Takes the place of a layout manager and of an observer, and keeps what a text storage tells them.
 */
 @implementation _CPTextStorageTestRecorder : CPObject
 {
@@ -29,15 +109,7 @@
 
 - (void)textStorage:(CPTextStorage)aTextStorage edited:(unsigned)aMask range:(CPRange)aRange changeInLength:(int)aChange invalidatedRange:(CPRange)anInvalidatedRange
 {
-    var changedParts = [];
-
-    if (aMask & CPTextStorageEditedCharacters)
-        changedParts.push("characters");
-
-    if (aMask & CPTextStorageEditedAttributes)
-        changedParts.push("attributes");
-
-    _reports.push(changedParts.join(" and ") + " " + CPStringFromRange(aRange) + " " + aChange);
+    _reports.push(descriptionOfChange(aMask, aRange, aChange));
 }
 
 - (void)textStorageDidProcessEditing:(CPNotification)aNotification
@@ -218,6 +290,116 @@
 
     [self assert:@"one two three!" equals:[textStorage string]];
     [self assert:@"characters and attributes {13, 1} 1" equals:[self reports]];
+}
+
+// MARK: - Delegate
+
+- (void)testTheDelegateIsToldBeforeTheLayoutManagers
+{
+    var delegate = [[_CPTextStorageTestDelegate alloc] init],
+        reportsBefore = nil;
+
+    [delegate setChangeInDid:function() { reportsBefore = [self reports]; }];
+    [textStorage setDelegate:delegate];
+    [textStorage replaceCharactersInRange:CPMakeRange(4, 3) withString:@"2"];
+
+    [self assert:[@"will characters {4, 1} -2", @"did characters {4, 1} -2"] equals:[delegate messages]];
+    [self assert:@"" equals:reportsBefore];
+    [self assert:@"characters {4, 1} -2" equals:[self reports]];
+}
+
+- (void)testNoChangeIsPendingAfterTheReport
+{
+    [textStorage replaceCharactersInRange:CPMakeRange(4, 3) withString:@"2"];
+
+    [self assert:CPStringFromRange(CPMakeRange(CPNotFound, 0)) equals:CPStringFromRange([textStorage editedRange])];
+    [self assert:0 equals:[textStorage editedMask]];
+    [self assert:0 equals:[textStorage changeInLength]];
+}
+
+- (void)testTheDeprecatedMethodsOfTheDelegateAreBothSent
+{
+    var delegate = [[_CPTextStorageTestDeprecatedDelegate alloc] init];
+
+    [textStorage setDelegate:delegate];
+    [textStorage replaceCharactersInRange:CPMakeRange(4, 3) withString:@"2"];
+
+    [self assert:[@"will CPTextStorageWillProcessEditingNotification", @"did CPTextStorageDidProcessEditingNotification"]
+          equals:[delegate messages]];
+}
+
+/*
+    The recorder has only the second of the two deprecated methods.
+*/
+- (void)testADelegateMayHaveOnlyOneMethod
+{
+    [textStorage setDelegate:recorder];
+    [textStorage replaceCharactersInRange:CPMakeRange(4, 3) withString:@"2"];
+
+    [self assert:1 equals:[recorder numberOfNotifications]];
+}
+
+/*
+    Before the attributes are fixed, the delegate may change characters and attributes. Its change
+    belongs to the change that it is told of, and the delegate is not told of it again.
+*/
+- (void)testTheDelegateMayChangeTheTextBeforeTheAttributesAreFixed
+{
+    var delegate = [[_CPTextStorageTestDelegate alloc] init];
+
+    [delegate setChangeInWill:function()
+    {
+        [textStorage beginEditing];
+        [textStorage replaceCharactersInRange:CPMakeRange(0, 3) withString:@"1"];
+        [textStorage endEditing];
+    }];
+    [textStorage setDelegate:delegate];
+    [textStorage appendAttributedString:[[CPAttributedString alloc] initWithString:@"!"]];
+
+    [self assert:@"1 two three!" equals:[textStorage string]];
+    [self assert:[@"will characters and attributes {13, 1} 1", @"did characters and attributes {0, 12} -1"] equals:[delegate messages]];
+    [self assert:@"characters and attributes {0, 12} -1" equals:[self reports]];
+}
+
+/*
+    After the attributes are fixed, the delegate may still change attributes. The layout managers are
+    told of a range that covers these changes too.
+*/
+- (void)testTheDelegateMayChangeAttributesAfterTheAttributesAreFixed
+{
+    var delegate = [[_CPTextStorageTestDelegate alloc] init];
+
+    [delegate setChangeInDid:function() { [textStorage addAttribute:@"emphasis" value:2 range:CPMakeRange(0, 3)]; }];
+    [textStorage setDelegate:delegate];
+    [textStorage replaceCharactersInRange:CPMakeRange(4, 3) withString:@"2"];
+
+    [self assert:2 equals:[textStorage attribute:@"emphasis" atIndex:0 effectiveRange:nil]];
+    [self assert:[@"will characters {4, 1} -2", @"did characters {4, 1} -2"] equals:[delegate messages]];
+    [self assert:@"characters and attributes {0, 5} -2" equals:[self reports]];
+}
+
+/*
+    The delegate raises an exception once. The layout managers are not told of that change then, but
+    with the next one.
+*/
+- (void)testAnExceptionInTheDelegateLeavesChangesReported
+{
+    var delegate = [[_CPTextStorageTestDelegate alloc] init],
+        insertedText = [[CPAttributedString alloc] initWithString:@"ab"];
+
+    [delegate setChangeInWill:function()
+    {
+        [delegate setChangeInWill:nil];
+        [CPException raise:CPGenericException reason:@"The delegate fails."];
+    }];
+    [textStorage setDelegate:delegate];
+
+    [self assertThrows:function() { [textStorage replaceCharactersInRange:CPMakeRange(12, 1) withString:@"e!"]; }];
+    [self assert:@"" equals:[self reports]];
+    [textStorage replaceCharactersInRange:CPMakeRange(0, 3) withAttributedString:insertedText];
+
+    [self assert:@"ab two three!" equals:[textStorage string]];
+    [self assert:@"characters and attributes {0, 13} 0" equals:[self reports]];
 }
 
 @end

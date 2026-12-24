@@ -1699,6 +1699,24 @@
     [self assert:[@"zero and one two three\n", @"four five six\n", @"\n", @"eight"] equals:lines];
 }
 
+/*
+    The user types in the last line, and the delegate of the text storage colors the first word. The
+    first line shows the color at once.
+*/
+- (void)testAColorSetByTheDelegateOfTheTextStorageIsLaidOut
+{
+    [self showFourLinesInWidth:300.0];
+
+    [[textView textStorage] setDelegate:[[_CPTextViewTestColoringDelegate alloc] init]];
+    [textView setSelectedRange:CPMakeRange(34, 0)];
+    [textView insertText:@"!"];
+
+    var firstRun = [textView layoutManager]._lineFragments[0]._runs[0];
+
+    [self assert:@"one" equals:firstRun.string];
+    [self assert:[CPColor redColor] equals:firstRun.color];
+}
+
 // MARK: - Height
 
 /*
@@ -1823,6 +1841,18 @@
 - (void)textViewDidChangeSelection:(CPNotification)aNotification
 {
     selectionChangeCount++;
+}
+
+@end
+
+/*
+    Colors the first three characters of a text storage whenever it is told of a change.
+*/
+@implementation _CPTextViewTestColoringDelegate : CPObject <CPTextStorageDelegate>
+
+- (void)textStorage:(CPTextStorage)aTextStorage didProcessEditing:(CPTextStorageEditActions)aMask range:(CPRange)aRange changeInLength:(CPInteger)aChange
+{
+    [aTextStorage addAttribute:CPForegroundColorAttributeName value:[CPColor redColor] range:CPMakeRange(0, 3)];
 }
 
 @end

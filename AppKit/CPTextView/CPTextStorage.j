@@ -30,13 +30,27 @@
 
 @class CPLayoutManager;
 
+@typedef CPTextStorageEditActions
 CPTextStorageEditedAttributes = 1;
 CPTextStorageEditedCharacters = 2;
 
 CPTextStorageWillProcessEditingNotification = @"CPTextStorageWillProcessEditingNotification";
 CPTextStorageDidProcessEditingNotification = @"CPTextStorageDidProcessEditingNotification";
 
+/*
+    The delegate is told of each change, or of each group of changes, from -processEditing. The first
+    method is sent before the attributes are fixed. There the delegate may change characters and
+    attributes. The second is sent before the layout managers are told. There the delegate may change
+    attributes only.
+
+    -textStorageWillProcessEditing: and -textStorageDidProcessEditing: are deprecated in AppKit. New
+    code uses the first two methods.
+*/
 @protocol CPTextStorageDelegate <CPObject>
+
+@optional
+- (void)textStorage:(CPTextStorage)aTextStorage willProcessEditing:(CPTextStorageEditActions)editedMask range:(CPRange)editedRange changeInLength:(CPInteger)lengthChange;
+- (void)textStorage:(CPTextStorage)aTextStorage didProcessEditing:(CPTextStorageEditActions)editedMask range:(CPRange)editedRange changeInLength:(CPInteger)lengthChange;
 
 - (void)textStorageWillProcessEditing:(CPNotification)aNotification;
 - (void)textStorageDidProcessEditing:(CPNotification)aNotification;
@@ -49,8 +63,10 @@ _CPAttachmentCharacterAsString = String.fromCharCode(CPAttachmentCharacter);
 _CPAttachmentView      = "_CPAttachmentView";
 _CPAttachmentInvisible = "_CPAttachmentInvisible";
 
-var CPTextStorageDelegate_textStorageWillProcessEditing_ = 1 << 1,
-    CPTextStorageDelegate_textStorageDidProcessEditing_ = 1 << 2;
+var CPTextStorageDelegate_textStorageWillProcessEditing_                            = 1 << 1,
+    CPTextStorageDelegate_textStorageDidProcessEditing_                             = 1 << 2,
+    CPTextStorageDelegate_textStorage_willProcessEditing_range_changeInLength_      = 1 << 3,
+    CPTextStorageDelegate_textStorage_didProcessEditing_range_changeInLength_       = 1 << 4;
 
 /*!
     @ingroup appkit
@@ -119,6 +135,12 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_ = 1 << 1,
 
         if ([_delegate respondsToSelector:@selector(textStorageDidProcessEditing:)])
             _implementedDelegateMethods |= CPTextStorageDelegate_textStorageDidProcessEditing_;
+
+        if ([_delegate respondsToSelector:@selector(textStorage:willProcessEditing:range:changeInLength:)])
+            _implementedDelegateMethods |= CPTextStorageDelegate_textStorage_willProcessEditing_range_changeInLength_;
+
+        if ([_delegate respondsToSelector:@selector(textStorage:didProcessEditing:range:changeInLength:)])
+            _implementedDelegateMethods |= CPTextStorageDelegate_textStorage_didProcessEditing_range_changeInLength_;
     }
 }
 
@@ -153,11 +175,34 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_ = 1 << 1,
 // MARK: -
 // MARK: Editing methods
 
+/*!
+    Completes a change or a group of changes. The delegate is told first, then the attributes are
+    fixed, then the delegate is told again, and last the layout managers are told.
+    \c -edited:range:changeInLength: and \c -endEditing send this message.
+*/
 - (void)processEditing
 {
-    [self _sendDelegateWillProcessEditingNotification];
-    [self invalidateAttributesInRange:[self editedRange]];
-    [self _sendDelegateDidProcessEditingNotification];
+    /*
+        The changes that the delegate makes here are collected as in a group. They belong to the
+        change that it is told of, and the layout managers are told of all of them together.
+
+        2026-12-24: Problem: a delegate that changed the text or its attributes when it was told of a
+        change, for example to color a word, was told again without end. Cause: its own change was
+        processed at once, and the delegate was told of that change too.
+    */
+    _editCount++;
+
+    try
+    {
+        [self _sendDelegateWillProcessEditingNotification];
+        [self invalidateAttributesInRange:[self editedRange]];
+        [self _sendDelegateDidProcessEditingNotification];
+    }
+    finally
+    {
+        // Also after an exception in the delegate. The change is then reported with the next one.
+        _editCount--;
+    }
 
     var c = [_layoutManagers count];
 
@@ -170,16 +215,13 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_ = 1 << 1,
                                       invalidatedRange:_editedRange];
     }
 
-    _editedRange.location = CPNotFound;
+    _editedRange = CPMakeRange(CPNotFound, 0);
     _editedMask = 0;
     _changeInLength = 0;
 }
 
 - (void)beginEditing
 {
-    if (_editCount == 0)
-        _editedRange = CPMakeRange(CPNotFound, 0);
-
     _editCount++;
 }
 
@@ -322,6 +364,9 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_ = 1 << 1,
 
 - (void)_sendDelegateWillProcessEditingNotification
 {
+    if (_implementedDelegateMethods & CPTextStorageDelegate_textStorage_willProcessEditing_range_changeInLength_)
+        [_delegate textStorage:self willProcessEditing:_editedMask range:CPMakeRangeCopy(_editedRange) changeInLength:_changeInLength];
+
     if (_implementedDelegateMethods & CPTextStorageDelegate_textStorageWillProcessEditing_)
         [_delegate textStorageWillProcessEditing:[[CPNotification alloc] initWithName:CPTextStorageWillProcessEditingNotification object:self userInfo:nil]];
 
@@ -330,8 +375,16 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_ = 1 << 1,
 
 - (void)_sendDelegateDidProcessEditingNotification
 {
+    if (_implementedDelegateMethods & CPTextStorageDelegate_textStorage_didProcessEditing_range_changeInLength_)
+        [_delegate textStorage:self didProcessEditing:_editedMask range:CPMakeRangeCopy(_editedRange) changeInLength:_changeInLength];
+
+    /*
+        2026-12-24: Problem: a delegate never received -textStorageDidProcessEditing:, and one that has
+        only this method raised an exception at every change. Cause: -textStorageWillProcessEditing: was
+        sent here.
+    */
     if (_implementedDelegateMethods & CPTextStorageDelegate_textStorageDidProcessEditing_)
-        [_delegate textStorageWillProcessEditing:[[CPNotification alloc] initWithName:CPTextStorageDidProcessEditingNotification object:self userInfo:nil]];
+        [_delegate textStorageDidProcessEditing:[[CPNotification alloc] initWithName:CPTextStorageDidProcessEditingNotification object:self userInfo:nil]];
 
     [[CPNotificationCenter defaultCenter] postNotificationName:CPTextStorageDidProcessEditingNotification object:self];
 }

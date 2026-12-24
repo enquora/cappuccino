@@ -624,6 +624,12 @@
                                     </items>
                                 </menu>
                             </menuItem>
+                            <menuItem title="Highlight Tags" id="hT6-gS-i2v">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="toggleHighlightsTags:" target="-1" id="hT6-gS-a7w"/>
+                                </connections>
+                            </menuItem>
                         </items>
                     </menu>
                 </menuItem>

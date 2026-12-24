@@ -65,8 +65,9 @@ function compareZoomLevels(aLevel, anotherLevel)
     delegate. windowDidLoad assigns it again, so the delegate is set even if
     the connection is missing from the xib.
 
-    The controller is also the delegate of the text view (CPTextViewDelegate)
-    and of the toolbar (CPToolbarDelegate), but the protocol list names only
+    The controller is also the delegate of the text view (CPTextViewDelegate),
+    of the toolbar (CPToolbarDelegate) and, while tags are highlighted, of the
+    text storage (CPTextStorageDelegate), but the protocol list names only
     CPWindowDelegate. The parser rejects a comma in the protocol list of an
     implementation. A protocol list is a declaration, so leaving one out
     changes no behaviour.
@@ -90,6 +91,12 @@ function compareZoomLevels(aLevel, anotherLevel)
         change to it reaches both.
     */
     BOOL                _allowsEditing @accessors(property=allowsEditing);
+
+    /*
+        Whether tags are highlighted in the document. See
+        toggleHighlightsTags: below.
+    */
+    BOOL                _highlightsTags;
 }
 
 - (id)init
@@ -97,7 +104,10 @@ function compareZoomLevels(aLevel, anotherLevel)
     self = [self initWithWindowCibName:@"DocumentWindow"];
 
     if (self)
+    {
         _allowsEditing = YES;
+        _highlightsTags = NO;
+    }
 
     return self;
 }
@@ -585,13 +595,93 @@ function compareZoomLevels(aLevel, anotherLevel)
 }
 
 /*!
+    Highlights the tags in this document, or stops highlighting them. A tag
+    is a word that begins with a number sign, such as #reference. Format >
+    Highlight Tags sends this action.
+
+    This is how an application marks parts of a text while the user types, as
+    a source code editor does. The controller becomes the delegate of the text
+    storage, the object that holds the text. The text storage tells its
+    delegate of every change, whether it comes from typing, Paste, Undo or
+    code. See textStorage:didProcessEditing:range:changeInLength: below.
+
+    The delegate is told only of later changes, so this method goes through
+    the text that is already there.
+*/
+- (@action)toggleHighlightsTags:(id)aSender
+{
+    var textStorage = [textView textStorage];
+
+    _highlightsTags = !_highlightsTags;
+    [textStorage setDelegate:_highlightsTags ? self : nil];
+    [self updateTagsInRange:CPMakeRange(0, [textStorage length])];
+}
+
+/*!
+    Updates the highlighting after a change of the text.
+
+    The text storage sends this message to its delegate after each change,
+    before the text is laid out. The delegate may change attributes here, but
+    not characters. To change characters, an application implements
+    textStorage:willProcessEditing:range:changeInLength: instead.
+
+    A change can begin a tag, end one or split one in two, so the paragraphs
+    around the change are searched again, not only the changed characters. A
+    change of attributes alone leaves every tag as it is.
+*/
+- (void)textStorage:(CPTextStorage)aTextStorage didProcessEditing:(CPTextStorageEditActions)editedMask range:(CPRange)editedRange changeInLength:(CPInteger)lengthChange
+{
+    if (!(editedMask & CPTextStorageEditedCharacters))
+        return;
+
+    var string = [aTextStorage string],
+        start = string.substring(0, editedRange.location).lastIndexOf("\n") + 1,
+        end = string.indexOf("\n", CPMaxRange(editedRange));
+
+    if (end === -1)
+        end = string.length;
+
+    [self updateTagsInRange:CPMakeRange(start, end - start)];
+}
+
+/*!
+    Removes the highlighting from aRange and, while tags are highlighted,
+    gives each tag in the range a background colour. No other command of this
+    application sets a background colour.
+
+    The changes are made between beginEditing and endEditing, so that the text
+    is laid out once, not once for each tag. The colour is translucent, so
+    that a selection behind the text can still be seen.
+*/
+- (void)updateTagsInRange:(CPRange)aRange
+{
+    if (!aRange.length)
+        return;
+
+    var textStorage = [textView textStorage],
+        color = [[CPColor systemYellowColor] colorWithAlphaComponent:0.4],
+        tagExpression = /#[^\s#.,;:!?()]+/g,
+        text = [[textStorage string] substringWithRange:aRange],
+        match;
+
+    [textStorage beginEditing];
+    [textStorage removeAttribute:CPBackgroundColorAttributeName range:aRange];
+
+    while (_highlightsTags && (match = tagExpression.exec(text)) !== null)
+        [textStorage addAttribute:CPBackgroundColorAttributeName value:color range:CPMakeRange(aRange.location + match.index, match[0].length)];
+
+    [textStorage endEditing];
+}
+
+/*!
     Validates the menu items whose actions this controller handles.
 
     AppKit calls this method before it shows a menu, for each item whose
     action reaches this controller through the responder chain. For Allow
     Undo, it sets the item's check mark from the active document's text
-    view, so the mark follows the document whose window is in front. The title
-    of Prevent Editing follows that document in the same way. The commands
+    view, so the mark follows the document whose window is in front. The check
+    mark of Highlight Tags and the title of Prevent Editing follow that
+    document in the same way. The commands
     that insert sample content are disabled while the document is read-only.
     The text view itself validates Edit > Insert > Image…. For the zoom
     commands, this method checks the current zoom level and disables commands
@@ -607,6 +697,9 @@ function compareZoomLevels(aLevel, anotherLevel)
 
     if (action === @selector(toggleAllowsEditing:))
         [aMenuItem setTitle:[self allowsEditing] ? @"Prevent Editing" : @"Allow Editing"];
+
+    if (action === @selector(toggleHighlightsTags:))
+        [aMenuItem setState:_highlightsTags ? CPOnState : CPOffState];
 
     if (action === @selector(insertLoremIpsum:) || action === @selector(insertListExample:) ||
         action === @selector(insertTableExample:) || action === @selector(appendLogEntry:))
