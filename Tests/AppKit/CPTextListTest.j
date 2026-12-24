@@ -235,4 +235,232 @@
     [self assertFalse:[textView validateUserInterfaceItem:numberedItem]];
 }
 
+// MARK: Return in a List
+
+/*
+    Shows a list of two items between two plain lines, in a new text view. In -state, the text is
+    ab/>1.>one/>2.>two/cd, with > for a tab and / for a line end. The first item starts at 3 and
+    its text at 7. The second item starts at 11 and its text at 15.
+*/
+- (void)setTwoItems
+{
+    [self setUp];
+
+    [textView setString:@"ab\none\ntwo\ncd"];
+    [textView setSelectedRange:CPMakeRange(3, 7)];
+    [textView setTextList:[[CPTextList alloc] initWithMarkerFormat:@"{decimal}." options:0]];
+}
+
+/*
+    Returns the text and the selection.
+*/
+- (CPString)state
+{
+    return [textView string].replace(/\n/g, "/").replace(/\t/g, ">") + " " + CPStringFromRange([textView selectedRange]);
+}
+
+- (int)numberOfListsAtIndex:(int)anIndex
+{
+    var paragraphStyle = [[textView textStorage] attribute:CPParagraphStyleAttributeName atIndex:anIndex effectiveRange:nil];
+
+    return paragraphStyle ? [[paragraphStyle textLists] count] : 0;
+}
+
+- (CPString)stateAfter:(SEL)aCommand withSelection:(CPRange)aRange
+{
+    [self setTwoItems];
+    [textView setSelectedRange:aRange];
+    [textView doCommandBySelector:aCommand];
+
+    return [self state];
+}
+
+/*
+    The results are those of NSTextView. Return before a marker does the same as Return at the
+    start of the item's text. Return inside a marker splits it, and what remains of it is text.
+*/
+- (void)testReturnAnywhereInAnItemNumbersTheList
+{
+    var expected = {
+            3:  @"ab/>1.>/>2.>one/>3.>two/cd {12, 0}",
+            4:  @"ab/>1.>/>2.>1.>one/>3.>two/cd {12, 0}",
+            6:  @"ab/>1.>1./>2.>one/>3.>two/cd {14, 0}",
+            7:  @"ab/>1.>/>2.>one/>3.>two/cd {12, 0}",
+            8:  @"ab/>1.>o/>2.>ne/>3.>two/cd {13, 0}",
+            10: @"ab/>1.>one/>2.>/>3.>two/cd {15, 0}",
+            11: @"ab/>1.>one/>2.>/>3.>two/cd {20, 0}",
+            12: @"ab/>1.>one/>2.>/>3.>2.>two/cd {20, 0}",
+            14: @"ab/>1.>one/>2.>2./>3.>two/cd {22, 0}",
+            15: @"ab/>1.>one/>2.>/>3.>two/cd {20, 0}",
+            18: @"ab/>1.>one/>2.>two/>3.>/cd {23, 0}"
+        };
+
+    for (var location in expected)
+        [self assert:expected[location] equals:[self stateAfter:@selector(insertNewline:) withSelection:CPMakeRange(parseInt(location, 10), 0)] message:@"at " + location];
+}
+
+- (void)testReturnReplacesTheSelectedTextOfItems
+{
+    var insertNewline = @selector(insertNewline:);
+
+    [self assert:@"ab/>1.>o/>2.>wo/cd {13, 0}" equals:[self stateAfter:insertNewline withSelection:CPMakeRange(8, 8)] message:@"from one item into the next"];
+    [self assert:@"ab/>1.>/>2.>two/cd {12, 0}" equals:[self stateAfter:insertNewline withSelection:CPMakeRange(7, 4)] message:@"up to the start of the next item"];
+    [self assert:@"ab/>1.>/>2.>two/cd {12, 0}" equals:[self stateAfter:insertNewline withSelection:CPMakeRange(3, 8)] message:@"a whole item with its marker"];
+    [self assert:@"ab/>1.>one/>2.>/cd {16, 0}" equals:[self stateAfter:insertNewline withSelection:CPMakeRange(15, 4)] message:@"up to the start of a plain line"];
+}
+
+- (void)testTextTypedAfterReturnBelongsToItsParagraph
+{
+    [self stateAfter:@selector(insertNewline:) withSelection:CPMakeRange(3, 0)];
+    [textView insertText:@"x"];
+
+    [self assert:@"ab/>1.>/>2.>xone/>3.>two/cd {13, 0}" equals:[self state]];
+    [self assert:1 equals:[self numberOfListsAtIndex:12]];
+
+    // The selected line end is replaced, so the plain line after the list stays plain.
+    [self stateAfter:@selector(insertNewline:) withSelection:CPMakeRange(15, 4)];
+    [textView insertText:@"x"];
+
+    [self assert:@"ab/>1.>one/>2.>/xcd {17, 0}" equals:[self state]];
+    [self assert:0 equals:[self numberOfListsAtIndex:16]];
+}
+
+/*
+    The delegate hears of the line break that the user typed, not of the marker that follows it.
+*/
+- (void)testReturnInAnItemAsksTheDelegateForALineBreak
+{
+    var delegate = [[_CPTextListTestDelegate alloc] init];
+
+    [self setTwoItems];
+    [textView setSelectedRange:CPMakeRange(8, 1)];
+    [textView setDelegate:delegate];
+    [textView insertNewline:nil];
+
+    [self assert:[@"{8, 1} \n"] equals:[delegate requests]];
+    [self assert:@"ab/>1.>one/>2.>two/cd {8, 1}" equals:[self state] message:@"the delegate refused"];
+}
+
+// MARK: Undo in a List
+
+/*
+    Sends the command, then Undo, then Redo.
+*/
+- (void)assertUndoAndRedoOf:(SEL)aCommand withSelection:(CPRange)aRange
+{
+    var undoManager = [theWindow undoManager];
+
+    [textView setSelectedRange:aRange];
+    [undoManager removeAllActions];
+
+    var before = [self state],
+        message = CPStringFromSelector(aCommand) + " " + CPStringFromRange(aRange);
+
+    [textView doCommandBySelector:aCommand];
+
+    var after = [self state];
+
+    [self assertFalse:(before === after) message:message];
+
+    [undoManager undo];
+    [self assert:before equals:[self state] message:@"Undo of " + message];
+
+    [undoManager redo];
+    [self assert:after equals:[self state] message:@"Redo of " + message];
+
+    [undoManager undo];
+    [self assert:before equals:[self state] message:@"the second Undo of " + message];
+}
+
+- (void)testUndoRestoresAListAndItsMarkers
+{
+    var insertNewline = @selector(insertNewline:),
+        locations = [3, 4, 6, 7, 8, 10, 11, 18];
+
+    [self setTwoItems];
+
+    for (var i = 0; i < locations.length; i++)
+        [self assertUndoAndRedoOf:insertNewline withSelection:CPMakeRange(locations[i], 0)];
+
+    [self assertUndoAndRedoOf:insertNewline withSelection:CPMakeRange(7, 4)];
+    [self assertUndoAndRedoOf:insertNewline withSelection:CPMakeRange(8, 8)];
+
+    // The first item leaves the list, or goes, and the second becomes the first.
+    [self assertUndoAndRedoOf:@selector(deleteBackward:) withSelection:CPMakeRange(7, 0)];
+    [self assertUndoAndRedoOf:@selector(deleteBackward:) withSelection:CPMakeRange(3, 8)];
+
+    // The second item becomes an item of a nested list, and returns.
+    [self assertUndoAndRedoOf:@selector(insertTab:) withSelection:CPMakeRange(15, 0)];
+    [textView setSelectedRange:CPMakeRange(15, 0)];
+    [textView insertTab:nil];
+    [self assertUndoAndRedoOf:@selector(insertBacktab:) withSelection:CPMakeRange(15, 0)];
+}
+
+- (void)testUndoOfMakingAndRemovingAList
+{
+    var undoManager = [theWindow undoManager];
+
+    [textView setString:@"ab\none\ntwo\ncd"];
+    [undoManager removeAllActions];
+    [textView setSelectedRange:CPMakeRange(3, 7)];
+    [textView setTextList:[[CPTextList alloc] initWithMarkerFormat:@"{decimal}." options:0]];
+
+    var list = [self state];
+
+    [undoManager undo];
+    [self assert:@"ab/one/two/cd {3, 7}" equals:[self state]];
+
+    [undoManager redo];
+    [self assert:list equals:[self state]];
+
+    [undoManager removeAllActions];
+    [textView setTextList:nil];
+    [self assert:@"ab/one/two/cd {3, 7}" equals:[self state]];
+
+    [undoManager undo];
+    [self assert:list equals:[self state]];
+}
+
+/*
+    With a tenth item, a marker outside the changed text becomes longer.
+*/
+- (void)testUndoRestoresMarkersAfterTheChangedText
+{
+    [textView setString:@"a\nb\nc\nd\ne\nf\ng\nh\ni"];
+    [textView setSelectedRange:CPMakeRange(0, 17)];
+    [textView setTextList:[[CPTextList alloc] initWithMarkerFormat:@"{decimal}." options:0]];
+
+    [self assertUndoAndRedoOf:@selector(insertNewline:) withSelection:CPMakeRange(5, 0)];
+
+    [textView setSelectedRange:CPMakeRange(5, 0)];
+    [textView insertNewline:nil];
+
+    [self assert:@">1.>a/>2.>/>3.>b/>4.>c/>5.>d/>6.>e/>7.>f/>8.>g/>9.>h/>10.>i {10, 0}" equals:[self state]];
+}
+
+@end
+
+/*
+    Records what the text view asks, and refuses it.
+*/
+@implementation _CPTextListTestDelegate : CPObject
+{
+    CPArray requests @accessors(readonly);
+}
+
+- (id)init
+{
+    if (self = [super init])
+        requests = [];
+
+    return self;
+}
+
+- (BOOL)textView:(CPTextView)aTextView shouldChangeTextInRange:(CPRange)aRange replacementString:(CPString)aString
+{
+    requests.push(CPStringFromRange(aRange) + " " + aString);
+
+    return NO;
+}
+
 @end

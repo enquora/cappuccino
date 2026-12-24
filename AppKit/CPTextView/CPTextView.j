@@ -1108,6 +1108,10 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
     [self updateRuler];
 }
 
+/* @ignore
+    Replaces text and registers the reverse, so that undoing it registers redo. The markers of the
+    lists around the text are a step of their own, see -_replaceTextListMarkers:.
+*/
 - (void)_replaceCharactersInRange:(CPRange)aRange withAttributedString:(CPString)aString selectionRange:(CPRange)selectionRange
 {
     [[[self _registeringUndoManager] prepareWithInvocationTarget:self]
@@ -1117,7 +1121,6 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
 
     [_textStorage replaceCharactersInRange:aRange withAttributedString:aString];
     [self _fixupReplaceForRange:selectionRange];
-    [self _updateTextListMarkersAroundRange:CPMakeRange(aRange.location, [aString length])];
 }
 
 - (void)insertText:(CPString)aString
@@ -1135,23 +1138,31 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
     else
         [self _prepareTextAttachmentsInAttributedString:aString];
 
+    [self _insertAttributedString:aString inRange:CPMakeRangeCopy(_selectionRange) insertionPoint:_selectionRange.location + [aString length]];
+}
+
+/* @ignore
+    Replaces aRange with aString, after the delegate has allowed the change, and moves the insertion
+    point to aLocation, a place in the changed text. Then the markers of the lists around the change
+    are filled in, and the insertion point keeps its place among the letters.
+*/
+- (void)_insertAttributedString:(CPAttributedString)aString inRange:(CPRange)aRange insertionPoint:(unsigned)aLocation
+{
     var undoManager = [self _registeringUndoManager];
     [undoManager setActionName:@"Replace/insert text"];
 
     [[undoManager prepareWithInvocationTarget:self]
-                    _replaceCharactersInRange:CPMakeRange(_selectionRange.location, [aString length])
-                         withAttributedString:[_textStorage attributedSubstringFromRange:CPMakeRangeCopy(_selectionRange)]
+                    _replaceCharactersInRange:CPMakeRange(aRange.location, [aString length])
+                         withAttributedString:[_textStorage attributedSubstringFromRange:CPMakeRangeCopy(aRange)]
                                selectionRange:CPMakeRangeCopy(_selectionRange)];
 
     [self willChangeValueForKey:@"objectValue"];
-    [_textStorage replaceCharactersInRange:CPMakeRangeCopy(_selectionRange) withAttributedString:aString];
+    [_textStorage replaceCharactersInRange:CPMakeRangeCopy(aRange) withAttributedString:aString];
     [self didChangeValueForKey:@"objectValue"];
     [self _continuouslyReverseSetBinding];
 
-    var insertionLocation = _selectionRange.location;
-
-    [self _setSelectedRange:CPMakeRange(_selectionRange.location + [string length], 0) affinity:0 stillSelecting:NO overwriteTypingAttributes:NO];
-    [self _updateTextListMarkersAroundRange:CPMakeRange(insertionLocation, [string length])];
+    [self _setSelectedRange:CPMakeRange(aLocation, 0) affinity:0 stillSelecting:NO overwriteTypingAttributes:NO];
+    [self _updateTextListMarkersAroundRange:CPMakeRange(aRange.location, [aString length])];
     [self didChangeText];
     [_layoutManager _validateLayoutAndGlyphs];
     [self sizeToFit];
@@ -4338,6 +4349,7 @@ var CPTextViewTextListStyles = {
     [self _replaceCharactersInRange:CPMakeRangeCopy(aParagraphsRange)
                withAttributedString:result
                      selectionRange:CPMakeRange(newSelectionStart, MAX(0, newSelectionEnd - newSelectionStart))];
+    [self _updateTextListMarkersAroundRange:CPMakeRange(aParagraphsRange.location, [result length])];
 
     if (caretParagraphStyle)
     {
@@ -4426,34 +4438,84 @@ var CPTextViewTextListStyles = {
 /* @ignore
     Return in a list item starts the next item, with the same paragraph style. Return in an
     empty item ends the list there, or returns a nested item to the enclosing list. Returns
-    \c NO if the insertion point is not in the text of a list item.
+    \c NO if the selection does not start in a list item that has a marker.
+
+    2026-12-23: Problem: Return before a marker added a line without a marker, and the first number
+    shown was 2. With a whole item selected, up to the start of the next, Return left a second
+    marker in the next item. Cause: the insertion point was expected after the marker, and every
+    line break got a new marker after it. In canonical AppKit, Return before a marker does the same
+    as Return at the start of the item's text. Inside a marker it splits the marker, and what
+    remains of it is text.
 */
 - (BOOL)_insertNewlineInTextList
 {
-    var paragraphRange = [self _textListItemRangeAtIndex:_selectionRange.location],
+    var start = _selectionRange.location,
+        end = CPMaxRange(_selectionRange),
+        paragraphRange = [self _textListItemRangeAtIndex:start],
         markerRange = paragraphRange ? [self _textListMarkerRangeInParagraphRange:paragraphRange] : nil;
 
-    if (!markerRange || markerRange.location === CPNotFound || _selectionRange.location < CPMaxRange(markerRange))
+    if (!markerRange || markerRange.location === CPNotFound)
         return NO;
 
     var string = [_textStorage string],
+        startsInMarker = start < CPMaxRange(markerRange),
         textEnd = CPMaxRange(paragraphRange);
 
     if (textEnd > paragraphRange.location && string.charCodeAt(textEnd - 1) === 10)
         textEnd--;
 
-    if (!_selectionRange.length && CPMaxRange(markerRange) === textEnd)
+    if (!_selectionRange.length && !startsInMarker && CPMaxRange(markerRange) === textEnd)
     {
-        [self _outdentTextListItemAtIndex:_selectionRange.location];
+        [self _outdentTextListItemAtIndex:start];
         return YES;
     }
+
+    if (![self _didBeginEditing] || ![self shouldChangeTextInRange:CPMakeRangeCopy(_selectionRange) replacementString:@"\n"])
+        return YES;
 
     var attributes = [_typingAttributes mutableCopy];
 
     [attributes setObject:[_textStorage attribute:CPParagraphStyleAttributeName atIndex:paragraphRange.location effectiveRange:nil] forKey:CPParagraphStyleAttributeName];
 
-    // The new item's marker is filled in when the list is numbered, after the insertion.
-    [self insertText:[[CPAttributedString alloc] initWithString:@"\n\t\t" attributes:attributes]];
+    // Two tabs stand for a new marker. It is filled in when the list is numbered, after the change.
+    var newText = [[CPAttributedString alloc] initWithString:@"\n" attributes:attributes],
+        newMarker = [[CPAttributedString alloc] initWithString:@"\t\t" attributes:attributes];
+
+    // The line before the break has lost its marker, or the end of it.
+    if (startsInMarker)
+    {
+        if (start > paragraphRange.location + 1)
+            [newText insertAttributedString:[_textStorage attributedSubstringFromRange:CPMakeRange(paragraphRange.location + 1, start - paragraphRange.location - 1)] atIndex:0];
+
+        [newText insertAttributedString:newMarker atIndex:0];
+        start = paragraphRange.location;
+    }
+
+    var nextParagraphRange = [_textStorage _paragraphRangeForIndex:end],
+        nextMarkerRange = [self _textListMarkerRangeInParagraphRange:nextParagraphRange],
+        nextHasMarker = nextMarkerRange.location !== CPNotFound,
+        keepsNextParagraph = end === nextParagraphRange.location && end < [_textStorage length];
+
+    // A selection that ends where a paragraph starts leaves that paragraph and its marker alone.
+    if (!keepsNextParagraph)
+    {
+        // The last tab of a split marker becomes part of the new one.
+        if (nextHasMarker && end === CPMaxRange(nextMarkerRange) - 1)
+            end++;
+
+        [newText appendAttributedString:newMarker];
+    }
+
+    var insertionPoint = start + [newText length];
+
+    if (keepsNextParagraph && nextHasMarker)
+        insertionPoint += nextMarkerRange.length;
+
+    [self _insertAttributedString:newText inRange:CPMakeRange(start, end - start) insertionPoint:insertionPoint];
+
+    // The next paragraph may have another style than the item, or be no list item at all.
+    if (keepsNextParagraph)
+        [self setTypingAttributes:[self _typingAttributesForSelectionRange:_selectionRange]];
 
     return YES;
 }
@@ -4512,8 +4574,7 @@ var CPTextViewTextListStyles = {
 
 /* @ignore
     Numbers again the markers of the lists in and next to aRange, which a change has just
-    affected. Only marker text changes, without undo: undoing the change restores the text, and
-    the lists are numbered again afterwards. The selection keeps its place in the text.
+    affected. Only marker text changes. The selection keeps its place in the text.
 */
 - (void)_updateTextListMarkersAroundRange:(CPRange)aRange
 {
@@ -4558,33 +4619,61 @@ var CPTextViewTextListStyles = {
     for (var i = 0; i < listRanges.length; i++)
         [self _collectTextListMarkerReplacements:replacements inRange:listRanges[i]];
 
-    if (!replacements.length)
-        return;
+    if (replacements.length)
+        [self _replaceTextListMarkers:replacements];
+}
 
+/* @ignore
+    Replaces markers and registers the reverse, so that undoing it registers redo. Each replacement
+    has the range of a marker before any of them is replaced, and the new marker as an attributed
+    string. They are in the order of the text. The selection keeps its place in the text.
+
+    2026-12-23: Problem: Undo in a list left stray characters in the text. Cause: a change was
+    registered for undo with its length before the markers were filled in. Filling them in is now
+    a step of its own, which Undo reverses first.
+*/
+- (void)_replaceTextListMarkers:(CPArray)someReplacements
+{
     var selectionStart = _selectionRange.location,
-        selectionEnd = CPMaxRange(_selectionRange);
+        selectionEnd = CPMaxRange(_selectionRange),
+        reverseReplacements = [],
+        lengthChange = 0;
+
+    for (var i = 0; i < someReplacements.length; i++)
+    {
+        var oldRange = someReplacements[i].range,
+            markerLength = [someReplacements[i].marker length];
+
+        reverseReplacements.push({
+                range: CPMakeRange(oldRange.location + lengthChange, markerLength),
+                marker: [_textStorage attributedSubstringFromRange:CPMakeRangeCopy(oldRange)]
+            });
+
+        lengthChange += markerLength - oldRange.length;
+    }
+
+    [[[self _registeringUndoManager] prepareWithInvocationTarget:self] _replaceTextListMarkers:reverseReplacements];
 
     // Replace from the end, so that the earlier ranges stay valid.
     [_textStorage beginEditing];
 
-    for (var i = replacements.length - 1; i >= 0; i--)
+    for (var i = someReplacements.length - 1; i >= 0; i--)
     {
-        var replacement = replacements[i],
-            range = replacement.range,
-            delta = replacement.string.length - range.length;
+        var range = someReplacements[i].range,
+            marker = someReplacements[i].marker,
+            newLength = [marker length];
 
-        [_textStorage replaceCharactersInRange:range
-                          withAttributedString:[[CPAttributedString alloc] initWithString:replacement.string attributes:[_textStorage attributesAtIndex:range.location effectiveRange:nil]]];
+        [_textStorage replaceCharactersInRange:CPMakeRangeCopy(range) withAttributedString:marker];
 
         if (selectionStart >= CPMaxRange(range))
-            selectionStart += delta;
+            selectionStart += newLength - range.length;
         else if (selectionStart > range.location)
-            selectionStart = range.location + replacement.string.length;
+            selectionStart = range.location + newLength;
 
         if (selectionEnd >= CPMaxRange(range))
-            selectionEnd += delta;
+            selectionEnd += newLength - range.length;
         else if (selectionEnd > range.location)
-            selectionEnd = range.location + replacement.string.length;
+            selectionEnd = range.location + newLength;
     }
 
     [_textStorage endEditing];
@@ -4631,7 +4720,14 @@ var CPTextViewTextListStyles = {
             newMarker = "\t" + marker + "\t";
 
         if (markerRange.location !== CPNotFound && string.substr(markerRange.location, markerRange.length) !== newMarker)
-            someReplacements.push({range: markerRange, string: newMarker});
+        {
+            var attributes = [_textStorage attributesAtIndex:markerRange.location effectiveRange:nil];
+
+            someReplacements.push({
+                    range: markerRange,
+                    marker: [[CPAttributedString alloc] initWithString:newMarker attributes:attributes]
+                });
+        }
 
         if (!paragraphRange.length)
             break;
