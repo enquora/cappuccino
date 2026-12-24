@@ -369,23 +369,48 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
 }
 
 /*!
-    Returns an instance of CPTextStorage that contains one attachment character for anAttachment.
-    The attachment is treated as an individual character during editing.
-
-    anAttachment is either a CPTextAttachment, as in Cocoa, or a view. A CPTextAttachment is
-    stored as the character's CPAttachmentAttributeName attribute, and its view is laid out as
-    the character. A view is inserted into the text directly; this works only with views that
+    Does what the method of CPAttributedString does, and also accepts a view instead of an attachment.
+    The view is laid out as the attachment character, and is edited, copied and undone with it. It has to
     conform to the CPCoding protocol.
-*/
 
-+ (id)attributedStringWithAttachment:(id)anAttachment
+    The tables that come from RTF and Markdown are such views.
+    @param anAttachment a CPTextAttachment, or a view
+    @return a text storage with one attachment character
+*/
++ (CPAttributedString)attributedStringWithAttachment:(id)anAttachment
 {
+    if ([anAttachment isKindOfClass:[CPTextAttachment class]])
+        return [super attributedStringWithAttachment:anAttachment];
+
     var result = [[self alloc] initWithString:_CPAttachmentCharacterAsString];
 
-    if ([anAttachment isKindOfClass:[CPTextAttachment class]])
-        [result setAttributes:@{CPAttachmentAttributeName:anAttachment, _CPAttachmentView:[anAttachment _attachmentView]} range:CPMakeRange(0, 1)];
-    else
-        [result setAttributes:@{_CPAttachmentView:anAttachment} range:CPMakeRange(0, 1)];
+    [result setAttributes:@{_CPAttachmentView:anAttachment} range:CPMakeRange(0, 1)];
+
+    return result;
+}
+
+@end
+
+
+@implementation CPAttributedString (CPAttributedStringAttachmentConveniences)
+
+/*!
+    Returns an attributed string with one character, \c CPAttachmentCharacter, that stands for an
+    attachment. The attachment is the character's \c CPAttachmentAttributeName attribute. Insert the
+    string into a text to place the attachment there.
+    @param anAttachment the attachment
+    @return an attributed string of the class that receives the message
+*/
++ (CPAttributedString)attributedStringWithAttachment:(CPTextAttachment)anAttachment
+{
+    /*
+        2026-12-24: Problem: [CPAttributedString attributedStringWithAttachment:] raised an exception.
+        Cause: only CPTextStorage had this method.
+    */
+    var result = [[self alloc] initWithString:_CPAttachmentCharacterAsString];
+
+    // The text is laid out with the view of the attachment.
+    [result setAttributes:@{CPAttachmentAttributeName:anAttachment, _CPAttachmentView:[anAttachment _attachmentView]} range:CPMakeRange(0, 1)];
 
     return result;
 }

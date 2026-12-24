@@ -5020,7 +5020,7 @@ var CPTextViewTextListStyles = {
         if (attachment === [CPNull null])
             continue;
 
-        var attachmentString = [CPTextStorage attributedStringWithAttachment:attachment],
+        var attachmentString = [CPAttributedString attributedStringWithAttachment:attachment],
             attributes = [_typingAttributes mutableCopy];
 
         [attributes addEntriesFromDictionary:[attachmentString attributesAtIndex:0 effectiveRange:nil]];

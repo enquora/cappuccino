@@ -85,6 +85,45 @@
     [self assertNull:[viewString attribute:CPAttachmentAttributeName atIndex:0 effectiveRange:nil]];
 }
 
+/*
+    The method belongs to CPAttributedString. The string that it returns is of the class that receives
+    the message.
+*/
+- (void)testEveryClassOfAttributedStringsCanHoldAnAttachment
+{
+    var attachment = [self attachmentWithSize:CGSizeMake(20.0, 10.0)],
+        classes = [CPAttributedString, CPMutableAttributedString, CPTextStorage];
+
+    for (var i = 0; i < classes.length; i++)
+    {
+        var string = [classes[i] attributedStringWithAttachment:attachment],
+            message = CPStringFromClass(classes[i]);
+
+        [self assert:classes[i] same:[string class] message:message];
+        [self assert:_CPAttachmentCharacterAsString equals:[string string] message:message];
+        [self assert:attachment same:[string attribute:CPAttachmentAttributeName atIndex:0 effectiveRange:nil] message:message];
+        [self assert:[attachment _attachmentView] same:[string attribute:_CPAttachmentView atIndex:0 effectiveRange:nil] message:message];
+    }
+}
+
+/*
+    Images chosen in the open panel are inserted together, in the order chosen. One that could not be
+    loaded is left out. Their characters have the font that typed text would have.
+*/
+- (void)testChosenImagesAreInsertedInTheirOrder
+{
+    var first = [self attachmentWithSize:CGSizeMake(20.0, 10.0)],
+        second = [self attachmentWithSize:CGSizeMake(30.0, 10.0)];
+
+    [textView setString:@""];
+    [textView _insertAttachmentsIfComplete:[first, [CPNull null], second]];
+
+    [self assert:_CPAttachmentCharacterAsString + _CPAttachmentCharacterAsString equals:[textView string]];
+    [self assert:0 equals:[textView _indexOfTextAttachment:first]];
+    [self assert:1 equals:[textView _indexOfTextAttachment:second]];
+    [self assert:[textView font] equals:[[textView textStorage] attribute:CPFontAttributeName atIndex:1 effectiveRange:nil]];
+}
+
 - (void)testInsertedAttachmentFitsTheText
 {
     var attachment = [self attachmentWithSize:CGSizeMake(1000.0, 500.0)];
