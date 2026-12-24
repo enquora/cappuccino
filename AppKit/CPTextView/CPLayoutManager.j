@@ -95,34 +95,112 @@ _oncontextmenuhandler = function () { return false; };
     _lineFragmentFactory            = [_CPLineFragment class];
     _lineFragments                  = [[CPMutableArray alloc] init];
     _textContainers                 = [[CPMutableArray alloc] init];
-    _textStorage                    = [[CPTextStorage alloc] init];
     _typesetter                     = [CPTypesetter sharedSystemTypesetter];
     _lastEditedRange                = nil;
-
-    [_textStorage addLayoutManager:self];
 }
 
 
 // MARK: -
-// MARK: Text containes method
+// MARK: Text storage method
 
+/*!
+    Sets the text storage whose text the layout manager lays out. A text storage sends this message when
+    the layout manager is added to it or removed from it. To give a layout manager a text storage, use
+    \c -[CPTextStorage addLayoutManager:].
+
+    A new layout manager has no text storage. The text of another text storage is laid out at once, and
+    replaces the old text in the text views.
+    @param aTextStorage the text storage, or \c nil
+*/
+- (void)setTextStorage:(CPTextStorage)aTextStorage
+{
+    if (_textStorage === aTextStorage)
+        return;
+
+    [self _removeAllLineFragments];
+    _textStorage = aTextStorage;
+
+    for (var i = 0, count = [_textContainers count]; i < count; i++)
+        [[_textContainers[i] textView] _textObjectsDidChange];
+
+    [self _layOutAllText];
+}
+
+
+// MARK: -
+// MARK: Text containers methods
+
+/*!
+    Inserts a text container among those that the text is laid out in, and lays the text out again. The
+    text fills the text containers in their order.
+    @param aContainer the text container
+    @param index its place in the order
+*/
 - (void)insertTextContainer:(CPTextContainer)aContainer atIndex:(int)index
 {
     [_textContainers insertObject:aContainer atIndex:index];
+
+    /*
+        2026-12-24: Problem: a text container that was added or removed had no effect on the text until
+        the text was changed. Cause: the text was not laid out again.
+    */
+    [self _removeAllLineFragments];
     [aContainer setLayoutManager:self];
+    [self _layOutAllText];
 }
 
+/*!
+    Adds a text container after the others, and lays the text out again.
+    @param aContainer the text container
+*/
 - (void)addTextContainer:(CPTextContainer)aContainer
 {
-    [_textContainers addObject:aContainer];
-    [aContainer setLayoutManager:self];
+    [self insertTextContainer:aContainer atIndex:[_textContainers count]];
 }
 
+/*!
+    Removes a text container and lays the text out again in the others. The text view of the text
+    container shows no text until the text container is added to a layout manager again.
+    @param index the place of the text container in the order
+*/
 - (void)removeTextContainerAtIndex:(int)index
 {
     var container = [_textContainers objectAtIndex:index];
-    [container setLayoutManager:nil];
+
+    [self _removeAllLineFragments];
     [_textContainers removeObjectAtIndex:index];
+    [container setLayoutManager:nil];
+    [self _layOutAllText];
+}
+
+/* @ignore
+    Removes all lines, also from the text views. The next layout then begins with the first character,
+    and keeps no line of the old layout.
+*/
+- (void)_removeAllLineFragments
+{
+    [_lineFragments makeObjectsPerformSelector:@selector(_removeFromDOM)];
+
+    _lineFragments = [[CPMutableArray alloc] init];
+    _lineFragmentsForRescue = nil;
+    _extraLineFragment = nil;
+    _lastEditedRange = nil;
+}
+
+/* @ignore
+    Lays the text out after -_removeAllLineFragments, and fits the text views to it.
+*/
+- (void)_layOutAllText
+{
+    [self _validateLayoutAndGlyphs];
+
+    for (var i = 0, count = [_textContainers count]; i < count; i++)
+    {
+        var textView = [_textContainers[i] textView];
+
+        [textView sizeToFit];
+        [textView setNeedsDisplay:YES];
+    }
 }
 
 // <!> fixme
@@ -246,7 +324,8 @@ _oncontextmenuhandler = function () { return false; };
 
 - (void)_validateLayoutAndGlyphs
 {
-    if (_isValidatingLayoutAndGlyphs)
+    // Without a text container there is no place for the text.
+    if (_isValidatingLayoutAndGlyphs || ![_textContainers count])
         return;
 
     _isValidatingLayoutAndGlyphs = YES;
@@ -1032,8 +1111,7 @@ var CPLayoutManagerTextStorageKey  = @"CPLayoutManagerTextStorageKey";
     {
         [self _init];
 
-        _textStorage = [aCoder decodeObjectForKey:CPLayoutManagerTextStorageKey];
-        [_textStorage addLayoutManager:self];
+        [[aCoder decodeObjectForKey:CPLayoutManagerTextStorageKey] addLayoutManager:self];
     }
 
     return self;

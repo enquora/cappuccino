@@ -114,13 +114,33 @@ CPLineMovesUp = 4;
 {
     // Cocoa's default: room at each end of a line fragment, so that text does not touch the container's edges.
     _lineFragmentPadding = 5.0;
-
-    _layoutManager = [[CPLayoutManager alloc] init];
-    [_layoutManager addTextContainer:self];
 }
 
 // MARK: -
 // MARK: Setter methods
+
+/*!
+    Sets the layout manager of the text container. A layout manager sends this message when the text
+    container is added to it or removed from it. To give a text container a layout manager, use
+    \c -[CPLayoutManager addTextContainer:].
+
+    A new text container has no layout manager, and shows no text until it is added to one.
+    @param aLayoutManager the layout manager, or \c nil
+*/
+- (void)setLayoutManager:(CPLayoutManager)aLayoutManager
+{
+    if (_layoutManager === aLayoutManager)
+        return;
+
+    _layoutManager = aLayoutManager;
+
+    /*
+        2026-12-24: Problem: a text view showed the wrong text, or none, if its text container was added
+        to a layout manager after the text view was made. Cause: each text container made a layout
+        manager of its own, and the text view did not notice when it was given another one.
+    */
+    [_textView _textObjectsDidChange];
+}
 
 - (void)setContainerSize:(CGSize)someSize
 {
@@ -289,16 +309,15 @@ var CPTextContainerSizeKey  = @"CPTextContainerSizeKey",
         [self _init];
 
         _size = [aCoder decodeSizeForKey:CPTextContainerSizeKey];
-
-        _layoutManager = [aCoder decodeObjectForKey:CPTextContainerLayoutManagerKey];
-        [_layoutManager addTextContainer:self];
-
         _widthTracksTextView = [aCoder decodeBoolForKey:CPTextContainerWidthTracksTextViewKey];
         _heightTracksTextView = [aCoder decodeBoolForKey:CPTextContainerHeightTracksTextViewKey];
 
         // Archives made before the padding was archived keep the default from _init.
         if ([aCoder containsValueForKey:CPTextContainerLineFragmentPaddingKey])
             _lineFragmentPadding = [aCoder decodeFloatForKey:CPTextContainerLineFragmentPaddingKey];
+
+        // The text is laid out now, so this follows the size and the padding.
+        [[aCoder decodeObjectForKey:CPTextContainerLayoutManagerKey] addTextContainer:self];
     }
 
     return self;

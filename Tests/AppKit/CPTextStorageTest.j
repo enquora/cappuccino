@@ -749,11 +749,13 @@ var descriptionOfAttachments = function(aText)
 - (void)testATextViewShowsASubclassWithItsOwnText
 {
     var storage = [[_CPTextStorageTestSubclass alloc] init],
+        layoutManager = [[CPLayoutManager alloc] init],
         container = [[CPTextContainer alloc] initWithContainerSize:CGSizeMake(300.0, 1e7)],
         theWindow = [[CPWindow alloc] initWithContentRect:CGRectMake(0.0, 0.0, 400.0, 400.0) styleMask:CPWindowNotSizable],
         laidOutText = "";
 
-    [storage addLayoutManager:[container layoutManager]];
+    [storage addLayoutManager:layoutManager];
+    [layoutManager addTextContainer:container];
 
     var textView = [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 300.0) textContainer:container];
 
@@ -770,7 +772,7 @@ var descriptionOfAttachments = function(aText)
     [textView setRichText:YES];
     [self assert:@"one two!" equals:[[textView objectValue] string]];
 
-    var runs = [container layoutManager]._lineFragments[0]._runs;
+    var runs = layoutManager._lineFragments[0]._runs;
 
     for (var i = 0; i < runs.length; i++)
         laidOutText += runs[i].string;

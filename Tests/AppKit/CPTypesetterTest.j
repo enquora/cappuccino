@@ -48,11 +48,13 @@ var CPTypesetterTestMaximumLineCount = 20;
     [[CPApplication alloc] init];
 
     container = [[CPTextContainer alloc] initWithContainerSize:CGSizeMake(300.0, 1e7)];
-    layoutManager = [container layoutManager];
-    textStorage = [layoutManager textStorage];
+    layoutManager = [[CPLayoutManager alloc] init];
+    textStorage = [[CPTextStorage alloc] init];
 
     [container setLineFragmentPadding:5.0];
     [layoutManager setTypesetter:[[_CPTypesetterTestLimitedTypesetter alloc] init]];
+    [layoutManager addTextContainer:container];
+    [textStorage addLayoutManager:layoutManager];
 }
 
 - (void)tearDown

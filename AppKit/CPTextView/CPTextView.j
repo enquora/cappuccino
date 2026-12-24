@@ -239,6 +239,15 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
 // MARK: -
 // MARK: Init methods
 
+/*!
+    Initializes a text view that shows the text of a text container. The text container can be added to a
+    layout manager, and the layout manager to a text storage, before or after this. Until then the text
+    view has no text, and nothing can be typed.
+
+    \c -initWithFrame: makes a text view together with its text container, layout manager and text storage.
+    @param aFrame the frame of the text view
+    @param aContainer the text container, or \c nil
+*/
 - (id)initWithFrame:(CGRect)aFrame textContainer:(CPTextContainer)aContainer
 {
     if (self = [super initWithFrame:aFrame])
@@ -264,17 +273,33 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
 
         _textColor = [CPColor blackColor];
         _font = [CPFont systemFontOfSize:12.0];
-        [self setFont:_font];
 
         _typingAttributes = [[CPDictionary alloc] initWithObjects:[_font, _textColor] forKeys:[CPFontAttributeName, CPForegroundColorAttributeName]];
-   }
+
+        /*
+            2026-12-24: Problem: a text view made for a text that was already there gave the whole text
+            the system font. Cause: this method sent -setFont:, which changes all of the text. The
+            text now keeps its fonts, and the text view only takes the height of the text.
+        */
+        if ([_textStorage length])
+            [self sizeToFit];
+    }
 
     return self;
 }
 
+/*!
+    Initializes a text view, and makes a text container, a layout manager and a text storage for it.
+    @param aFrame the frame of the text view
+*/
 - (id)initWithFrame:(CGRect)aFrame
 {
-    var container = [[CPTextContainer alloc] initWithContainerSize:CGSizeMake(aFrame.size.width, 1e7)];
+    var textStorage = [[CPTextStorage alloc] init],
+        layoutManager = [[CPLayoutManager alloc] init],
+        container = [[CPTextContainer alloc] initWithContainerSize:CGSizeMake(aFrame.size.width, 1e7)];
+
+    [textStorage addLayoutManager:layoutManager];
+    [layoutManager addTextContainer:container];
 
     return [self initWithFrame:aFrame textContainer:container];
 }
@@ -646,7 +671,8 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
 
 - (BOOL)acceptsFirstResponder
 {
-    return [self isSelectable]; // editable textviews are automatically selectable
+    // Editable text views are automatically selectable. Without a text storage there is no text to select.
+    return [self isSelectable] && !!_textStorage;
 }
 
 - (BOOL)acceptsFirstMouse:(CPEvent)anEvent
@@ -1022,12 +1048,30 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
 - (void)setTextContainer:(CPTextContainer)aContainer
 {
     _textContainer = aContainer;
+
+    [self _textObjectsDidChange];
+    [self invalidateTextContainerOrigin];
+}
+
+/* @ignore
+    Looks up the layout manager and the text storage of the text container. The text container sends
+    this message when it is given another layout manager, and the layout manager when it is given
+    another text storage. The text view has neither while they are not connected.
+*/
+- (void)_textObjectsDidChange
+{
     _layoutManager = [_textContainer layoutManager];
     _textStorage = [_layoutManager textStorage];
     [_textStorage setFont:[self font]];
     [_textStorage setForegroundColor:_textColor];
 
-    [self invalidateTextContainerOrigin];
+    // The selection stays inside the text, as in -setString:.
+    var length = [_textStorage length] || 0;
+
+    if (CPMaxRange(_selectionRange) > length)
+        [self setSelectedRange:CPMakeRange(length, 0)];
+
+    [self setNeedsDisplay:YES];
 }
 
 - (void)setTextContainerInset:(CGSize)aSize
@@ -1076,7 +1120,8 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
 
 - (BOOL)shouldChangeTextInRange:(CPRange)aRange replacementString:(CPString)aString
 {
-    if (![self isEditable])
+    // Without a text storage there is no text to change.
+    if (![self isEditable] || !_textStorage)
         return NO;
 
     return [self _sendDelegateShouldChangeTextInRange:aRange replacementString:aString];
@@ -1246,7 +1291,7 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
     if (!CPDOMAvailable)
         return;
 
-    var range = [_layoutManager glyphRangeForBoundingRect:aRect inTextContainer:_textContainer];
+    var range = _layoutManager ? [_layoutManager glyphRangeForBoundingRect:aRect inTextContainer:_textContainer] : CPMakeRange(0, 0);
 
     for (var i = 0; i < [_selectionSpans count]; i++)
         [_selectionSpans[i] removeFromTextView];
@@ -1335,7 +1380,7 @@ Sets the selection to a range of characters in response to user action.
 - (CPDictionary)_typingAttributesForSelectionRange:(CPRange)aRange
 {
     var string = [_textStorage string],
-        length = string.length,
+        length = [_textStorage length],
         index = aRange.location;
 
     if (!length)
@@ -3122,7 +3167,8 @@ Sets the selection to a range of characters in response to user action.
 
     var desiredSize = CGSizeCreateCopy(aSize);
 
-    if (_isHorizontallyResizable || _isVerticallyResizable)
+    // Without a layout manager there is no text to fit, and the text view takes the size it is given.
+    if (_layoutManager && (_isHorizontallyResizable || _isVerticallyResizable))
     {
         var minSize = [self minSize],
             maxSize = [self maxSize],
@@ -3270,7 +3316,8 @@ Sets the selection to a range of characters in response to user action.
 {
     var textStorageLength = [_layoutManager numberOfCharacters];
 
-    if (textStorageLength == 0)
+    // The text is empty, or there is none.
+    if (!textStorageLength)
         return CPMakeRange(0, 0);
 
     if (proposedRange.location >= textStorageLength)

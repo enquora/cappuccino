@@ -20,7 +20,6 @@
 
 @import "CPView.j"
 @class CPTextView;
-@class CPTextContainer;
 @import "CPTextField.j"
 @import <Foundation/CPAttributedString.j>
 
@@ -245,9 +244,8 @@
     }
     [cellContainer addSubview:borderView];
     
-    var textContainer = [[CPTextContainer alloc] initWithContainerSize:CGSizeMake(initialWidth - 8, 1e7)];
-    var textView = [[CPTextView alloc] initWithFrame:CGRectMake(4, 2, initialWidth - 8, initialHeight - 4) textContainer:textContainer];
-    
+    var textView = [[CPTextView alloc] initWithFrame:CGRectMake(4, 2, initialWidth - 8, initialHeight - 4)];
+
     // Set explicit zero margins inside the text view to keep height measurements aligned with usedRect
     [textView setTextContainerInset:CGSizeMake(0, 0)];
 
