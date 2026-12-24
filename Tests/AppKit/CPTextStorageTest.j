@@ -615,6 +615,30 @@ var descriptionOfStyles = function(aText)
     [self assert:@"one two!" equals:laidOutText];
 }
 
+// MARK: - Copying
+
+/*
+    A copy of a text storage is an attributed string without layout managers. Changing it changes
+    nothing in the text storage, and the layout managers are told nothing.
+*/
+- (void)testACopyOfATextStorageIsAnAttributedString
+{
+    var duplicate = [textStorage copy],
+        mutableDuplicate = [textStorage mutableCopy];
+
+    [self assert:CPAttributedString same:[duplicate class]];
+    [self assert:CPMutableAttributedString same:[mutableDuplicate class]];
+    [self assertTrue:[textStorage isEqual:duplicate]];
+    [self assertTrue:[textStorage isEqual:mutableDuplicate]];
+
+    [duplicate deleteCharactersInRange:CPMakeRange(0, 4)];
+    [mutableDuplicate addAttribute:@"emphasis" value:2 range:CPMakeRange(0, 3)];
+
+    [self assert:@"" equals:[self reports]];
+    [self assert:@"one two three" equals:[textStorage string]];
+    [self assert:1 equals:[textStorage attribute:@"emphasis" atIndex:0 effectiveRange:nil]];
+}
+
 // MARK: - Delegate
 
 - (void)testTheDelegateIsToldBeforeTheLayoutManagers

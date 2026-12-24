@@ -754,6 +754,38 @@ var CPAttributedStringStringKey     = "CPAttributedStringString",
 
 @end
 
+/*
+    2026-12-24: Problem: a change to an attributed string also changed its copies, and a copy of a
+    CPTextStorage was the text storage itself. Cause: the class had no methods for copying, and
+    those of CPObject return the receiver.
+*/
+@implementation CPAttributedString (CPCopying)
+
+/*!
+    Returns a copy of the receiver. Later changes to either string leave the
+    other as it is. The values of the attributes, such as fonts and colors, are
+    not copied; both strings refer to the same objects.
+    @return a new CPAttributedString, also when the receiver is of a subclass
+    such as CPTextStorage.
+*/
+- (id)copy
+{
+    return [[CPAttributedString alloc] initWithAttributedString:self];
+}
+
+/*!
+    Returns a mutable copy of the receiver, whether the receiver is mutable or
+    not. The values of the attributes are not copied.
+    @return a new CPMutableAttributedString, also when the receiver is of a
+    subclass such as CPTextStorage.
+*/
+- (id)mutableCopy
+{
+    return [[CPMutableAttributedString alloc] initWithAttributedString:self];
+}
+
+@end
+
 /*!
     @class CPMutableAttributedString
     @ingroup compatibility

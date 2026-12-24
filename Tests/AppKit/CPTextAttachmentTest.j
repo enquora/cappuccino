@@ -127,4 +127,26 @@
     [self assert:CGRectGetWidth([table frame]) equals:CGRectGetWidth([decoded frame]) message:@"the table keeps its width"];
 }
 
+/*
+    A table returns the text that its cells have at that moment. Editing a cell afterwards leaves the
+    returned text as it is.
+*/
+- (void)testTheReturnedTextOfATableDoesNotChangeWithItsCells
+{
+    var table = [[_CPTableTextAttachment alloc] initWithHeaders:[@"Name", @"Value"] rows:[[@"one", @"1"], [@"two", @"2"]] width:300.0],
+        headers = [table headers],
+        rows = [table rows],
+        headerCell = [table getTextViewFromCell:[[table subviews] objectAtIndex:0]],
+        firstCell = [table getTextViewFromCell:[[table subviews] objectAtIndex:2]];
+
+    [[headerCell textStorage] replaceCharactersInRange:CPMakeRange(0, 4) withString:@"Title"];
+    [[firstCell textStorage] replaceCharactersInRange:CPMakeRange(0, 3) withString:@"three"];
+
+    [self assert:@"Name" equals:[[headers objectAtIndex:0] string]];
+    [self assert:@"one" equals:[[[rows objectAtIndex:0] objectAtIndex:0] string]];
+
+    [self assert:@"Title" equals:[[[table headers] objectAtIndex:0] string]];
+    [self assert:@"three" equals:[[[[table rows] objectAtIndex:0] objectAtIndex:0] string]];
+}
+
 @end

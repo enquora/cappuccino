@@ -328,6 +328,59 @@ var sharedObject = [CPObject new];
         }
 }
 
+//Copying
+/*
+    A copy has the text and the attributes that the original had when the copy was made. A later change
+    to either of them leaves the other as it is. The class of the copy depends on the method, and not
+    on the class of the original.
+*/
+- (void)testACopyIsIndependentOfTheOriginal
+{
+    var classes = [CPAttributedString, CPMutableAttributedString, _CPAttributedStringTestSubclass],
+        methods = [
+            [@"copy", CPAttributedString, function(aString) { return [aString copy]; }],
+            [@"mutableCopy", CPMutableAttributedString, function(aString) { return [aString mutableCopy]; }]
+        ];
+
+    for (var i = 0; i < classes.length; i++)
+        for (var j = 0; j < methods.length; j++)
+        {
+            var original = [[classes[i] alloc] init],
+                message = methods[j][0] + " of " + CPStringFromClass(classes[i]);
+
+            [original setAttributedString:[self stringWithParts:[@"ab", @"cd"]]];
+
+            var duplicate = methods[j][2](original);
+
+            [self assert:methods[j][1] same:[duplicate class] message:message];
+
+            [original replaceCharactersInRange:CPMakeRange(0, 1) withString:@"x"];
+            [original addAttribute:@"format" value:@"Z" range:CPMakeRange(2, 2)];
+            [self assert:@"abcd A{0, 2} B{2, 2}" equals:[self descriptionOfString:duplicate] message:message];
+
+            [duplicate addAttribute:@"format" value:@"Y" range:CPMakeRange(0, 2)];
+            [self assert:@"abcd Y{0, 2} B{2, 2}" equals:[self descriptionOfString:duplicate] message:message];
+            [self assert:@"xbcd A{0, 2} Z{2, 2}" equals:[self descriptionOfString:original] message:message];
+        }
+}
+
+/*
+    An empty string has attributes for the text that is inserted next. Its copy has them too.
+*/
+- (void)testACopyOfAnEmptyStringKeepsItsAttributes
+{
+    var original = [[CPAttributedString alloc] initWithString:@"" attributes:@{ @"format": @"Z" }],
+        duplicates = [[original copy], [original mutableCopy]];
+
+    for (var i = 0; i < duplicates.length; i++)
+    {
+        [duplicates[i] replaceCharactersInRange:CPMakeRange(0, 0) withString:@"x"];
+        [self assert:@"x Z{0, 1}" equals:[self descriptionOfString:duplicates[i]]];
+    }
+
+    [self assert:0 equals:[original length]];
+}
+
 //Extracting a Substring
 //- (CPAttributedString)attributedSubstringFromRange:(CPRange)aRange
 - (void)testAttributedSubstringFromRange
