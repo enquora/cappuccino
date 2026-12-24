@@ -290,10 +290,22 @@ var _CPTextListIsParagraphSeparator = function(aCharCode)
     return aCharCode === 10 || aCharCode === 13 || aCharCode === 0x2029;
 };
 
+/*
+    Returns YES if anIndex is the place between a carriage return and the line feed after it.
+*/
+var _CPTextListIsInsideSeparator = function(aString, anIndex)
+{
+    return aString.charCodeAt(anIndex - 1) === 13 && aString.charCodeAt(anIndex) === 10;
+};
+
 @implementation CPAttributedString (CPTextListAdditions)
 
 /* @ignore
     Returns the range of the paragraph containing anIndex, including its paragraph separator.
+
+    2026-12-24: Problem: in a text with a carriage return and a line feed at the end of each line, the
+    line feed was a paragraph of its own. Cause: each of the two characters was taken for a separator.
+    Together they are one.
 */
 - (CPRange)_paragraphRangeForIndex:(unsigned)anIndex
 {
@@ -302,14 +314,14 @@ var _CPTextListIsParagraphSeparator = function(aCharCode)
         start = MIN(anIndex, length),
         end = start;
 
-    while (start > 0 && !_CPTextListIsParagraphSeparator(string.charCodeAt(start - 1)))
+    while (start > 0 && (!_CPTextListIsParagraphSeparator(string.charCodeAt(start - 1)) || _CPTextListIsInsideSeparator(string, start)))
         start--;
 
     while (end < length && !_CPTextListIsParagraphSeparator(string.charCodeAt(end)))
         end++;
 
     if (end < length)
-        end++;
+        end += _CPTextListIsInsideSeparator(string, end + 1) ? 2 : 1;
 
     return CPMakeRange(start, end - start);
 }

@@ -454,7 +454,9 @@ _oncontextmenuhandler = function () { return false; };
 {
     var actualRange = CPMakeRange(CPNotFound,0);
 
-    _lastEditedRange = CPMakeRangeCopy(charRange);
+    // Lines after this range are moved and not laid out again. The characters whose attributes were
+    // fixed are only in the second range.
+    _lastEditedRange = CPMakeRangeCopy(invalidatedRange);
 
     [self invalidateLayoutForCharacterRange:invalidatedRange isSoft:NO actualCharacterRange:actualRange];
     [self invalidateDisplayForGlyphRange:actualRange];

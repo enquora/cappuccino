@@ -84,7 +84,51 @@ var descriptionOfChange = function(aMask, aRange, aChange)
 @end
 
 /*
+    Returns a text in which each character has a paragraph style of its own: "c" stands for a centered
+    one, "r" for one aligned right, and "-" for none.
+*/
+var textWithStyles = function(aString, someLetters)
+{
+    var text = [[CPAttributedString alloc] initWithString:aString];
+
+    for (var i = 0; i < someLetters.length; i++)
+    {
+        if (someLetters.charAt(i) === "-")
+            continue;
+
+        var style = [[CPParagraphStyle defaultParagraphStyle] mutableCopy];
+
+        [style setAlignment:(someLetters.charAt(i) === "c" ? CPCenterTextAlignment : CPRightTextAlignment)];
+        [text addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(i, 1)];
+    }
+
+    return text;
+};
+
+/*
+    Returns a text and its paragraph styles as "one/two cccc---". A slash stands for a line feed, and a
+    backslash for a carriage return.
+*/
+var descriptionOfStyles = function(aText)
+{
+    var letters = "";
+
+    for (var i = 0; i < [aText length]; i++)
+    {
+        var style = [aText attribute:CPParagraphStyleAttributeName atIndex:i effectiveRange:nil];
+
+        if (!style)
+            letters += "-";
+        else
+            letters += [style alignment] === CPCenterTextAlignment ? "c" : "r";
+    }
+
+    return [aText string].replace(/\n/g, "/").replace(/\r/g, "\\") + " " + letters;
+};
+
+/*
     Takes the place of a layout manager and of an observer, and keeps what a text storage tells them.
+    The range to lay out again is kept only if it differs from the range of the change.
 */
 @implementation _CPTextStorageTestRecorder : CPObject
 {
@@ -109,7 +153,12 @@ var descriptionOfChange = function(aMask, aRange, aChange)
 
 - (void)textStorage:(CPTextStorage)aTextStorage edited:(unsigned)aMask range:(CPRange)aRange changeInLength:(int)aChange invalidatedRange:(CPRange)anInvalidatedRange
 {
-    _reports.push(descriptionOfChange(aMask, aRange, aChange));
+    var report = descriptionOfChange(aMask, aRange, aChange);
+
+    if (!CPEqualRanges(aRange, anInvalidatedRange))
+        report += ", invalidated " + CPStringFromRange(anInvalidatedRange);
+
+    _reports.push(report);
 }
 
 - (void)textStorageDidProcessEditing:(CPNotification)aNotification
@@ -342,6 +391,116 @@ var descriptionOfChange = function(aMask, aRange, aChange)
 
     [self assert:@"one two three!" equals:[textStorage string]];
     [self assert:@"characters and attributes {13, 1} 1" equals:[self reports]];
+}
+
+// MARK: - One style for each paragraph
+
+/*
+    The first character decides, also when it has no style. A carriage return and the line feed after
+    it end one paragraph. The results are those of NSMutableAttributedString.
+*/
+- (void)testAParagraphTakesTheStyleOfItsFirstCharacter
+{
+    var paragraphs = [
+            [@"abcdef\n", @"ccc----", @"abcdef/ ccccccc"],
+            [@"abcdef\n", @"---ccc-", @"abcdef/ -------"],
+            [@"abc\r\ndef", @"ccc--rrr", @"abc\\/def cccccrrr"]
+        ];
+
+    for (var i = 0; i < paragraphs.length; i++)
+    {
+        var text = textWithStyles(paragraphs[i][0], paragraphs[i][1]);
+
+        [text fixParagraphStyleAttributeInRange:CPMakeRange(0, [text length])];
+        [self assert:paragraphs[i][2] equals:descriptionOfStyles(text) message:paragraphs[i][1]];
+    }
+}
+
+- (void)testOnlyTheParagraphsInTheRangeAreFixed
+{
+    var text = textWithStyles(@"one\ntwo", @"c---r--");
+
+    [text fixAttributesInRange:CPMakeRange(0, 4)];
+    [self assert:@"one/two ccccr--" equals:descriptionOfStyles(text)];
+
+    [self assertThrows:function() { [text fixAttributesInRange:CPMakeRange(4, 4)]; }];
+    [self assert:@"one/two ccccr--" equals:descriptionOfStyles(text)];
+}
+
+/*
+    After the fixing, the delegate is told of a range that also covers the characters that have got
+    another style. The layout managers are told of two ranges: that of the change, and this one. The
+    first five results are those of NSTextStorage and of a subclass of it.
+*/
+- (void)testATextStorageGivesEveryChangedParagraphOneStyle
+{
+    var centeredStyle = [textWithStyles(@"x", @"c") attribute:CPParagraphStyleAttributeName atIndex:0 effectiveRange:nil],
+        lineWithoutStyle = [[CPAttributedString alloc] initWithString:@"\nlog\n"],
+        letterWithoutStyle = [[CPAttributedString alloc] initWithString:@"x"],
+        classes = [CPTextStorage, _CPTextStorageTestSubclass],
+        changes = [
+            [@"a line without a style added after a centered one", @"one", @"ccc",
+                function(aStorage) { [aStorage appendAttributedString:lineWithoutStyle]; },
+                @"one/log/ cccc----",
+                @"characters and attributes {3, 5} 5",
+                @"characters and attributes {3, 5} 5"],
+            [@"a centered line joined to one without a style", @"one\ntwo", @"----ccc",
+                function(aStorage) { [aStorage deleteCharactersInRange:CPMakeRange(3, 1)]; },
+                @"onetwo ------",
+                @"characters and attributes {3, 3} -1",
+                @"characters and attributes {3, 0} -1, invalidated {3, 3}"],
+            [@"a line without a style joined to a centered one", @"one\ntwo", @"cccc---",
+                function(aStorage) { [aStorage deleteCharactersInRange:CPMakeRange(3, 1)]; },
+                @"onetwo cccccc",
+                @"characters and attributes {3, 3} -1",
+                @"characters and attributes {3, 0} -1, invalidated {3, 3}"],
+            [@"a style set for the end of a line", @"one two", @"-------",
+                function(aStorage) { [aStorage addAttribute:CPParagraphStyleAttributeName value:centeredStyle range:CPMakeRange(4, 3)]; },
+                @"one two -------",
+                @"attributes {4, 3} 0",
+                @"attributes {4, 3} 0"],
+            [@"a letter without a style put before a centered line", @"one", @"ccc",
+                function(aStorage) { [aStorage insertAttributedString:letterWithoutStyle atIndex:0]; },
+                @"xone ----",
+                @"characters and attributes {0, 4} 1",
+                @"characters and attributes {0, 1} 1, invalidated {0, 4}"],
+            [@"a new text of three lines", @"one", @"---",
+                function(aStorage) { [aStorage setAttributedString:textWithStyles(@"one\ntwo\nsix", @"c---r---c--")]; },
+                @"one/two/six ccccrrrrccc",
+                @"characters and attributes {0, 11} 8",
+                @"characters and attributes {0, 11} 8"]
+        ];
+
+    for (var i = 0; i < changes.length; i++)
+    {
+        for (var j = 0; j < classes.length; j++)
+        {
+            var storage = [[classes[j] alloc] init],
+                delegate = [[_CPTextStorageTestDelegate alloc] init],
+                message = CPStringFromClass(classes[j]) + ", " + changes[i][0];
+
+            recorder = [[_CPTextStorageTestRecorder alloc] init];
+            [storage setAttributedString:textWithStyles(changes[i][1], changes[i][2])];
+            [storage setDelegate:delegate];
+            [storage addLayoutManager:recorder];
+            changes[i][3](storage);
+
+            [self assert:changes[i][4] equals:descriptionOfStyles(storage) message:message];
+            [self assert:"did " + changes[i][5] equals:[[delegate messages] lastObject] message:message];
+            [self assert:changes[i][6] equals:[self reports] message:message];
+        }
+    }
+}
+
+- (void)testAGroupWithoutAChangeHasNothingToFix
+{
+    [self assertNoThrow:function()
+    {
+        [textStorage beginEditing];
+        [textStorage endEditing];
+    }];
+
+    [self assert:@"one two three" equals:[textStorage string]];
 }
 
 // MARK: - Subclasses

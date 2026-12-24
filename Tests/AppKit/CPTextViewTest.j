@@ -326,7 +326,7 @@
     [textView setRichText:YES];
     [self assertTrue:[theWindow makeFirstResponder:textView]];
     [[textView textStorage] addAttributes:@{CPFontAttributeName: font, CPForegroundColorAttributeName: color} range:CPMakeRange(0, 2)];
-    [[textView textStorage] addAttribute:CPParagraphStyleAttributeName value:paragraphStyle range:CPMakeRange(3, 6)];
+    [[textView textStorage] addAttribute:CPParagraphStyleAttributeName value:paragraphStyle range:CPMakeRange(0, [[textView textStorage] length])];
 
     [textView setSelectedRange:CPMakeRange(0, 2)];
     [textView copyFont:nil];
@@ -626,6 +626,59 @@
     [textView insertText:@"x"];
 
     [self assert:@"------------" equals:[self centeredCharacters]];
+}
+
+/*
+    A paragraph has the style of its first character. The centered second paragraph loses its style
+    when it is joined to the first one, or when text without a style is put before it. Undo gives it
+    back.
+*/
+- (void)testUndoRestoresTheStyleThatAParagraphLostThroughAChange
+{
+    var undoManager = [theWindow undoManager],
+        letterWithoutStyle = [[CPAttributedString alloc] initWithString:@"x"],
+        changes = [
+            [@"Backspace at its start", CPMakeRange(4, 0),
+                function() { [textView deleteBackward:nil]; },
+                @"OneTwo/Six ----------"],
+            [@"a letter typed over the line break before it", CPMakeRange(2, 3),
+                function() { [textView insertText:@"x"]; },
+                @"Onxwo/Six ---------"],
+            [@"a letter without a style inserted at its start", CPMakeRange(4, 0),
+                function() { [textView insertText:letterWithoutStyle]; },
+                @"One/xTwo/Six ------------"]
+        ];
+
+    for (var i = 0; i < changes.length; i++)
+    {
+        var message = changes[i][0];
+
+        [self setThreeParagraphs];
+        [textView setSelectedRange:CPMakeRange(5, 0)];
+        [textView alignCenter:nil];
+        [textView setSelectedRange:changes[i][1]];
+        [undoManager removeAllActions];
+
+        changes[i][2]();
+        [self assert:changes[i][3] equals:[self textAndCenteredCharacters] message:message];
+
+        [undoManager undo];
+        [self assert:@"One/Two/Six ----cccc---" equals:[self textAndCenteredCharacters] message:@"Undo of " + message];
+
+        [undoManager redo];
+        [self assert:changes[i][3] equals:[self textAndCenteredCharacters] message:@"Redo of " + message];
+
+        [undoManager undo];
+        [self assert:@"One/Two/Six ----cccc---" equals:[self textAndCenteredCharacters] message:@"the second Undo of " + message];
+    }
+}
+
+/*
+    Returns the text, with a slash for each line break, and the letters of -centeredCharacters.
+*/
+- (CPString)textAndCenteredCharacters
+{
+    return [textView string].replace(/\n/g, "/") + " " + [self centeredCharacters];
 }
 
 - (void)testAligningAnnouncesTheChange

@@ -1112,15 +1112,69 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
     Replaces text and registers the reverse, so that undoing it registers redo. The markers of the
     lists around the text are a step of their own, see -_replaceTextListMarkers:.
 */
-- (void)_replaceCharactersInRange:(CPRange)aRange withAttributedString:(CPString)aString selectionRange:(CPRange)selectionRange
+- (void)_replaceCharactersInRange:(CPRange)aRange withAttributedString:(CPAttributedString)aString selectionRange:(CPRange)selectionRange
 {
-    [[[self _registeringUndoManager] prepareWithInvocationTarget:self]
-                _replaceCharactersInRange:CPMakeRange(aRange.location, [aString length])
-                     withAttributedString:[_textStorage attributedSubstringFromRange:CPMakeRangeCopy(aRange)]
-                           selectionRange:CPMakeRangeCopy(_selectionRange)];
+    [self _registerUndoOfReplacingRange:aRange withAttributedString:aString selectionRange:_selectionRange];
 
     [_textStorage replaceCharactersInRange:aRange withAttributedString:aString];
     [self _fixupReplaceForRange:selectionRange];
+}
+
+/* @ignore
+    Registers the reverse of a change that is about to replace the characters in aRange with aString.
+    Undo selects aSelectionRange.
+
+    All characters of a paragraph have the paragraph style of the first one. A change that joins the end
+    of a paragraph to another paragraph can therefore change the style of that end, although it is not
+    in aRange. Undo then replaces the end of the paragraph too, and so gives it its style back.
+*/
+- (void)_registerUndoOfReplacingRange:(CPRange)aRange withAttributedString:(CPAttributedString)aString selectionRange:(CPRange)aSelectionRange
+{
+    var restyledLength = [self _restyledLengthAfterReplacingRange:aRange withAttributedString:aString];
+
+    [[[self _registeringUndoManager] prepareWithInvocationTarget:self]
+                _replaceCharactersInRange:CPMakeRange(aRange.location, [aString length] + restyledLength)
+                     withAttributedString:[_textStorage attributedSubstringFromRange:CPMakeRange(aRange.location, aRange.length + restyledLength)]
+                           selectionRange:CPMakeRangeCopy(aSelectionRange)];
+}
+
+/* @ignore
+    Returns how many characters after aRange get another paragraph style if aString replaces the
+    characters in aRange: all of them up to the end of their paragraph, or 0.
+*/
+- (unsigned)_restyledLengthAfterReplacingRange:(CPRange)aRange withAttributedString:(CPAttributedString)aString
+{
+    var end = CPMaxRange(aRange);
+
+    if (end >= [_textStorage length])
+        return 0;
+
+    // Find the first character of the paragraph that the characters after aRange will belong to.
+    var text = aString,
+        start = [aString _paragraphRangeForIndex:[aString length]].location;
+
+    if (start === 0)
+    {
+        var paragraphStart = [_textStorage _paragraphRangeForIndex:aRange.location].location;
+
+        if (paragraphStart < aRange.location)
+        {
+            text = _textStorage;
+            start = paragraphStart;
+        }
+    }
+
+    // They begin a paragraph themselves, and keep their style.
+    if (text === aString && start === [aString length])
+        return 0;
+
+    var newStyle = [text attribute:CPParagraphStyleAttributeName atIndex:start effectiveRange:nil],
+        oldStyle = [_textStorage attribute:CPParagraphStyleAttributeName atIndex:end effectiveRange:nil];
+
+    if (newStyle == oldStyle || [newStyle isEqual:oldStyle])
+        return 0;
+
+    return CPMaxRange([_textStorage _paragraphRangeForIndex:end]) - end;
 }
 
 - (void)insertText:(CPString)aString
@@ -1148,13 +1202,8 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
 */
 - (void)_insertAttributedString:(CPAttributedString)aString inRange:(CPRange)aRange insertionPoint:(unsigned)aLocation
 {
-    var undoManager = [self _registeringUndoManager];
-    [undoManager setActionName:@"Replace/insert text"];
-
-    [[undoManager prepareWithInvocationTarget:self]
-                    _replaceCharactersInRange:CPMakeRange(aRange.location, [aString length])
-                         withAttributedString:[_textStorage attributedSubstringFromRange:CPMakeRangeCopy(aRange)]
-                               selectionRange:CPMakeRangeCopy(_selectionRange)];
+    [[self _registeringUndoManager] setActionName:@"Replace/insert text"];
+    [self _registerUndoOfReplacingRange:aRange withAttributedString:aString selectionRange:_selectionRange];
 
     [self willChangeValueForKey:@"objectValue"];
     [_textStorage replaceCharactersInRange:CPMakeRangeCopy(aRange) withAttributedString:aString];
@@ -2270,9 +2319,10 @@ Sets the selection to a range of characters in response to user action.
 
     changedRange = CPIntersectionRange(CPMakeRange(0, [_layoutManager numberOfCharacters]), changedRange);
 
-    [[[self _registeringUndoManager] prepareWithInvocationTarget:self] _replaceCharactersInRange:CPMakeRange(changedRange.location, 0)
-                                                                   withAttributedString:[_textStorage attributedSubstringFromRange:CPMakeRangeCopy(changedRange)]
-                                                                         selectionRange:CPMakeRangeCopy(aSelectionRange)];
+    [self _registerUndoOfReplacingRange:changedRange
+                   withAttributedString:[[CPAttributedString alloc] initWithString:@""]
+                         selectionRange:aSelectionRange];
+
     [self willChangeValueForKey:@"objectValue"];
     [_textStorage deleteCharactersInRange:CPMakeRangeCopy(changedRange)];
     [self didChangeValueForKey:@"objectValue"];

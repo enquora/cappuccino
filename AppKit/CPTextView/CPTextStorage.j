@@ -26,7 +26,9 @@
 
 @import "CPText.j"
 @import "CPFont.j"
+@import "CPParagraphStyle.j"
 @import "CPTextAttachment.j"
+@import "CPTextList.j"
 
 @class CPLayoutManager;
 
@@ -166,19 +168,32 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
     [_layoutManagers removeObject:aManager];
 }
 
-- (void)invalidateAttributesInRange:(CPRange)aRange
-{
-    /* FIXME: stub */
-}
-
 
 // MARK: -
 // MARK: Editing methods
 
 /*!
+    Fixes the attributes of the characters in \c aRange, see \c -fixAttributesInRange:.
+    \c -processEditing sends this message after each change or group of changes.
+*/
+- (void)invalidateAttributesInRange:(CPRange)aRange
+{
+    /*
+        2026-12-24: Problem: a centered line became left aligned when text without a paragraph style
+        was added after it, and that text began with the line break that ends the line. Cause: this
+        method did nothing, so the line break kept no style while the rest of its line had one. A line
+        is aligned by the style of its last character.
+    */
+    [self fixAttributesInRange:aRange];
+}
+
+/*!
     Completes a change or a group of changes. The delegate is told first, then the attributes are
     fixed, then the delegate is told again, and last the layout managers are told.
     \c -edited:range:changeInLength: and \c -endEditing send this message.
+
+    The layout managers are told of two ranges: the one that was edited, and one that also covers the
+    characters whose attributes were fixed.
 */
 - (void)processEditing
 {
@@ -192,11 +207,25 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
     */
     _editCount++;
 
+    var editedRange = _editedRange;
+
     try
     {
         [self _sendDelegateWillProcessEditingNotification];
-        [self invalidateAttributesInRange:[self editedRange]];
+
+        editedRange = _editedRange;
+
+        // A group can end without a change.
+        if (editedRange.location !== CPNotFound)
+            [self invalidateAttributesInRange:CPMakeRangeCopy(editedRange)];
+
+        var fixedRange = _editedRange;
+
         [self _sendDelegateDidProcessEditingNotification];
+
+        // Every change makes a new range. A change that the delegate makes here is an edit as well.
+        if (_editedRange !== fixedRange)
+            editedRange = _editedRange;
     }
     finally
     {
@@ -210,7 +239,7 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
     {
         [[_layoutManagers objectAtIndex:i] textStorage:self
                                                 edited:_editedMask
-                                                 range:_editedRange
+                                                 range:editedRange
                                         changeInLength:_changeInLength
                                       invalidatedRange:_editedRange];
     }
@@ -344,6 +373,67 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
         [_delegate textStorageDidProcessEditing:[[CPNotification alloc] initWithName:CPTextStorageDidProcessEditingNotification object:self userInfo:nil]];
 
     [[CPNotificationCenter defaultCenter] postNotificationName:CPTextStorageDidProcessEditingNotification object:self];
+}
+
+@end
+
+
+/*
+    A change of the text or its attributes can leave attributes that contradict each other. These methods
+    correct them. A text storage does this itself after each change. Any other attributed string does it
+    when it receives one of these messages.
+*/
+@implementation CPAttributedString (CPAttributeFixing)
+
+/*!
+    Fixes the attributes in \c aRange that contradict each other after a change: every paragraph gets one
+    paragraph style, see \c -fixParagraphStyleAttributeInRange:.
+    @param aRange the range of the characters that have changed. The whole paragraphs around it are fixed.
+    @exception CPRangeException if the range lies outside the receiver's bounds.
+*/
+- (void)fixAttributesInRange:(CPRange)aRange
+{
+    [self fixParagraphStyleAttributeInRange:aRange];
+}
+
+/*!
+    Gives all characters of a paragraph the paragraph style of its first character. If the first character
+    has no paragraph style, the others lose theirs.
+    @param aRange a range of characters. Every paragraph with a character in it is fixed as a whole. An
+    empty range stands for the paragraph at that place.
+    @exception CPRangeException if the range lies outside the receiver's bounds.
+*/
+- (void)fixParagraphStyleAttributeInRange:(CPRange)aRange
+{
+    var location = aRange.location,
+        end = CPMaxRange(aRange);
+
+    if (location < 0 || end > [self length])
+        [CPException raise:CPRangeException reason:"tried to fix the paragraph styles of an invalid range: " + CPStringFromRange(aRange)];
+
+    do
+    {
+        var paragraphRange = [self _paragraphRangeForIndex:location];
+
+        // The end of the text, after a line break or in an empty text, has no characters to fix.
+        if (!paragraphRange.length)
+            return;
+
+        var styledRange = CPMakeRange(paragraphRange.location, 0),
+            paragraphStyle = [self attribute:CPParagraphStyleAttributeName
+                                     atIndex:paragraphRange.location
+                       longestEffectiveRange:styledRange
+                                     inRange:paragraphRange],
+            restRange = CPMakeRange(CPMaxRange(styledRange), CPMaxRange(paragraphRange) - CPMaxRange(styledRange));
+
+        if (restRange.length && paragraphStyle)
+            [self addAttribute:CPParagraphStyleAttributeName value:paragraphStyle range:restRange];
+        else if (restRange.length)
+            [self removeAttribute:CPParagraphStyleAttributeName range:restRange];
+
+        location = CPMaxRange(paragraphRange);
+    }
+    while (location < end);
 }
 
 @end

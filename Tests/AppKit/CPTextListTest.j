@@ -452,6 +452,31 @@
 }
 
 /*
+    The end of the first item becomes part of the plain line before the list, and leaves the list with
+    it. Undo makes it an item again.
+*/
+- (void)testUndoRestoresAnItemThatWasJoinedToAPlainLine
+{
+    [self setTwoItems];
+
+    var undoManager = [theWindow undoManager];
+
+    [textView setSelectedRange:CPMakeRange(1, 7)];
+    [undoManager removeAllActions];
+    [textView deleteBackward:nil];
+
+    [self assert:@"ane/>1.>two/cd {1, 0}" equals:[self state]];
+    [self assert:0 equals:[self numberOfListsAtIndex:2]];
+
+    [undoManager undo];
+
+    [self assert:@"ab/>1.>one/>2.>two/cd {1, 7}" equals:[self state]];
+    [self assert:0 equals:[self numberOfListsAtIndex:1]];
+    [self assert:1 equals:[self numberOfListsAtIndex:7]];
+    [self assert:1 equals:[self numberOfListsAtIndex:9]];
+}
+
+/*
     With a tenth item, a marker outside the changed text becomes longer.
 */
 - (void)testUndoRestoresMarkersAfterTheChangedText
