@@ -30,6 +30,14 @@
 {
     self = [super init];
 
+    /*
+        2026-12-24: Problem: the text of a text view from a cib started 5 points further left than in a
+        text view made in code. Cause: the line fragment padding was never set here, so the cib held no
+        value for it, and that was read back as 0. Interface Builder has no setting for the padding, so
+        the text container keeps the default.
+    */
+    [self _init];
+
     _size = CGSizeMake([aCoder decodeIntForKey:@"NSWidth"], 1e7);
 
     _layoutManager = [aCoder decodeObjectForKey:@"NSLayoutManager"];
