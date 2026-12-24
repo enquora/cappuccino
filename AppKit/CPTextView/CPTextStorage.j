@@ -177,6 +177,20 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
     [_layoutManagers removeObject:aManager];
 }
 
+/* @ignore
+    Gives all layout managers to aTextStorage. Each goes from one text storage to the other in a single
+    step, so its text views always have a text, and keep their selections as far as the new text allows.
+*/
+- (void)_transferLayoutManagersToTextStorage:(CPTextStorage)aTextStorage
+{
+    var layoutManagers = _layoutManagers;
+
+    _layoutManagers = [[CPMutableArray alloc] init];
+
+    for (var i = 0, count = [layoutManagers count]; i < count; i++)
+        [aTextStorage addLayoutManager:layoutManagers[i]];
+}
+
 
 // MARK: -
 // MARK: Editing methods

@@ -101,12 +101,12 @@ _oncontextmenuhandler = function () { return false; };
 
 
 // MARK: -
-// MARK: Text storage method
+// MARK: Text storage methods
 
 /*!
     Sets the text storage whose text the layout manager lays out. A text storage sends this message when
     the layout manager is added to it or removed from it. To give a layout manager a text storage, use
-    \c -[CPTextStorage addLayoutManager:].
+    \c -[CPTextStorage addLayoutManager:]. To exchange its text storage, use \c -replaceTextStorage:.
 
     A new layout manager has no text storage. The text of another text storage is laid out at once, and
     replaces the old text in the text views.
@@ -124,6 +124,24 @@ _oncontextmenuhandler = function () { return false; };
         [[_textContainers[i] textView] _textObjectsDidChange];
 
     [self _layOutAllText];
+}
+
+/*!
+    Replaces the text storage of this layout manager, and of all other layout managers that share it. Their
+    text containers and text views stay as they are and show the text of the new text storage.
+
+    The old text storage has no layout managers afterwards.
+    @param newTextStorage the text storage that takes the place of the present one
+*/
+- (void)replaceTextStorage:(CPTextStorage)newTextStorage
+{
+    if (!newTextStorage || newTextStorage === _textStorage)
+        return;
+
+    [_textStorage _transferLayoutManagersToTextStorage:newTextStorage];
+
+    // A layout manager that had no text storage was not among them.
+    [newTextStorage addLayoutManager:self];
 }
 
 
@@ -171,6 +189,30 @@ _oncontextmenuhandler = function () { return false; };
     [_textContainers removeObjectAtIndex:index];
     [container setLayoutManager:nil];
     [self _layOutAllText];
+}
+
+/* @ignore
+    Gives the text storage and all text containers to aLayoutManager, which takes the place of this layout
+    manager. The text storage goes first, so the text views always have a text and keep their selections.
+*/
+- (void)_transferTextObjectsToLayoutManager:(CPLayoutManager)aLayoutManager
+{
+    var textStorage = _textStorage,
+        textContainers = _textContainers;
+
+    [self _removeAllLineFragments];
+    _textContainers = [[CPMutableArray alloc] init];
+
+    if (textStorage && [aLayoutManager textStorage] !== textStorage)
+    {
+        [[aLayoutManager textStorage] removeLayoutManager:aLayoutManager];
+        [textStorage addLayoutManager:aLayoutManager];
+    }
+
+    [textStorage removeLayoutManager:self];
+
+    for (var i = 0, count = [textContainers count]; i < count; i++)
+        [aLayoutManager addTextContainer:textContainers[i]];
 }
 
 /* @ignore

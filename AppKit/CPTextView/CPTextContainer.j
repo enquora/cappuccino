@@ -122,7 +122,7 @@ CPLineMovesUp = 4;
 /*!
     Sets the layout manager of the text container. A layout manager sends this message when the text
     container is added to it or removed from it. To give a text container a layout manager, use
-    \c -[CPLayoutManager addTextContainer:].
+    \c -[CPLayoutManager addTextContainer:]. To exchange its layout manager, use \c -replaceLayoutManager:.
 
     A new text container has no layout manager, and shows no text until it is added to one.
     @param aLayoutManager the layout manager, or \c nil
@@ -140,6 +140,26 @@ CPLineMovesUp = 4;
         manager of its own, and the text view did not notice when it was given another one.
     */
     [_textView _textObjectsDidChange];
+}
+
+/*!
+    Replaces the layout manager of this text container, and of all other text containers that share it. The
+    new layout manager also takes the place of the old one in the text storage, so the text containers and
+    their text views keep their text.
+
+    The old layout manager has no text storage and no text containers afterwards.
+    @param newLayoutManager the layout manager that takes the place of the present one
+*/
+- (void)replaceLayoutManager:(CPLayoutManager)newLayoutManager
+{
+    if (!newLayoutManager || newLayoutManager === _layoutManager)
+        return;
+
+    [_layoutManager _transferTextObjectsToLayoutManager:newLayoutManager];
+
+    // A text container that had no layout manager was not among those transferred.
+    if (_layoutManager !== newLayoutManager)
+        [newLayoutManager addTextContainer:self];
 }
 
 - (void)setContainerSize:(CGSize)someSize

@@ -42,6 +42,21 @@
 }
 
 /*
+    Returns a new text view that shows the text of aTextStorage, with a text container and a layout manager
+    of its own.
+*/
+- (CPTextView)textViewShowing:(CPTextStorage)aTextStorage
+{
+    var layoutManager = [[CPLayoutManager alloc] init],
+        container = [self textContainerWithHeight:1e7];
+
+    [aTextStorage addLayoutManager:layoutManager];
+    [layoutManager addTextContainer:container];
+
+    return [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 20.0) textContainer:container];
+}
+
+/*
     Returns the text of all lines that aLayoutManager has laid out.
 */
 - (CPString)textLaidOutBy:(CPLayoutManager)aLayoutManager
@@ -295,6 +310,122 @@
     [textStorage removeLayoutManager:layoutManager];
 
     [self assertNull:[view superview]];
+}
+
+/*
+    Two text views show one text storage. Replacing it through either layout manager gives both of them the
+    new text. A selection stays where it is, or moves to the end of a text that is too short for it.
+*/
+- (void)testReplaceTextStorageShowsTheNewTextInAllTextViews
+{
+    var oldStorage = [self textStorageWithString:@"one two three"],
+        newStorage = [self textStorageWithString:@"four five"],
+        textViews = [[self textViewShowing:oldStorage], [self textViewShowing:oldStorage]],
+        layoutManagers = [oldStorage layoutManagers];
+
+    [textViews[0] setSelectedRange:CPMakeRange(5, 4)];
+    [textViews[1] setSelectedRange:CPMakeRange(13, 0)];
+
+    [layoutManagers[1] replaceTextStorage:newStorage];
+
+    [self assert:0 equals:[[oldStorage layoutManagers] count]];
+    [self assert:layoutManagers equals:[newStorage layoutManagers]];
+
+    for (var i = 0; i < textViews.length; i++)
+    {
+        [self assert:layoutManagers[i] same:[textViews[i] layoutManager]];
+        [self assert:newStorage same:[textViews[i] textStorage]];
+        [self assert:@"four five" equals:[self textLaidOutBy:layoutManagers[i]]];
+    }
+
+    [self assert:@"{5, 4}" equals:CPStringFromRange([textViews[0] selectedRange])];
+    [self assert:@"{9, 0}" equals:CPStringFromRange([textViews[1] selectedRange])];
+
+    [textViews[0] insertText:@"fifteen"];
+
+    [self assert:@"one two three" equals:[oldStorage string]];
+    [self assert:@"four fifteen" equals:[self textLaidOutBy:layoutManagers[0]]];
+    [self assert:@"four fifteen" equals:[self textLaidOutBy:layoutManagers[1]]];
+}
+
+/*
+    A layout manager without a text storage is added to the new one. Replacing a text storage by itself
+    changes nothing.
+*/
+- (void)testReplaceTextStorageConnectsALayoutManagerWithoutOne
+{
+    var textStorage = [self textStorageWithString:@"one"],
+        layoutManager = [[CPLayoutManager alloc] init];
+
+    [layoutManager addTextContainer:[self textContainerWithHeight:1e7]];
+
+    for (var i = 0; i < 2; i++)
+    {
+        [layoutManager replaceTextStorage:textStorage];
+
+        [self assert:textStorage same:[layoutManager textStorage]];
+        [self assert:1 equals:[[textStorage layoutManagers] count]];
+        [self assert:@"one" equals:[self textLaidOutBy:layoutManager]];
+    }
+}
+
+/*
+    The new layout manager takes the place of the old one: it receives the text storage and all text
+    containers in their order. The text view keeps its text and its selection.
+*/
+- (void)testReplaceLayoutManagerMovesAllTextContainers
+{
+    var textStorage = [self textStorageWithString:@"one\ntwo\nthree"],
+        oldManager = [[CPLayoutManager alloc] init],
+        newManager = [[CPLayoutManager alloc] init],
+        containers = [[self textContainerWithHeight:10.0], [self textContainerWithHeight:10.0]];
+
+    [textStorage addLayoutManager:oldManager];
+    [oldManager addTextContainer:containers[0]];
+    [oldManager addTextContainer:containers[1]];
+
+    var textView = [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 20.0) textContainer:containers[1]];
+
+    [textView setSelectedRange:CPMakeRange(4, 3)];
+    [containers[1] replaceLayoutManager:newManager];
+
+    [self assert:containers equals:[newManager textContainers]];
+    [self assert:newManager same:[containers[0] layoutManager]];
+    [self assert:[@"{0, 4}", @"{4, 9}"] equals:[self rangesOfTextContainersOf:newManager]];
+    [self assert:1 equals:[[textStorage layoutManagers] count]];
+    [self assert:newManager same:[textStorage layoutManagers][0]];
+
+    [self assert:newManager same:[textView layoutManager]];
+    [self assert:textStorage same:[textView textStorage]];
+    [self assert:@"{4, 3}" equals:CPStringFromRange([textView selectedRange])];
+
+    [self assert:0 equals:[[oldManager textContainers] count]];
+    [self assertNull:[oldManager textStorage]];
+    [self assert:@"" equals:[self textLaidOutBy:oldManager]];
+}
+
+/*
+    The text stays the same, also if the new layout manager showed another one before. A text container
+    without a layout manager is added to the new one.
+*/
+- (void)testReplaceLayoutManagerKeepsTheText
+{
+    var textView = [self textViewShowing:[self textStorageWithString:@"one"]],
+        otherStorage = [self textStorageWithString:@"four"],
+        newManager = [[CPLayoutManager alloc] init],
+        container = [self textContainerWithHeight:1e7];
+
+    [otherStorage addLayoutManager:newManager];
+    [[textView textContainer] replaceLayoutManager:newManager];
+
+    [self assert:0 equals:[[otherStorage layoutManagers] count]];
+    [self assert:@"one" equals:[textView string]];
+    [self assert:@"one" equals:[self textLaidOutBy:newManager]];
+
+    [container replaceLayoutManager:newManager];
+
+    [self assert:newManager same:[container layoutManager]];
+    [self assert:2 equals:[[newManager textContainers] count]];
 }
 
 // MARK: - Layout
