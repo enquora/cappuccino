@@ -393,6 +393,33 @@ var descriptionOfStyles = function(aText)
     [self assert:@"characters and attributes {13, 1} 1" equals:[self reports]];
 }
 
+/*
+    A range that reaches past the end is refused before anything changes. The text storage does not
+    record it, so the next change is reported with its own range.
+*/
+- (void)testARefusedRangeIsNotReportedWithLaterChanges
+{
+    var range = CPMakeRange(8, 9),
+        insertedText = [[CPAttributedString alloc] initWithString:@"!"],
+        changes = [
+            [@"setAttributes:range:", function() { [textStorage setAttributes:@{@"emphasis": 2} range:range]; }],
+            [@"addAttribute:value:range:", function() { [textStorage addAttribute:@"emphasis" value:2 range:range]; }],
+            [@"replaceCharactersInRange:withString:", function() { [textStorage replaceCharactersInRange:range withString:@"!"]; }],
+            [@"replaceCharactersInRange:withAttributedString:", function() { [textStorage replaceCharactersInRange:range withAttributedString:insertedText]; }]
+        ];
+
+    for (var i = 0; i < changes.length; i++)
+    {
+        [self makeTextStorage];
+        [self assertThrows:changes[i][1]];
+        [textStorage replaceCharactersInRange:CPMakeRange(0, 3) withString:@"1"];
+
+        [self assert:@"1 two three" equals:[textStorage string] message:changes[i][0]];
+        [self assert:1 equals:[textStorage attribute:@"emphasis" atIndex:10 effectiveRange:nil] message:changes[i][0]];
+        [self assert:@"characters {0, 1} -2" equals:[self reports] message:changes[i][0]];
+    }
+}
+
 // MARK: - One style for each paragraph
 
 /*

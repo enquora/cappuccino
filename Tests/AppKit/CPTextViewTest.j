@@ -1,4 +1,5 @@
 @import <AppKit/CPApplication.j>
+@import <AppKit/CPClipView.j>
 @import <AppKit/CPTextView.j>
 @import <OJMoq/OJMoq.j>
 
@@ -1346,6 +1347,62 @@
     [self assert:@"{2, 21}" equals:[self selectionAfterPressingAt:[5, 2] modifierFlags:CPShiftKeyMask]];
 }
 
+// MARK: - Dragging the selection
+
+/*
+    The image of a dragged selection holds the lines that are in view. The letters in them that are not
+    selected are invisible.
+
+    The text is selected from "two" to "se". The part in view is 30 points high. It first holds the last
+    three lines, and then the first two.
+*/
+- (void)testTheImageOfADraggedSelectionHidesTheTextAroundTheSelection
+{
+    theWindow = [[_CPTextViewTestDragWindow alloc] initWithContentRect:CGRectMake(0.0, 0.0, 1024.0, 768.0) styleMask:CPWindowNotSizable];
+    [self showFourLinesInWidth:300.0];
+
+    var clipView = [[CPClipView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 30.0)];
+
+    [clipView setDocumentView:textView];
+    [[theWindow contentView] addSubview:clipView];
+    [textView setSelectedRange:CPMakeRange(4, 27)];
+
+    [clipView setBoundsOrigin:CGPointMake(0.0, 20.0)];
+    [self assert:@"four five six//se..." equals:[self dragImageAfterPressingAt:20]];
+
+    [clipView setBoundsOrigin:CGPointMake(0.0, 0.0)];
+    [self assert:@"....two three/four five six/" equals:[self dragImageAfterPressingAt:20]];
+}
+
+/*
+    Presses at a selected character, which starts a drag, and returns the text of the image. A dot
+    stands for an invisible letter, and a slash for a line break.
+*/
+- (CPString)dragImageAfterPressingAt:(int)aCharacter
+{
+    [textView mouseDown:[CPEvent mouseEventWithType:CPLeftMouseDown
+                                           location:[self windowPointOfCharacter:aCharacter]
+                                      modifierFlags:0
+                                          timestamp:0
+                                       windowNumber:[theWindow windowNumber]
+                                            context:nil
+                                        eventNumber:0
+                                         clickCount:1
+                                           pressure:0]];
+
+    var text = [[theWindow draggedView] textStorage],
+        result = "";
+
+    for (var i = 0; i < [text length]; i++)
+    {
+        var color = [text attribute:CPForegroundColorAttributeName atIndex:i effectiveRange:nil];
+
+        result += color && [color alphaComponent] === 0 ? "." : [text string].charAt(i);
+    }
+
+    return result.replace(/\n/g, "/");
+}
+
 // MARK: - Deleting
 
 /*
@@ -1927,6 +1984,21 @@
 {
     CPPasteboard    draggingPasteboard @accessors;
     CGPoint         draggingLocation @accessors;
+}
+
+@end
+
+/*
+    Keeps the view that is to be dragged, and starts no drag.
+*/
+@implementation _CPTextViewTestDragWindow : CPWindow
+{
+    CPView draggedView @accessors;
+}
+
+- (void)dragView:(CPView)aView at:(CGPoint)viewLocation offset:(CGSize)mouseOffset event:(CPEvent)anEvent pasteboard:(CPPasteboard)aPasteboard source:(id)aSourceObject slideBack:(BOOL)slideBack
+{
+    draggedView = aView;
 }
 
 @end

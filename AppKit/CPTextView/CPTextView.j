@@ -1514,15 +1514,29 @@ Sets the selection to a range of characters in response to user action.
     return YES;
 }
 
-- (void)_hideRange:(CPRange)rangeToHide inDragPlaceholderString:(CPTextView)placeholderString
+/* @ignore
+    Makes the characters in rangeToHide invisible in placeholderString. The string holds the characters
+    of the text in placeholderRange, and both ranges are ranges of the text.
+*/
+- (void)_hideRange:(CPRange)rangeToHide inDragPlaceholderString:(CPAttributedString)placeholderString ofRange:(CPRange)placeholderRange
 {
-    if (!rangeToHide.length)
+    /*
+        2026-12-24: Problem: if a dragged selection began above the part of the text in view, the image
+        under the pointer hid selected letters and showed letters that were not selected. Cause: the
+        image holds only the lines in view, but the letters to hide were counted from the first line of
+        the selection.
+    */
+    var hiddenRange = CPIntersectionRange(rangeToHide, placeholderRange);
+
+    if (!hiddenRange.length)
         return;
+
+    hiddenRange.location -= placeholderRange.location;
 
     [placeholderString addAttribute:CPForegroundColorAttributeName
                               value:[CPColor colorWithRed:1 green:1 blue:1 alpha:0] // invisibleInk
-                              range:rangeToHide];
-    [placeholderString addAttribute:_CPAttachmentInvisible value:YES range:rangeToHide];
+                              range:hiddenRange];
+    [placeholderString addAttribute:_CPAttachmentInvisible value:YES range:hiddenRange];
 }
 
 // MARK: -
@@ -1562,13 +1576,13 @@ Sets the selection to a range of characters in response to user action.
             placeholderRange = CPIntersectionRange(_MakeRangeFromAbs(lineBeginningIndex, lineEndIndex), visibleRange),
             placeholderString = [_textStorage attributedSubstringFromRange:placeholderRange],
             placeholderFrame = CGRectIntersection([_layoutManager boundingRectForGlyphRange:placeholderRange inTextContainer:_textContainer], _frame),
-            rangeToHideLHS = CPMakeRange(0, _selectionRange.location - lineBeginningIndex),
-            rangeToHideRHS = _MakeRangeFromAbs(CPMaxRange(_selectionRange) - lineBeginningIndex, lineEndIndex - lineBeginningIndex),
+            rangeToHideLHS = _MakeRangeFromAbs(lineBeginningIndex, _selectionRange.location),
+            rangeToHideRHS = _MakeRangeFromAbs(CPMaxRange(_selectionRange), lineEndIndex),
             dragPlaceholder;
 
         // hide the left/right parts of the first/last lines of the selection that are not included
-        [self _hideRange:rangeToHideLHS inDragPlaceholderString:placeholderString];
-        [self _hideRange:rangeToHideRHS inDragPlaceholderString:placeholderString];
+        [self _hideRange:rangeToHideLHS inDragPlaceholderString:placeholderString ofRange:placeholderRange];
+        [self _hideRange:rangeToHideRHS inDragPlaceholderString:placeholderString ofRange:placeholderRange];
 
         _movingSelection = CPMakeRange(pressedLocation, 0);
 

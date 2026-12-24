@@ -402,9 +402,13 @@
     @param aRange the range of characters to replace.
     @param aString the string to replace the specified characters in the
     receiver.
+    @exception CPRangeException if any part of the range lies outside the
+    receiver's bounds.
 */
 - (void)replaceCharactersInRange:(CPRange)aRange withString:(CPString)aString
 {
+    raiseUnlessRangeIsInString(self, aRange);
+
     if (!aString)
         aString = @"";
 
@@ -420,9 +424,6 @@
     */
     var isInsertionAfterCharacter = !aRange.length && aRange.location > 0,
         index = [self _indexOfEntryWithIndex:isInsertionAfterCharacter ? aRange.location - 1 : aRange.location];
-
-    if (index === CPNotFound)
-        index = _rangeEntries.length - 1;
 
     _string = _string.substring(0, aRange.location) + aString + _string.substring(CPMaxRange(aRange));
 
@@ -456,6 +457,8 @@
 /*!
     Deletes a range of characters and their associated attributes.
     @param aRange a CPRange indicating the range of characters to delete.
+    @exception CPRangeException if any part of the range lies outside the
+    receiver's bounds.
 */
 - (void)deleteCharactersInRange:(CPRange)aRange
 {
@@ -470,25 +473,41 @@
     character range. If you wish to retain the current attributes use
     \c -addAttributes:range:.
     @param aDictionary a CPDictionary of attributes (names and values) to set
-    to.
+    to, or \c nil to remove all attributes.
     @param aRange a CPRange indicating the range of characters to set their
     associated attributes to \c aDictionary.
+    @exception CPRangeException if any part of the range lies outside the
+    receiver's bounds.
 */
 - (void)setAttributes:(CPDictionary)aDictionary range:(CPRange)aRange
 {
+    raiseUnlessRangeIsInString(self, aRange);
+
+    /*
+        2026-12-24: Problem: attributes set for an empty range at the end of the
+        text went to the characters before it. Cause: no entry begins at the end
+        of the text, and the last entry was changed instead.
+
+        An empty range has no characters to change. Only an empty string keeps
+        attributes without characters, see below.
+    */
+    if (!aRange.length && _string.length)
+        return;
+
     var startingEntryIndex = [self _indexOfRangeEntryForIndex:aRange.location splitOnMaxIndex:YES],
         endingEntryIndex = [self _indexOfRangeEntryForIndex:CPMaxRange(aRange) splitOnMaxIndex:YES],
         current = startingEntryIndex;
-
-    if (current < 0)
-        current = MAX(_rangeEntries.length - 1, 0);
 
     // An empty string keeps one entry, whose attributes go to the text that is inserted next.
     if (endingEntryIndex === CPNotFound || !_string.length)
         endingEntryIndex = _rangeEntries.length;
 
+    /*
+        2026-12-24: Problem: attributes added after -setAttributes:range: with
+        nil were lost. Cause: the entry then had no dictionary to add them to.
+    */
     while (current < endingEntryIndex)
-        _rangeEntries[current++].attributes = [aDictionary copy];
+        _rangeEntries[current++].attributes = aDictionary ? [aDictionary copy] : @{};
 
     //necessary?
     [self _coalesceRangeEntriesFromIndex:startingEntryIndex toIndex:endingEntryIndex];
@@ -503,6 +522,8 @@
     @param aDictionary a CPDictionary of attributes (names and values) to add.
     @param aRange a CPRange indicating the range of characters to add the
     attributes to.
+    @exception CPRangeException if any part of the range lies outside the
+    receiver's bounds.
 */
 - (void)addAttributes:(CPDictionary)aDictionary range:(CPRange)aRange
 {
@@ -523,6 +544,8 @@
     @param aValue a value to assign to the attribute. Can be of any type.
     @param aRange a CPRange indicating the range of characters to add the
     attribute too.
+    @exception CPRangeException if any part of the range lies outside the
+    receiver's bounds.
 */
 - (void)addAttribute:(CPString)anAttribute value:(id)aValue range:(CPRange)aRange
 {
@@ -534,6 +557,8 @@
     @param anAttribute a CPString specifying the name of the attribute.
     @param aRange a CPRange indicating the range of character from which the
     attribute will be removed.
+    @exception CPRangeException if any part of the range lies outside the
+    receiver's bounds.
 */
 - (void)removeAttribute:(CPString)anAttribute range:(CPRange)aRange
 {
@@ -575,7 +600,8 @@
     attributes in the object to replace.
     @param aString a CPAttributedString containing the data to be used for
     replacement.
-    @exception CPRangeException If the range starts outside the receiver's bounds.
+    @exception CPRangeException if any part of the range lies outside the
+    receiver's bounds.
 */
 - (void)replaceCharactersInRange:(CPRange)aRange withAttributedString:(CPAttributedString)aString
 {
@@ -817,6 +843,22 @@ var splitRangeEntryAtIndex = function(/*RangeEntry*/aRangeEntry, /*unsigned*/anI
 */
 
 /*
+    Raises an exception if any part of aRange lies outside aString. A method calls this before it changes
+    anything and before it begins a group of changes. The string is then as it was, and no group is left
+    open.
+
+    2026-12-24: Problem: after attributes were set for a range that reached past the end of a text storage,
+    the text view showed neither this change nor any later one. Cause: the range was accepted and recorded.
+    Fixing the attributes in it then raised an exception, at this change and at each one after it.
+*/
+var raiseUnlessRangeIsInString = function(/*CPAttributedString*/aString, /*CPRange*/aRange)
+{
+    if (!aRange || aRange.location < 0 || aRange.length < 0 || CPMaxRange(aRange) > [aString length])
+        [CPException raise:CPRangeException
+                    reason:"the range " + (aRange ? CPStringFromRange(aRange) : "nil") + " is not within a string of " + [aString length] + " characters"];
+};
+
+/*
     Returns the characters of aString in aRange as range entries, each with a copy of its attributes.
     Places outside the string are left out, so an empty string has no entries.
 */
@@ -875,6 +917,8 @@ var setLongestEffectiveRange = function(/*CPRange*/aRange, /*CPAttributedString*
 */
 var changeAttributesInRange = function(/*CPAttributedString*/aString, /*CPRange*/aRange, /*Function*/aFunction)
 {
+    raiseUnlessRangeIsInString(aString, aRange);
+
     var entries = rangeEntriesInRange(aString, aRange),
         changedEntries = [];
 
@@ -910,14 +954,11 @@ var changeAttributesInRange = function(/*CPAttributedString*/aString, /*CPRange*
 */
 var replaceCharactersWithAttributedString = function(/*CPAttributedString*/aString, /*CPRange*/aRange, /*CPAttributedString*/anotherString)
 {
-    var location = aRange.location;
-
-    // An exception inside the group would leave the group open.
-    if (location < 0 || location > [aString length])
-        [CPException raise:CPRangeException reason:"tried to insert attributed string at an invalid index: " + location];
+    raiseUnlessRangeIsInString(aString, aRange);
 
     // Read first, because anotherString can be aString itself.
-    var entries = rangeEntriesInRange(anotherString, CPMakeRange(0, [anotherString length]));
+    var location = aRange.location,
+        entries = rangeEntriesInRange(anotherString, CPMakeRange(0, [anotherString length]));
 
     [aString beginEditing];
     [aString replaceCharactersInRange:aRange withString:[anotherString string]];

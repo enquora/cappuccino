@@ -1014,6 +1014,66 @@ var sharedObject = [CPObject new];
     [self assert:@"" equals:[[string attributedSubstringFromRange:endRange] string]];
 }
 
+/*
+    An empty range has no characters, at the end of the text as anywhere else.
+*/
+- (void)testSettingTheAttributesOfAnEmptyRangeChangesNothing
+{
+    var string = [self stringWithParts:[@"ab", @"cd"]];
+
+    for (var location = 0; location <= 4; location++)
+    {
+        [string setAttributes:@{ @"format": @"Z" } range:CPMakeRange(location, 0)];
+        [self assert:@"abcd A{0, 2} B{2, 2}" equals:[self descriptionOfString:string] message:@"at " + location];
+    }
+}
+
+- (void)testAttributesCanBeAddedAfterAllWereRemoved
+{
+    var string = [self stringWithParts:[@"ab", @"cd"]];
+
+    [string setAttributes:nil range:CPMakeRange(0, 2)];
+    [self assert:0 equals:[[string attributesAtIndex:0 effectiveRange:nil] count]];
+
+    [string addAttribute:@"format" value:@"Z" range:CPMakeRange(0, 4)];
+    [self assert:@"abcd Z{0, 4}" equals:[self descriptionOfString:string]];
+}
+
+/*
+    A change is refused with an exception if any part of its range lies outside the text. The text
+    stays as it was.
+*/
+- (void)testAChangeOutsideTheTextIsRefused
+{
+    var insertedText = [[CPAttributedString alloc] initWithString:@"x"],
+        ranges = [CPMakeRange(3, 2), CPMakeRange(5, 0), CPMakeRange(CPNotFound, 0), CPMakeRange(2, -1)],
+        classes = [CPMutableAttributedString, _CPAttributedStringTestSubclass],
+        changes = [
+            [@"replaceCharactersInRange:withString:", function(aString, aRange) { [aString replaceCharactersInRange:aRange withString:@"x"]; }],
+            [@"replaceCharactersInRange:withAttributedString:", function(aString, aRange) { [aString replaceCharactersInRange:aRange withAttributedString:insertedText]; }],
+            [@"deleteCharactersInRange:", function(aString, aRange) { [aString deleteCharactersInRange:aRange]; }],
+            [@"setAttributes:range:", function(aString, aRange) { [aString setAttributes:@{ @"format": @"Z" } range:aRange]; }],
+            [@"addAttributes:range:", function(aString, aRange) { [aString addAttributes:@{ @"format": @"Z" } range:aRange]; }],
+            [@"addAttribute:value:range:", function(aString, aRange) { [aString addAttribute:@"format" value:@"Z" range:aRange]; }],
+            [@"removeAttribute:range:", function(aString, aRange) { [aString removeAttribute:@"format" range:aRange]; }]
+        ];
+
+    for (var i = 0; i < changes.length; i++)
+        for (var j = 0; j < ranges.length; j++)
+            for (var k = 0; k < classes.length; k++)
+            {
+                var string = [[classes[k] alloc] init],
+                    message = CPStringFromClass(classes[k]) + " " + changes[i][0] + " " + CPStringFromRange(ranges[j]);
+
+                [string setAttributedString:[self stringWithParts:[@"ab", @"cd"]]];
+
+                var exception = [self assertThrows:function() { changes[i][1](string, ranges[j]); }];
+
+                [self assert:CPRangeException equals:[exception name] message:message];
+                [self assert:@"abcd A{0, 2} B{2, 2}" equals:[self descriptionOfString:string] message:message];
+            }
+}
+
 @end
 
 /*
