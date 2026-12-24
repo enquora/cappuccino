@@ -90,6 +90,12 @@ var DropInTextBackgroundColor = "CPColor:rgba(255, 255, 255, 1)",
     recent searches; an application makes its own, with the documented tags.
     The other three methods were steps of the field's own drawing and menu,
     and nothing takes their place.
+
+    2026-12-24: -[CPTextStorage setEditedMask:] and -setChangeInLength:
+    overwrote the text storage's record of a change that it had not yet
+    processed. In canonical AppKit both properties are read-only. A subclass
+    reports a change with -edited:range:changeInLength:, which updates the
+    record.
 */
 var DropInRemovedInstanceMethods = {
         "CPComboBox":           ["comboBoxCompletedString:", "comboBoxSelectionDidChange:",
@@ -107,7 +113,8 @@ var DropInRemovedInstanceMethods = {
                                  "searchTextRectForBounds:", "themedLayoutFunctionCompletionHandler",
                                  "updateSearchButton"],
         "CPSecureTextField":    ["isSecure"],
-        "CPTextField":          ["isSecure", "setSecure:"]
+        "CPTextField":          ["isSecure", "setSecure:"],
+        "CPTextStorage":        ["setChangeInLength:", "setEditedMask:"]
     };
 
 @implementation DropInBaselineTest : OJTestCase
