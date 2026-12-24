@@ -34,6 +34,11 @@
     {
         [self _init];
 
+        /*
+            2026-12-24: Problem: the width of a text container from a xib always followed its text view,
+            also if the text container in the xib did not. Cause: tracking of the width was turned on
+            here, from the time when NSTextContainer did not read this setting. It reads it now.
+        */
         _textContainer = [aCoder decodeObjectForKey:@"NSTextContainer"];
 
         [self setEditable:[aTextViewSharedData isEditable]];
@@ -48,7 +53,6 @@
         [self setBackgroundColor:[aTextViewSharedData backgroundColor]];
         [self setInsertionPointColor:[aTextViewSharedData insertionColor]];
         [self setSelectedTextAttributes:[aTextViewSharedData selectedTextAttributes]];
-        [[self textContainer] setWidthTracksTextView:YES];
 
         if ([aCoder containsValueForKey:@"NSMaxSize"])
             _maxSize = [aCoder decodeSizeForKey:@"NSMaxSize"];
