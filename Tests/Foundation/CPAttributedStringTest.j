@@ -300,6 +300,113 @@ var sharedObject = [CPObject new];
     testAttributesAtIndexWithValues(string, [string length] - 1, {a:37, b:"baz", c:1, d:20, e:55, f:43}, self);
 }
 
+/*
+    Returns a text in which each part has a format of its own: "A", "B", "C", and so on.
+*/
+- (CPAttributedString)stringWithParts:(CPArray)someParts
+{
+    var string = [CPMutableAttributedString new];
+
+    for (var i = 0; i < someParts.length; i++)
+        [string appendAttributedString:[[CPAttributedString alloc] initWithString:someParts[i] attributes:@{ @"format": String.fromCharCode(65 + i) }]];
+
+    return string;
+}
+
+/*
+    Returns the text, and each format with the range it reports.
+*/
+- (CPString)descriptionOfString:(CPAttributedString)aString
+{
+    var result = [aString string],
+        range = CPMakeRange(0, 0),
+        location = 0;
+
+    while (location < [aString length])
+    {
+        result += " " + [[aString attributesAtIndex:location effectiveRange:range] objectForKey:@"format"] + CPStringFromRange(range);
+
+        // A range that does not move on would never end.
+        location = MAX(location + 1, CPMaxRange(range));
+    }
+
+    return result;
+}
+
+- (CPString)descriptionAfterReplacing:(CPRange)aRange withString:(CPString)aString inParts:(CPArray)someParts
+{
+    var string = [self stringWithParts:someParts];
+
+    [string replaceCharactersInRange:aRange withString:aString];
+
+    return [self descriptionOfString:string];
+}
+
+- (void)testReplacingTextAcrossFormatsKeepsTheLaterFormatsInPlace
+{
+    [self assert:@"abXef A{0, 3} B{3, 2}" equals:[self descriptionAfterReplacing:CPMakeRange(2, 2) withString:@"X" inParts:[@"abc", @"def"]]];
+    [self assert:@"abXYZefgh A{0, 5} B{5, 2} C{7, 2}" equals:[self descriptionAfterReplacing:CPMakeRange(2, 2) withString:@"XYZ" inParts:[@"abc", @"def", @"gh"]]];
+    [self assert:@"aXhi A{0, 2} C{2, 1} D{3, 1}" equals:[self descriptionAfterReplacing:CPMakeRange(1, 6) withString:@"X" inParts:[@"abc", @"def", @"gh", @"i"]]];
+}
+
+- (void)testReplacedTextTakesTheFormatOfTheFirstReplacedCharacter
+{
+    [self assert:@"abXYef A{0, 2} B{2, 2} C{4, 2}" equals:[self descriptionAfterReplacing:CPMakeRange(2, 2) withString:@"XY" inParts:[@"ab", @"cd", @"ef"]] message:@"exactly one format"];
+    [self assert:@"abXf A{0, 2} B{2, 1} C{3, 1}" equals:[self descriptionAfterReplacing:CPMakeRange(2, 3) withString:@"X" inParts:[@"ab", @"cd", @"ef"]] message:@"from the start of a format"];
+    [self assert:@"X A{0, 1}" equals:[self descriptionAfterReplacing:CPMakeRange(0, 6) withString:@"X" inParts:[@"ab", @"cd", @"ef"]] message:@"all of the text"];
+}
+
+- (void)testInsertedTextTakesTheFormatOfTheCharacterBeforeIt
+{
+    [self assert:@"abXcd A{0, 3} B{3, 2}" equals:[self descriptionAfterReplacing:CPMakeRange(2, 0) withString:@"X" inParts:[@"ab", @"cd"]] message:@"between two formats"];
+    [self assert:@"abcdX A{0, 2} B{2, 3}" equals:[self descriptionAfterReplacing:CPMakeRange(4, 0) withString:@"X" inParts:[@"ab", @"cd"]] message:@"at the end"];
+    [self assert:@"Xabcd A{0, 3} B{3, 2}" equals:[self descriptionAfterReplacing:CPMakeRange(0, 0) withString:@"X" inParts:[@"ab", @"cd"]] message:@"at the start, the character after it"];
+}
+
+/*
+    Makes every replacement in a text of three formats, and compares it with the same replacement
+    in a list that holds the format of each character.
+*/
+- (void)testEveryReplacementKeepsTheFormatOfTheOtherCharacters
+{
+    var parts = [@"ab", @"cd", @"ef"],
+        replacements = [@"", @"X", @"XYZ"];
+
+    for (var location = 0; location <= 6; location++)
+        for (var length = 0; location + length <= 6; length++)
+            for (var i = 0; i < replacements.length; i++)
+            {
+                var replacement = replacements[i],
+                    characters = "abcdef".split(""),
+                    formats = "AABBCC".split(""),
+                    format = formats[length || !location ? MIN(location, 5) : location - 1];
+
+                characters.splice(location, length, replacement);
+                formats.splice(location, length, new Array(replacement.length + 1).join(format));
+
+                var string = [self stringWithParts:parts],
+                    formatsFound = "";
+
+                [string replaceCharactersInRange:CPMakeRange(location, length) withString:replacement];
+
+                for (var index = 0; index < [string length]; index++)
+                    formatsFound += [string attribute:@"format" atIndex:index effectiveRange:nil];
+
+                [self assert:characters.join("") + " " + formats.join("")
+                      equals:[string string] + " " + formatsFound
+                     message:CPStringFromRange(CPMakeRange(location, length)) + " with \"" + replacement + "\""];
+            }
+}
+
+- (void)testReplacingOccurrencesInFormattedText
+{
+    var string = [self stringWithParts:[@"one tw", @"o two", @" end"]],
+        count = [string replaceOccurrencesOfString:@"two" withString:@"2" options:0 range:nil];
+
+    [self assert:2 equals:count];
+    [self assert:@"one 2 2 end A{0, 5} B{5, 2} C{7, 4}" equals:[self descriptionOfString:string]];
+}
+
 //- (void)deleteCharactersInRange:(CPRange)aRange
 - (void)testDeleteCharactersInRange
 {

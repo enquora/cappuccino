@@ -512,8 +512,8 @@
     over the range, \c aRange. If the range has a length of 0 then
     the specified string is inserted at the range location. The new characters
     inherit the attributes of the first character in the range that they
-    replace or in the case if a 0 range length, the first character before of
-    after the insert (after if the insert is at location 0).
+    replace or, if the range has a length of 0, those of the character before
+    the insert (after if the insert is at location 0).
     @note the replacement string need not be the same length as the range
     being replaced. The full \c aString is inserted and thus the
     receiver's length changes to match this
@@ -526,54 +526,49 @@
     if (!aString)
         aString = @"";
 
-    var lastValidIndex = MAX(_rangeEntries.length - 1, 0),
-        startingIndex = [self _indexOfEntryWithIndex:aRange.location];
+    /*
+        2026-12-23: Problem: after replacing text that crossed a change of
+        attributes, all later attributes were out of place. Cause: the new text
+        was counted in the entries on both sides of the change. Also, a
+        replacement of all the characters of an entry, and an insertion between
+        two entries, took the attributes of the characters that follow.
 
-    if (startingIndex < 0)
-        startingIndex = lastValidIndex;
+        The new text now belongs to one entry. The other entries lose the
+        characters that were replaced, and move up to the entry before them.
+    */
+    var isInsertionAfterCharacter = !aRange.length && aRange.location > 0,
+        index = [self _indexOfEntryWithIndex:isInsertionAfterCharacter ? aRange.location - 1 : aRange.location];
 
-    var endingIndex = [self _indexOfEntryWithIndex:CPMaxRange(aRange)];
-
-    if (endingIndex < 0)
-        endingIndex = lastValidIndex;
-
-    var additionalLength = aString.length - aRange.length,
-        patchPosition = startingIndex;
+    if (index === CPNotFound)
+        index = _rangeEntries.length - 1;
 
     _string = _string.substring(0, aRange.location) + aString + _string.substring(CPMaxRange(aRange));
-    var originalLength = _rangeEntries[patchPosition].range.length;
 
-    if (startingIndex === endingIndex)
-        _rangeEntries[patchPosition].range.length += additionalLength;
-    else
+    var inheritedEntry = _rangeEntries[index],
+        newEntries = _rangeEntries.slice(0, index),
+        location = inheritedEntry.range.location;
+
+    for (var i = index, count = _rangeEntries.length; i < count; i++)
     {
-        if (CPIntersectionRange(_rangeEntries[patchPosition].range, aRange).length < originalLength)
-        {
-            startingIndex++;
-        }
+        var entry = _rangeEntries[i],
+            length = entry.range.length - CPIntersectionRange(entry.range, aRange).length;
 
-        if (endingIndex > startingIndex)
-        {
-            var originalOffset= _rangeEntries[startingIndex].range.location,
-                offsetFromSplicing = CPMaxRange(_rangeEntries[endingIndex].range) - originalOffset;
-            _rangeEntries.splice(startingIndex, endingIndex - startingIndex);
-            _rangeEntries[startingIndex].range = CPMakeRange(originalOffset, offsetFromSplicing);
-        }
+        if (entry === inheritedEntry)
+            length += aString.length;
 
-        if (patchPosition !== startingIndex)
-        {
-            var lhsOffset = aString.length - CPIntersectionRange(_rangeEntries[patchPosition].range, aRange).length;
-            _rangeEntries[patchPosition].range.length = originalLength + lhsOffset;
-            var rhsOffset = aString.length - CPIntersectionRange(_rangeEntries[startingIndex].range, aRange).length;
-            _rangeEntries[startingIndex].range.location += lhsOffset;
-            _rangeEntries[startingIndex].range.length += rhsOffset;
-            patchPosition = startingIndex;
-        } else
-            _rangeEntries[patchPosition].range.length += additionalLength;
+        entry.range = CPMakeRange(location, length);
+        location += length;
+
+        // An entry without characters has nothing left to describe.
+        if (length)
+            newEntries.push(entry);
     }
 
-    for (var patchIndex = patchPosition + 1, l = _rangeEntries.length; patchIndex < l; patchIndex++)
-        _rangeEntries[patchIndex].range.location += additionalLength;
+    // An empty string keeps one entry, whose attributes go to the text that is inserted next.
+    if (!newEntries.length)
+        newEntries.push(inheritedEntry);
+
+    _rangeEntries = newEntries;
 }
 
 /*!
