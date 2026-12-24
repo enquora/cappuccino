@@ -285,6 +285,37 @@ function compareZoomLevels(aLevel, anotherLevel)
 }
 
 /*!
+    Adds a line with the date and the time at the end of the document. Edit >
+    Insert > Log Entry sends this action.
+
+    This is how an application adds to a log or a transcript. The other
+    commands in Edit > Insert send insertText: to the text view, which does
+    what typing does: it replaces the selection and registers the change for
+    Undo. This one changes the text storage, the object that holds the text.
+    The text storage reports the change to its layout manager, and the text
+    view shows it. The selection stays where it is, so the user can go on
+    typing, and Edit > Undo does not remove the entry.
+
+    An entry is a paragraph of its own. If the text does not end with a
+    newline, the entry begins with one.
+*/
+- (@action)appendLogEntry:(id)aSender
+{
+    var textStorage = [textView textStorage],
+        typingAttributes = [textView typingAttributes],
+        font = [typingAttributes objectForKey:CPFontAttributeName] || [textView font],
+        color = [typingAttributes objectForKey:CPForegroundColorAttributeName] || [textView textColor],
+        attributes = [CPDictionary dictionaryWithObjectsAndKeys:font, CPFontAttributeName, color, CPForegroundColorAttributeName],
+        entry = [[CPDate date] description] + " Log entry\n",
+        length = [textStorage length];
+
+    if (length > 0 && [[textStorage string] characterAtIndex:length - 1] !== "\n")
+        entry = "\n" + entry;
+
+    [textStorage appendAttributedString:[[CPAttributedString alloc] initWithString:entry attributes:attributes]];
+}
+
+/*!
     Shows the help popover.
 
     Help > TextEdit by Cappuccino Help in MainMenu.xib sends showHelp: to
@@ -577,7 +608,8 @@ function compareZoomLevels(aLevel, anotherLevel)
     if (action === @selector(toggleAllowsEditing:))
         [aMenuItem setTitle:[self allowsEditing] ? @"Prevent Editing" : @"Allow Editing"];
 
-    if (action === @selector(insertLoremIpsum:) || action === @selector(insertListExample:) || action === @selector(insertTableExample:))
+    if (action === @selector(insertLoremIpsum:) || action === @selector(insertListExample:) ||
+        action === @selector(insertTableExample:) || action === @selector(appendLogEntry:))
         return [textView isEditable];
 
     /*

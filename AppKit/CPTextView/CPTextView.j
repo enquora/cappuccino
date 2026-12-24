@@ -2702,9 +2702,12 @@ Sets the selection to a range of characters in response to user action.
         return;
 
     // Each run keeps the attributes that are not part of a style: its paragraph style and, for an
-    // attachment character, the attachment.
+    // attachment character, the attachment. The runs are one group, so that the text is not laid out
+    // again for each of them.
     var location = range.location,
         end = CPMaxRange(range);
+
+    [_textStorage beginEditing];
 
     while (location < end)
     {
@@ -2729,6 +2732,8 @@ Sets the selection to a range of characters in response to user action.
 
         location = CPMaxRange(runRange);
     }
+
+    [_textStorage endEditing];
 
     [self _endCharacterAttributeChangeInRange:range];
 }

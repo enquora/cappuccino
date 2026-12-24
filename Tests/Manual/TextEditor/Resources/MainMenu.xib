@@ -177,6 +177,12 @@
                                                 <action selector="insertImage:" target="-1" id="DCs-g8-Xuw"/>
                                             </connections>
                                         </menuItem>
+                                        <menuItem title="Log Entry" id="lG2-eN-i4y">
+                                            <modifierMask key="keyEquivalentModifierMask"/>
+                                            <connections>
+                                                <action selector="appendLogEntry:" target="-1" id="lG2-eN-a5c"/>
+                                            </connections>
+                                        </menuItem>
                                     </items>
                                 </menu>
                             </menuItem>

@@ -1610,6 +1610,70 @@
     }
 }
 
+// MARK: - Text changed through the text storage
+
+- (CGRect)rectOfLineAtCharacterIndex:(unsigned)anIndex
+{
+    return [[textView layoutManager] lineFragmentRectForGlyphAtIndex:anIndex effectiveRange:nil];
+}
+
+/*
+    An application can add text to the text storage, as a log does. The new line is laid out below
+    the last one and marked for drawing. The height of the view stays the same, so the new size does
+    not mark it.
+*/
+- (void)testALineAppendedToTheTextStorageIsLaidOutAndDrawn
+{
+    [self showFourLinesInWidth:300.0];
+
+    var line = [[CPAttributedString alloc] initWithString:@"\neight" attributes:@{CPFontAttributeName: [textView font]}],
+        size = CGSizeMakeCopy([textView frameSize]);
+
+    textView._dirtyRect = nil;
+    [[textView textStorage] appendAttributedString:line];
+
+    var lastRect = [self rectOfLineAtCharacterIndex:29],
+        newRect = [self rectOfLineAtCharacterIndex:35];
+
+    [self assert:50.0 equals:CGRectGetWidth(newRect)];
+    [self assert:CGRectGetMaxY(lastRect) equals:CGRectGetMinY(newRect)];
+    [self assertTrue:CGSizeEqualToSize(size, [textView frameSize])];
+    [self assertTrue:[textView needsDisplay] && CGRectContainsRect(textView._dirtyRect, newRect)];
+}
+
+- (void)testATextSetInTheTextStorageReplacesAllLines
+{
+    [self showFourLinesInWidth:300.0];
+
+    var text = [[CPAttributedString alloc] initWithString:@"eight\nnine" attributes:@{CPFontAttributeName: [textView font]}],
+        lineRange = CPMakeRange(0, 0);
+
+    [[textView textStorage] setAttributedString:text];
+    [[textView layoutManager] lineFragmentRectForGlyphAtIndex:6 effectiveRange:lineRange];
+
+    [self assert:@"{6, 4}" equals:CPStringFromRange(lineRange)];
+    [self assertTrue:CGRectIsEmpty([self rectOfLineAtCharacterIndex:20])];
+}
+
+/*
+    The larger font makes the last line twice as high as the others.
+*/
+- (void)testAttributesSetInTheTextStorageAreLaidOut
+{
+    [self showFourLinesInWidth:300.0];
+
+    var font = [CPFont fontWithName:@"CPTextViewTestLarge" size:20.0];
+
+    font._ascender = 16.0;
+    font._descender = -4.0;
+    font._lineHeight = 24.0;
+
+    [self assert:12.0 equals:CGRectGetHeight([self rectOfLineAtCharacterIndex:29])];
+    [[textView textStorage] setAttributes:@{CPFontAttributeName: font} range:CPMakeRange(29, 5)];
+
+    [self assert:24.0 equals:CGRectGetHeight([self rectOfLineAtCharacterIndex:29])];
+}
+
 // MARK: - Height
 
 /*

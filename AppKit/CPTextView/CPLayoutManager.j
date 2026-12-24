@@ -460,6 +460,13 @@ _oncontextmenuhandler = function () { return false; };
     [self invalidateDisplayForGlyphRange:actualRange];
     [self _validateLayoutAndGlyphs];
     [[self firstTextView] sizeToFit];
+
+    /*
+        2026-12-24: Problem: a line added through the text storage was laid out but not drawn, if the
+        text view kept its size and its selection. Cause: only the lines that stood there before the
+        change were marked for drawing. The lines that the change has made are now marked as well.
+    */
+    [self invalidateDisplayForGlyphRange:CPMakeRange(actualRange.location, MAX(0, [_textStorage length] - actualRange.location))];
 }
 
 - (CPRange)glyphRangeForBoundingRect:(CGRect)aRect inTextContainer:(CPTextContainer)container
