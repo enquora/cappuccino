@@ -321,24 +321,28 @@
     if ([self string] !== [aString string])
         return NO;
 
-    var myRange = CPMakeRange(),
-        comparisonRange = CPMakeRange(),
-        myAttributes = [self attributesAtIndex:0 effectiveRange:myRange],
-        comparisonAttributes = [aString attributesAtIndex:0 effectiveRange:comparisonRange],
+    /*
+        2026-12-24: Problem: two texts were equal although the attributes at
+        their ends differed, for example if only the last word of one was bold.
+        Cause: the comparison ended as soon as one of the two ranges reached
+        the end of the text, before the attributes there were compared.
+    */
+    var myRange = CPMakeRange(0, 0),
+        comparisonRange = CPMakeRange(0, 0),
+        location = 0,
         length = [self length];
 
-    do
+    while (location < length)
     {
-        if (CPIntersectionRange(myRange, comparisonRange).length > 0 &&
-            ![myAttributes isEqualToDictionary:comparisonAttributes])
-        {
+        var myAttributes = [self attributesAtIndex:location effectiveRange:myRange],
+            comparisonAttributes = [aString attributesAtIndex:location effectiveRange:comparisonRange];
+
+        if (![myAttributes isEqualToDictionary:comparisonAttributes])
             return NO;
-        }
-        else if (CPMaxRange(myRange) < CPMaxRange(comparisonRange))
-            myAttributes = [self attributesAtIndex:CPMaxRange(myRange) effectiveRange:myRange];
-        else
-            comparisonAttributes = [aString attributesAtIndex:CPMaxRange(comparisonRange) effectiveRange:comparisonRange];
-    } while (CPMaxRange(CPUnionRange(myRange, comparisonRange)) < length);
+
+        // Nothing changes in either string before the nearer end of the two ranges.
+        location = MAX(MIN(CPMaxRange(myRange), CPMaxRange(comparisonRange)), location + 1);
+    }
 
     return YES;
 }
@@ -346,7 +350,8 @@
 /*!
     Determine whether the given object is the same as the receiver. If the
     specified object is an attributed string then an attributed string compare
-    is performed.
+    is performed. The two may be of different classes, for example a
+    CPAttributedString and a CPMutableAttributedString.
     @param anObject an object to test for equality.
     @return a boolean indicating equality.
 */
@@ -355,7 +360,12 @@
     if (anObject === self)
         return YES;
 
-    if ([anObject isKindOfClass:[self class]])
+    /*
+        2026-12-24: Problem: whether a CPAttributedString and a CPTextStorage
+        with the same text were equal depended on which of them was asked.
+        Cause: the other object had to be of the receiver's own class.
+    */
+    if ([anObject isKindOfClass:[CPAttributedString class]])
         return [self isEqualToAttributedString:anObject];
 
     return NO;

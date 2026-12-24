@@ -255,6 +255,79 @@ var sharedObject = [CPObject new];
     [self assertTrue:[a isEqual:b]];
 }
 
+/*
+    Two texts with the same characters differ if the attributes of any character differ, wherever it
+    stands. The first text has three formats, the second has one.
+*/
+- (void)testADifferenceInTheAttributesIsFoundEverywhere
+{
+    var texts = [
+            [self stringWithParts:[@"ab", @"cd", @"ef"]],
+            [self stringWithParts:[@"abcdef"]]
+        ],
+        ranges = [CPMakeRange(0, 1), CPMakeRange(2, 2), CPMakeRange(4, 2), CPMakeRange(5, 1)],
+        changes = [
+            [@"another value", function(aString, aRange) { [aString addAttribute:@"format" value:@"Z" range:aRange]; }],
+            [@"one attribute more", function(aString, aRange) { [aString addAttribute:@"size" value:1 range:aRange]; }],
+            [@"no attributes", function(aString, aRange) { [aString setAttributes:nil range:aRange]; }]
+        ];
+
+    for (var i = 0; i < texts.length; i++)
+        for (var j = 0; j < ranges.length; j++)
+            for (var k = 0; k < changes.length; k++)
+            {
+                var text = texts[i],
+                    changedText = [[CPAttributedString alloc] initWithAttributedString:text],
+                    message = [self descriptionOfString:text] + ", " + changes[k][0] + " in " + CPStringFromRange(ranges[j]);
+
+                [self assertTrue:[text isEqualToAttributedString:changedText] message:message];
+
+                changes[k][1](changedText, ranges[j]);
+
+                [self assertFalse:[text isEqualToAttributedString:changedText] message:message];
+                [self assertFalse:[changedText isEqualToAttributedString:text] message:message];
+            }
+}
+
+/*
+    Neighboring parts can have the same attributes and still be stored apart. That is no difference.
+*/
+- (void)testTextsAreEqualHoweverTheirPartsAreDivided
+{
+    var text = [self stringWithParts:[@"abcdef"]],
+        dividedText = [self stringWithParts:[@"ab", @"cdef"]];
+
+    [dividedText addAttribute:@"format" value:@"A" range:CPMakeRange(2, 4)];
+
+    [self assert:@"abcdef A{0, 2} A{2, 4}" equals:[self descriptionOfString:dividedText]];
+    [self assertTrue:[text isEqualToAttributedString:dividedText]];
+    [self assertTrue:[dividedText isEqualToAttributedString:text]];
+}
+
+/*
+    An attributed string, a mutable one and one of a subclass are equal if their texts and attributes
+    are, whichever of them is asked.
+*/
+- (void)testIsEqualComparesStringsOfDifferentClasses
+{
+    var classes = [CPAttributedString, CPMutableAttributedString, _CPAttributedStringTestSubclass];
+
+    for (var i = 0; i < classes.length; i++)
+        for (var j = 0; j < classes.length; j++)
+        {
+            var string = [[classes[i] alloc] init],
+                otherString = [[classes[j] alloc] init],
+                message = CPStringFromClass(classes[i]) + " and " + CPStringFromClass(classes[j]);
+
+            [string setAttributedString:[self stringWithParts:[@"ab", @"cd"]]];
+            [otherString setAttributedString:string];
+            [self assertTrue:[string isEqual:otherString] message:message];
+
+            [otherString addAttribute:@"format" value:@"Z" range:CPMakeRange(2, 2)];
+            [self assertFalse:[string isEqual:otherString] message:message];
+        }
+}
+
 //Extracting a Substring
 //- (CPAttributedString)attributedSubstringFromRange:(CPRange)aRange
 - (void)testAttributedSubstringFromRange
