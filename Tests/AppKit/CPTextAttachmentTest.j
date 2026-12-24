@@ -140,6 +140,35 @@
     [self assert:1 equals:[textView _indexOfTextAttachment:attachment]];
 }
 
+/*
+    Text that is typed after an image takes the attributes of the image's character, as it does those of
+    any other character, but not the image.
+*/
+- (void)testTextTypedAfterAnImageDoesNotHoldTheImage
+{
+    var attachment = [self attachmentWithSize:CGSizeMake(20.0, 10.0)],
+        storage = [textView textStorage];
+
+    [textView setString:@""];
+    [textView insertText:[CPTextStorage attributedStringWithAttachment:attachment]];
+
+    // The insertion point takes the attributes of the character before it when it moves.
+    [textView setSelectedRange:CPMakeRange(0, 0)];
+    [textView setSelectedRange:CPMakeRange(1, 0)];
+    [textView insertText:@"a"];
+    [textView insertText:@"b"];
+
+    [self assert:_CPAttachmentCharacterAsString + @"ab" equals:[textView string]];
+    [self assert:attachment same:[storage attribute:CPAttachmentAttributeName atIndex:0 effectiveRange:nil]];
+    [self assert:[attachment _attachmentView] same:[storage attribute:_CPAttachmentView atIndex:0 effectiveRange:nil]];
+
+    for (var i = 1; i < 3; i++)
+    {
+        [self assertNull:[storage attribute:CPAttachmentAttributeName atIndex:i effectiveRange:nil]];
+        [self assertNull:[storage attribute:_CPAttachmentView atIndex:i effectiveRange:nil]];
+    }
+}
+
 - (void)testArchivedTextHasNoAttachmentViews
 {
     var attachment = [self attachmentWithSize:CGSizeMake(20.0, 10.0)],

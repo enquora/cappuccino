@@ -127,6 +127,41 @@ var descriptionOfStyles = function(aText)
 };
 
 /*
+    Returns a text in which every character is underlined and has an attachment. A star stands for the
+    attachment character.
+*/
+var textWithAttachments = function(aString)
+{
+    var attributes = @{CPAttachmentAttributeName:@"attachment", _CPAttachmentView:@"view", CPUnderlineStyleAttributeName:CPUnderlineStyleSingle};
+
+    return [[CPAttributedString alloc] initWithString:aString.replace(/\*/g, _CPAttachmentCharacterAsString) attributes:attributes];
+};
+
+/*
+    Returns a text and its attachments as "a*b -a-": "a" stands for a character with an attachment, and
+    "-" for one without. A character that is not underlined, or has only one of the two attributes of
+    an attachment, is shown as "?".
+*/
+var descriptionOfAttachments = function(aText)
+{
+    var letters = "";
+
+    for (var i = 0; i < [aText length]; i++)
+    {
+        var attributes = [aText attributesAtIndex:i effectiveRange:nil],
+            hasAttachment = [attributes containsKey:CPAttachmentAttributeName],
+            hasView = [attributes containsKey:_CPAttachmentView];
+
+        if (hasAttachment !== hasView || ![attributes containsKey:CPUnderlineStyleAttributeName])
+            letters += "?";
+        else
+            letters += hasAttachment ? "a" : "-";
+    }
+
+    return [aText string].split(_CPAttachmentCharacterAsString).join("*") + " " + letters;
+};
+
+/*
     Takes the place of a layout manager and of an observer, and keeps what a text storage tells them.
     The range to lay out again is kept only if it differs from the range of the change.
 */
@@ -205,6 +240,39 @@ var descriptionOfStyles = function(aText)
 {
     [_contents setAttributes:aDictionary range:aRange];
     [self edited:CPTextStorageEditedAttributes range:aRange changeInLength:0];
+}
+
+@end
+
+/*
+    Keeps the messages that fix one attribute, and does not fix it.
+*/
+@implementation _CPTextStorageTestFixingRecorder : CPMutableAttributedString
+{
+    CPArray _messages   @accessors(getter=messages);
+}
+
+- (id)init
+{
+    if (self = [super init])
+        _messages = [];
+
+    return self;
+}
+
+- (void)fixAttachmentAttributeInRange:(CPRange)aRange
+{
+    _messages.push("attachment " + CPStringFromRange(aRange));
+}
+
+- (void)fixFontAttributeInRange:(CPRange)aRange
+{
+    _messages.push("font " + CPStringFromRange(aRange));
+}
+
+- (void)fixParagraphStyleAttributeInRange:(CPRange)aRange
+{
+    _messages.push("paragraph style " + CPStringFromRange(aRange));
 }
 
 @end
@@ -528,6 +596,101 @@ var descriptionOfStyles = function(aText)
     }];
 
     [self assert:@"one two three" equals:[textStorage string]];
+}
+
+// MARK: - Attachments, fonts and the time of fixing
+
+/*
+    Only an attachment character keeps an attachment. The other attributes stay as they are.
+*/
+- (void)testOrdinaryCharactersInTheRangeLoseTheirAttachment
+{
+    var text = textWithAttachments(@"ab*cd*e");
+
+    [text fixAttachmentAttributeInRange:CPMakeRange(1, 4)];
+    [self assert:@"ab*cd*e a-a--aa" equals:descriptionOfAttachments(text)];
+
+    [self assertThrows:function() { [text fixAttachmentAttributeInRange:CPMakeRange(5, 3)]; }];
+    [self assert:@"ab*cd*e a-a--aa" equals:descriptionOfAttachments(text)];
+}
+
+/*
+    Text that takes the place of an attachment, or is added after it, receives its attributes. A text
+    storage removes the attachment from it.
+*/
+- (void)testATextStorageRemovesAttachmentsFromOrdinaryText
+{
+    var classes = [CPTextStorage, _CPTextStorageTestSubclass],
+        changes = [
+            [@"text added after an attachment",
+                function(aStorage) { [aStorage replaceCharactersInRange:CPMakeRange(1, 0) withString:@"ab"]; },
+                @"*ab a--"],
+            [@"an attachment replaced by text",
+                function(aStorage) { [aStorage replaceCharactersInRange:CPMakeRange(0, 1) withString:@"ab"]; },
+                @"ab --"],
+            [@"text added after the attachment was deleted",
+                function(aStorage)
+                {
+                    [aStorage deleteCharactersInRange:CPMakeRange(0, 1)];
+                    [aStorage replaceCharactersInRange:CPMakeRange(0, 0) withString:@"ab"];
+                },
+                @"ab --"],
+            [@"a new text with an attachment on every character",
+                function(aStorage) { [aStorage setAttributedString:textWithAttachments(@"a*b")]; },
+                @"a*b -a-"]
+        ];
+
+    for (var i = 0; i < changes.length; i++)
+    {
+        for (var j = 0; j < classes.length; j++)
+        {
+            var storage = [[classes[j] alloc] init];
+
+            [storage setAttributedString:textWithAttachments(@"*")];
+            changes[i][1](storage);
+
+            [self assert:changes[i][2] equals:descriptionOfAttachments(storage) message:CPStringFromClass(classes[j]) + ", " + changes[i][0]];
+        }
+    }
+}
+
+/*
+    A subclass can change how one attribute is fixed, because each has a method of its own.
+*/
+- (void)testFixingTheAttributesFixesEachOfThem
+{
+    var text = [[_CPTextStorageTestFixingRecorder alloc] init];
+
+    [text replaceCharactersInRange:CPMakeRange(0, 0) withString:@"one"];
+    [text fixAttributesInRange:CPMakeRange(1, 2)];
+
+    [self assert:@"attachment {1, 2}; font {1, 2}; paragraph style {1, 2}" equals:[text messages].join("; ")];
+}
+
+/*
+    The browser chooses another font for a character that the font does not have. The attribute stays.
+*/
+- (void)testFixingTheFontLeavesTheAttributeAsItIs
+{
+    var font = [CPFont systemFontOfSize:12.0],
+        text = [[CPAttributedString alloc] initWithString:@"one \u6f22" attributes:@{CPFontAttributeName:font}];
+
+    [text fixFontAttributeInRange:CPMakeRange(0, 5)];
+    [self assert:font same:[text attribute:CPFontAttributeName atIndex:4 effectiveRange:nil]];
+
+    [self assertThrows:function() { [text fixFontAttributeInRange:CPMakeRange(4, 2)]; }];
+}
+
+/*
+    A text storage fixes its attributes with each change, not when they are read. A subclass may still
+    ask for it before it returns attributes, as subclasses do in AppKit.
+*/
+- (void)testATextStorageFixesItsAttributesAtOnce
+{
+    [self assert:NO same:[textStorage fixesAttributesLazily]];
+
+    [textStorage ensureAttributesAreFixedInRange:CPMakeRange(0, 13)];
+    [self assert:@"" equals:[self reports] message:@"nothing has changed"];
 }
 
 // MARK: - Subclasses

@@ -135,4 +135,22 @@
     [self assert:36.0 equals:[[parsed attribute:CPParagraphStyleAttributeName atIndex:0 effectiveRange:nil] headIndent]];
 }
 
+// MARK: Tables
+
+/*
+    The table has a header and two rows. It is written once, and the text after it is written as text.
+*/
+- (void)testTextDirectlyAfterATableIsWritten
+{
+    var table = [[_CPTableTextAttachment alloc] initWithHeaders:[@"Name", @"Value"] rows:[[@"one", @"1"], [@"two", @"2"]] width:300.0],
+        text = [CPTextStorage attributedStringWithAttachment:table];
+
+    [text replaceCharactersInRange:CPMakeRange(1, 0) withString:@"after"];
+
+    var rtf = [_CPRTFProducer produceRTF:text documentAttributes:@{}];
+
+    [self assertTrue:rtf.indexOf("after") !== -1 message:@"the text after the table is written"];
+    [self assert:3 equals:rtf.split("\\trowd").length - 1 message:@"the table is written once"];
+}
+
 @end

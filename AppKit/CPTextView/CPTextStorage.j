@@ -235,6 +235,24 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
 }
 
 /*!
+    Returns NO: a text storage fixes its attributes with each change, or when a group of changes ends, and
+    does not wait until they are read.
+*/
+- (BOOL)fixesAttributesLazily
+{
+    return NO;
+}
+
+/*!
+    Does nothing, because a text storage does not wait until its attributes are read, see
+    \c -fixesAttributesLazily. In AppKit a subclass that does wait sends this message before it returns
+    attributes. Such a subclass can send it here as well.
+*/
+- (void)ensureAttributesAreFixedInRange:(CPRange)aRange
+{
+}
+
+/*!
     Completes a change or a group of changes. The delegate is told first, then the attributes are
     fixed, then the delegate is told again, and last the layout managers are told.
     \c -edited:range:changeInLength: and \c -endEditing send this message.
@@ -458,14 +476,79 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
 @implementation CPAttributedString (CPAttributeFixing)
 
 /*!
-    Fixes the attributes in \c aRange that contradict each other after a change: every paragraph gets one
-    paragraph style, see \c -fixParagraphStyleAttributeInRange:.
-    @param aRange the range of the characters that have changed. The whole paragraphs around it are fixed.
+    Fixes the attributes in \c aRange that contradict each other after a change. Ordinary characters lose
+    their attachment, and every paragraph gets one paragraph style. Each attribute has a method of its
+    own: \c -fixAttachmentAttributeInRange:, \c -fixFontAttributeInRange: and
+    \c -fixParagraphStyleAttributeInRange:.
+    @param aRange the range of the characters that have changed. The paragraph styles are fixed in the
+    whole paragraphs around it.
     @exception CPRangeException if the range lies outside the receiver's bounds.
 */
 - (void)fixAttributesInRange:(CPRange)aRange
 {
+    [self fixAttachmentAttributeInRange:aRange];
+    [self fixFontAttributeInRange:aRange];
     [self fixParagraphStyleAttributeInRange:aRange];
+}
+
+/*!
+    Removes the attachment from every character in \c aRange that is not an attachment character.
+    @param aRange a range of characters
+    @exception CPRangeException if the range lies outside the receiver's bounds.
+*/
+- (void)fixAttachmentAttributeInRange:(CPRange)aRange
+{
+    /*
+        2026-12-24: Problem: text that was typed directly after a table was missing when it was copied as
+        RTF. Cause: new text takes the attributes of the character before it. The attachment was one of
+        them and stayed on the text, so the table was written in place of the text.
+    */
+    raiseUnlessRangeIsInText(self, aRange);
+
+    var string = [self string],
+        location = aRange.location,
+        end = CPMaxRange(aRange);
+
+    while (location < end)
+    {
+        var effectiveRange = CPMakeRange(location, 0),
+            attributes = [self attributesAtIndex:location effectiveRange:effectiveRange],
+            runEnd = MIN(MAX(CPMaxRange(effectiveRange), location + 1), end);
+
+        if ([attributes containsKey:CPAttachmentAttributeName] || [attributes containsKey:_CPAttachmentView])
+        {
+            // The pieces are the ordinary text between the attachment characters of this run.
+            var pieces = string.substring(location, runEnd).split(_CPAttachmentCharacterAsString),
+                pieceStart = location;
+
+            for (var i = 0; i < pieces.length; i++)
+            {
+                var pieceRange = CPMakeRange(pieceStart, pieces[i].length);
+
+                if (pieceRange.length)
+                {
+                    [self removeAttribute:CPAttachmentAttributeName range:pieceRange];
+                    [self removeAttribute:_CPAttachmentView range:pieceRange];
+                }
+
+                pieceStart = CPMaxRange(pieceRange) + 1;
+            }
+        }
+
+        location = runEnd;
+    }
+}
+
+/*!
+    Leaves the fonts in \c aRange as they are. In AppKit a character that its font does not have receives
+    a font that has it. A browser chooses such a font itself when it draws the character, and does not
+    tell a page which one. A subclass can override this method.
+    @param aRange a range of characters
+    @exception CPRangeException if the range lies outside the receiver's bounds.
+*/
+- (void)fixFontAttributeInRange:(CPRange)aRange
+{
+    raiseUnlessRangeIsInText(self, aRange);
 }
 
 /*!
@@ -477,11 +560,10 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
 */
 - (void)fixParagraphStyleAttributeInRange:(CPRange)aRange
 {
+    raiseUnlessRangeIsInText(self, aRange);
+
     var location = aRange.location,
         end = CPMaxRange(aRange);
-
-    if (location < 0 || end > [self length])
-        [CPException raise:CPRangeException reason:"tried to fix the paragraph styles of an invalid range: " + CPStringFromRange(aRange)];
 
     do
     {
@@ -509,3 +591,13 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
 }
 
 @end
+
+
+/*
+    Raises an exception if aRange reaches outside aText.
+*/
+var raiseUnlessRangeIsInText = function(/*CPAttributedString*/aText, /*CPRange*/aRange)
+{
+    if (aRange.location < 0 || CPMaxRange(aRange) > [aText length])
+        [CPException raise:CPRangeException reason:"tried to fix the attributes of an invalid range: " + CPStringFromRange(aRange)];
+};
