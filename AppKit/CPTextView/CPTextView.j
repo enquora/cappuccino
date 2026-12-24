@@ -4554,16 +4554,21 @@ var CPTextViewTextListStyles = {
 }
 
 /* @ignore
-    Delete at the start of a list item's text returns a nested item to the enclosing list, or
-    removes the item from its list, with its marker. Returns \c NO if the insertion point is
-    not at the start of a list item's text.
+    Delete at the start of a list item's text, or anywhere before it in the item, returns a nested
+    item to the enclosing list, or removes the item from its list, with its marker. Returns \c NO
+    if the insertion point is not in a list item, or is after the start of its text.
+
+    2026-12-23: Problem: Delete before a marker joined the item to the line above, with the marker
+    left between them. Inside a marker, it deleted one character of the marker. Cause: only the
+    start of the text counted as the start of the item. In canonical AppKit, Delete removes the
+    whole marker from all of these places, and the lines stay apart.
 */
 - (BOOL)_deleteBackwardInTextList
 {
     var paragraphRange = [self _textListItemRangeAtIndex:_selectionRange.location],
         markerRange = paragraphRange ? [self _textListMarkerRangeInParagraphRange:paragraphRange] : nil;
 
-    if (_selectionRange.length || !markerRange || markerRange.location === CPNotFound || _selectionRange.location !== CPMaxRange(markerRange))
+    if (_selectionRange.length || !markerRange || markerRange.location === CPNotFound || _selectionRange.location > CPMaxRange(markerRange))
         return NO;
 
     [self _outdentTextListItemAtIndex:_selectionRange.location];

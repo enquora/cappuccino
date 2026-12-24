@@ -341,6 +341,35 @@
     [self assert:@"ab/>1.>one/>2.>two/cd {8, 1}" equals:[self state] message:@"the delegate refused"];
 }
 
+// MARK: Backspace in a List
+
+/*
+    Before the marker and inside it, Backspace does the same as at the start of the item's text:
+    the marker goes, and the line stays a line of its own.
+*/
+- (void)testBackspaceUpToTheStartOfAnItemsTextRemovesItsMarker
+{
+    var deleteBackward = @selector(deleteBackward:);
+
+    for (var location = 3; location <= 7; location++)
+        [self assert:@"ab/one/>1.>two/cd {3, 0}" equals:[self stateAfter:deleteBackward withSelection:CPMakeRange(location, 0)] message:@"at " + location];
+
+    for (var location = 11; location <= 15; location++)
+        [self assert:@"ab/>1.>one/two/cd {11, 0}" equals:[self stateAfter:deleteBackward withSelection:CPMakeRange(location, 0)] message:@"at " + location];
+}
+
+- (void)testBackspaceBeforeANestedMarkerReturnsTheItemToTheEnclosingList
+{
+    [self assert:@"ab/>1.>one/>1.>two/cd {15, 0}" equals:[self stateAfter:@selector(insertTab:) withSelection:CPMakeRange(15, 0)]];
+    [self assert:2 equals:[self numberOfListsAtIndex:15]];
+
+    [textView setSelectedRange:CPMakeRange(11, 0)];
+    [textView deleteBackward:nil];
+
+    [self assert:@"ab/>1.>one/>2.>two/cd {15, 0}" equals:[self state]];
+    [self assert:1 equals:[self numberOfListsAtIndex:15]];
+}
+
 // MARK: Undo in a List
 
 /*
@@ -388,6 +417,7 @@
     // The first item leaves the list, or goes, and the second becomes the first.
     [self assertUndoAndRedoOf:@selector(deleteBackward:) withSelection:CPMakeRange(7, 0)];
     [self assertUndoAndRedoOf:@selector(deleteBackward:) withSelection:CPMakeRange(3, 8)];
+    [self assertUndoAndRedoOf:@selector(deleteBackward:) withSelection:CPMakeRange(11, 0)];
 
     // The second item becomes an item of a nested list, and returns.
     [self assertUndoAndRedoOf:@selector(insertTab:) withSelection:CPMakeRange(15, 0)];
