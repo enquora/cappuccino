@@ -1637,8 +1637,12 @@ Sets the selection to a range of characters in response to user action.
 
     [self setSelectionGranularity:granularities[[event clickCount]]];
 
-    // dragging the selection
-    if (!extendsSelection && [self selectionGranularity] == CPSelectByCharacter && CPLocationInRange(pressedLocation, _selectionRange))
+    /*
+        Dragging the selection. A press below the last line is not on selected text, even if text that is
+        not laid out is selected.
+    */
+    if (!extendsSelection && [self selectionGranularity] == CPSelectByCharacter && CPLocationInRange(pressedLocation, _selectionRange) &&
+        pressedLocation < [_layoutManager firstUnlaidCharacterIndex])
     {
         var visibleRange = [_layoutManager glyphRangeForBoundingRect:[self exposedRect] inTextContainer:_textContainer],
             firstFragment = [_layoutManager _firstLineFragmentForLineFromLocation:_selectionRange.location],
@@ -1778,7 +1782,7 @@ Sets the selection to a range of characters in response to user action.
     [self setSelectedRange:[self selectedRange] affinity:0 stillSelecting:NO];
     _mouseDownOldSelection = nil;
 
-    var point = [_layoutManager locationForGlyphAtIndex:[self selectedRange].location];
+    var point = [_layoutManager locationForGlyphAtIndex:[self _indexOfLaidOutCharacterAtLocation:[self selectedRange].location]];
     _stickyXLocation = point.x;
 
     if (_scrollingTimer)
@@ -1789,15 +1793,51 @@ Sets the selection to a range of characters in response to user action.
 }
 
 /* @ignore
+    Returns the index of the character whose position on screen stands for aLocation. That is the character
+    at aLocation. At the end of the text, and anywhere in text that is not laid out, it is the last character
+    that is laid out, and the insertion point stands after it.
+
+    2026-12-24: Problem: in text after the maximum number of lines of the text container, the insertion point
+    stood in the upper left corner of the text view, and the last line was not scrolled into view. Down went
+    to the end of the whole text, and Up did nothing. Cause: a character that is not laid out has an empty
+    rectangle at the origin, which was used as its position.
+*/
+- (int)_indexOfLaidOutCharacterAtLocation:(int)aLocation
+{
+    return MAX(0, MIN(aLocation, [_layoutManager firstUnlaidCharacterIndex] - 1));
+}
+
+/* @ignore
+    Returns YES if aLocation is on the empty line after a final line break. This line has no characters. It
+    does not exist if the last text container already has its maximum number of lines.
+*/
+- (BOOL)_isOnEmptyLastLineAtLocation:(int)aLocation
+{
+    var length = [_layoutManager numberOfCharacters];
+
+    if (!length || aLocation < length || !_isNewlineCharacter([[_textStorage string] characterAtIndex:length - 1]))
+        return NO;
+
+    var lastContainer = [[_layoutManager textContainers] lastObject],
+        maximumNumberOfLines = [lastContainer maximumNumberOfLines];
+
+    return !maximumNumberOfLines || [_layoutManager _numberOfLinesInTextContainer:lastContainer] < maximumNumberOfLines;
+}
+
+/* @ignore
     Returns the location on the line below aLocation that is nearest to _stickyXLocation, or the
-    end of the text if there is no line below.
+    end of the text that is laid out if there is no line below.
 */
 - (int)_locationBelowLocation:(int)aLocation
 {
+    var textEnd = [_layoutManager firstUnlaidCharacterIndex];
+
+    if (aLocation >= textEnd)
+        return aLocation;
+
     var fraction = [],
-        nglyphs = [_layoutManager numberOfCharacters],
         rectSource = [_layoutManager boundingRectForGlyphRange:CPMakeRange(aLocation, 1) inTextContainer:_textContainer],
-        rectEnd = nglyphs ? [_layoutManager boundingRectForGlyphRange:CPMakeRange(nglyphs - 1, 1) inTextContainer:_textContainer] : rectSource,
+        rectEnd = [_layoutManager boundingRectForGlyphRange:CPMakeRange(textEnd - 1, 1) inTextContainer:_textContainer],
         point = rectSource.origin;
 
     if (_stickyXLocation)
@@ -1806,7 +1846,7 @@ Sets the selection to a range of characters in response to user action.
     // <!> FIXME: find a better way for getting the coordinates of the next line
     point.y += 2 + rectSource.size.height;
 
-    var dindex = point.y >= CGRectGetMaxY(rectEnd) ? nglyphs : [_layoutManager glyphIndexForPoint:point inTextContainer:_textContainer fractionOfDistanceThroughGlyph:fraction];
+    var dindex = point.y >= CGRectGetMaxY(rectEnd) ? textEnd : [_layoutManager glyphIndexForPoint:point inTextContainer:_textContainer fractionOfDistanceThroughGlyph:fraction];
 
     if (fraction[0] > 0.5)
         dindex++;
@@ -1835,7 +1875,7 @@ Sets the selection to a range of characters in response to user action.
     var fixedEnd = [self _fixedSelectionEndForDirection:1],
         movingEnd = [self _movingSelectionEndForDirection:1];
 
-    _stickyXLocation = [_layoutManager locationForGlyphAtIndex:movingEnd].x;
+    _stickyXLocation = [_layoutManager locationForGlyphAtIndex:[self _indexOfLaidOutCharacterAtLocation:movingEnd]].x;
 
     var location = [self _locationBelowLocation:movingEnd];
 
@@ -1854,9 +1894,9 @@ Sets the selection to a range of characters in response to user action.
     if (dindex < 1)
         return CPNotFound;
 
-    var rectSource = [_layoutManager boundingRectForGlyphRange:CPMakeRange(dindex, 1) inTextContainer:_textContainer];
+    var rectSource = [_layoutManager boundingRectForGlyphRange:CPMakeRange([self _indexOfLaidOutCharacterAtLocation:dindex], 1) inTextContainer:_textContainer];
 
-    if (!(dindex === [_layoutManager numberOfCharacters] && _isNewlineCharacter([[_textStorage string] characterAtIndex:dindex - 1])))
+    if (![self _isOnEmptyLastLineAtLocation:dindex])
         dindex = [_layoutManager glyphIndexForPoint:CGPointMake(0, rectSource.origin.y + 1) inTextContainer:_textContainer fractionOfDistanceThroughGlyph:nil];
 
     if (dindex < 1)
@@ -1896,7 +1936,7 @@ Sets the selection to a range of characters in response to user action.
     var fixedEnd = [self _fixedSelectionEndForDirection:-1],
         movingEnd = [self _movingSelectionEndForDirection:-1];
 
-    _stickyXLocation = [_layoutManager locationForGlyphAtIndex:movingEnd].x;
+    _stickyXLocation = [_layoutManager locationForGlyphAtIndex:[self _indexOfLaidOutCharacterAtLocation:movingEnd]].x;
 
     var location = [self _locationAboveLocation:movingEnd];
 
@@ -1916,7 +1956,7 @@ Sets the selection to a range of characters in response to user action.
 
     [self setSelectedRange:aSel];
 
-    var point = [_layoutManager locationForGlyphAtIndex:aSel.location];
+    var point = [_layoutManager locationForGlyphAtIndex:[self _indexOfLaidOutCharacterAtLocation:aSel.location]];
 
     _stickyXLocation = point.x;
 }
@@ -1972,30 +2012,31 @@ Sets the selection to a range of characters in response to user action.
 }
 
 /* @ignore
-    Returns the start of the line at aLocation.
+    Returns the start of the line at aLocation. In text that is not laid out, that is the start of the last
+    line, where the insertion point is shown.
 */
 - (int)_startOfLineAtLocation:(int)aLocation
 {
-    var length = [_layoutManager numberOfCharacters];
+    if ([self _isOnEmptyLastLineAtLocation:aLocation])
+        return [_layoutManager numberOfCharacters];
 
-    // The empty line after a final line break has no characters, and so no line fragment.
-    if (aLocation >= length && (!length || _isNewlineCharacter([[_textStorage string] characterAtIndex:length - 1])))
-        return length;
-
-    var fragment = [_layoutManager _firstLineFragmentForLineFromLocation:MIN(aLocation, length - 1)];
+    var fragment = [_layoutManager _firstLineFragmentForLineFromLocation:[self _indexOfLaidOutCharacterAtLocation:aLocation]];
 
     return fragment ? fragment._range.location : aLocation;
 }
 
 /* @ignore
-    Returns the end of the line at aLocation, before its line break if it has one.
+    Returns the end of the line at aLocation, before its line break if it has one. In text that is not laid
+    out, that is aLocation.
+
+    2026-12-24: Problem: in text after the maximum number of lines, the command that deletes to the end of the
+    line deleted the text before the insertion point. Cause: the end of the last line was returned, which is
+    before aLocation.
 */
 - (int)_endOfLineAtLocation:(int)aLocation
 {
-    var length = [_layoutManager numberOfCharacters];
-
-    if (aLocation >= length)
-        return length;
+    if (aLocation >= [_layoutManager firstUnlaidCharacterIndex])
+        return MIN(aLocation, [_layoutManager numberOfCharacters]);
 
     var fragment = [_layoutManager _lastLineFragmentForLineFromLocation:aLocation],
         end = fragment ? CPMaxRange(fragment._range) : aLocation;
@@ -3255,20 +3296,23 @@ Sets the selection to a range of characters in response to user action.
 
 - (void)scrollRangeToVisible:(CPRange)aRange
 {
-    var rect;
+    var rect,
+        textEnd = [_layoutManager firstUnlaidCharacterIndex];
 
-    if (CPEmptyRange(aRange))
+    // Text that is not laid out has no place of its own. The end of the last line is shown for it.
+    if (CPEmptyRange(aRange) || aRange.location >= textEnd)
     {
-        if (aRange.location >= [_layoutManager numberOfCharacters])
-        {
-            rect = CGRectCreateCopy([_layoutManager extraLineFragmentRect]);
-            rect.size.width = 1.0;
-        }
+        if (aRange.location >= [_layoutManager numberOfCharacters] && [_layoutManager extraLineFragmentTextContainer])
+            rect = [_layoutManager extraLineFragmentRect];
         else
         {
-            rect = CGRectCreateCopy([_layoutManager boundingRectForGlyphRange:CPMakeRange(aRange.location, 1) inTextContainer:_textContainer]);
-            rect.size.width = 1.0;
+            rect = [_layoutManager boundingRectForGlyphRange:CPMakeRange([self _indexOfLaidOutCharacterAtLocation:aRange.location], 1) inTextContainer:_textContainer];
+
+            if (aRange.location >= textEnd)
+                rect.origin.x = CGRectGetMaxX(rect);
         }
+
+        rect.size.width = 1.0;
     }
     else
     {
@@ -3422,12 +3466,11 @@ Sets the selection to a range of characters in response to user action.
     }
 
     // cursor is at a newline character -> jump to next line
-    if (_selectionRange.location == numberOfGlyphs && _isNewlineCharacter([[_textStorage string] characterAtIndex:_selectionRange.location - 1]))
+    if ([self _isOnEmptyLastLineAtLocation:_selectionRange.location])
         return CGRectCreateCopy([_layoutManager extraLineFragmentRect]);
 
-    var caretRect = [_layoutManager boundingRectForGlyphRange:CPMakeRange(_selectionRange.location, 1) inTextContainer:_textContainer];
-
-    var loc = (_selectionRange.location == numberOfGlyphs) ? _selectionRange.location - 1 : _selectionRange.location,
+    var loc = [self _indexOfLaidOutCharacterAtLocation:_selectionRange.location],
+        caretRect = [_layoutManager boundingRectForGlyphRange:CPMakeRange(loc, 1) inTextContainer:_textContainer],
         caretOffset = [_layoutManager _characterOffsetAtLocation:loc],
         font = [_textStorage attribute:CPFontAttributeName atIndex:loc effectiveRange:nil] || [self font];
 
@@ -3439,7 +3482,8 @@ Sets the selection to a range of characters in response to user action.
     // Set the caret height to match the size of the active font
     caretRect.size.height = [font size];
 
-    if (_selectionRange.location == numberOfGlyphs)
+    // After the last character that is laid out, the insertion point stands at the right side of that character.
+    if (_selectionRange.location >= [_layoutManager firstUnlaidCharacterIndex])
         caretRect.origin.x += caretRect.size.width;
 
     caretRect.origin.x += _textContainerOrigin.x;
@@ -5439,6 +5483,8 @@ var CPTextViewAllowsUndoKey = @"CPTextViewAllowsUndoKey",
 {
     if (self = [super init])
     {
+        _textView = aView;
+
         if (CPDOMAvailable)
         {
             var style;
@@ -5455,7 +5501,6 @@ var CPTextViewAllowsUndoKey = @"CPTextViewAllowsUndoKey",
                 style.backgroundColor = "black";
                 _caretDOM.style.width = "1px";
                 _caretDOM.style.zIndex = 10001;
-                _textView = aView;
                 _textView._DOMElement.appendChild(_caretDOM);
             }
         }
@@ -5514,9 +5559,11 @@ var CPTextViewAllowsUndoKey = @"CPTextViewAllowsUndoKey",
 
 - (void)_drawCaretAtLocation:(int)aLoc
 {
-    var rect = [_textView._layoutManager boundingRectForGlyphRange:CPMakeRange(aLoc, 1) inTextContainer:_textView._textContainer];
+    var layoutManager = _textView._layoutManager,
+        index = [_textView _indexOfLaidOutCharacterAtLocation:aLoc],
+        rect = [layoutManager boundingRectForGlyphRange:CPMakeRange(index, 1) inTextContainer:_textView._textContainer];
 
-    if (aLoc >= [_textView._layoutManager numberOfCharacters])
+    if (aLoc >= [layoutManager firstUnlaidCharacterIndex])
         rect.origin.x = CGRectGetMaxX(rect);
 
     [self setRect:rect];

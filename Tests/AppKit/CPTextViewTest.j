@@ -1858,6 +1858,153 @@
     [self assert:660.0 + 2.0 * [textView textContainerInset].height equals:[textView frameSize].height];
 }
 
+// MARK: - Text that is not laid out
+
+/*
+    Shows the first two of the four lines. The empty line and "seven", which are characters 28 to 33,
+    are not laid out.
+*/
+- (void)showTwoOfFourLines
+{
+    [self showFourLinesInWidth:300.0];
+    [[textView textContainer] setMaximumNumberOfLines:2];
+}
+
+/*
+    Returns the rectangle of the insertion point at a character.
+*/
+- (CPString)insertionPointAtCharacter:(int)aCharacter
+{
+    [textView setSelectedRange:CPMakeRange(aCharacter, 0)];
+
+    return CPStringFromRect([textView _getCaretRect]);
+}
+
+/*
+    Returns the rectangle of the insertion point that shows where dragged text would be dropped.
+*/
+- (CPString)insertionPointWhenDraggingToCharacter:(int)aCharacter
+{
+    var draggingInfo = [[_CPTextViewTestDraggingInfo alloc] init];
+
+    [draggingInfo setDraggingLocation:[self windowPointOfCharacter:aCharacter]];
+    [textView draggingUpdated:draggingInfo];
+
+    return CPStringFromRect(textView._caret._rect);
+}
+
+- (void)testTheInsertionPointStandsAfterTheLastLineInTextThatIsNotLaidOut
+{
+    [self showTwoOfFourLines];
+
+    var endOfTheLastLine = [self insertionPointAtCharacter:27];
+
+    [self assert:endOfTheLastLine equals:[self insertionPointAtCharacter:28]];
+    [self assert:endOfTheLastLine equals:[self insertionPointAtCharacter:33]];
+    [self assert:endOfTheLastLine equals:[self insertionPointAtCharacter:34]];
+
+    [textView setSelectedRange:CPMakeRange(0, 0)];
+
+    // Character 29 would be on the fourth line, below the lines that are laid out.
+    [self assert:[self insertionPointWhenDraggingToCharacter:27] equals:[self insertionPointWhenDraggingToCharacter:29]];
+}
+
+/*
+    The part in view is one line high and first shows the first line.
+*/
+- (void)testScrollingToTextThatIsNotLaidOutShowsTheLastLine
+{
+    [self showTwoOfFourLines];
+
+    var clipView = [[CPClipView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 12.0)],
+        ranges = [CPMakeRange(27, 0), CPMakeRange(28, 0), CPMakeRange(33, 0), CPMakeRange(34, 0), CPMakeRange(29, 3)];
+
+    [clipView setDocumentView:textView];
+    [[theWindow contentView] addSubview:clipView];
+
+    for (var i = 0; i < ranges.length; i++)
+    {
+        [clipView setBoundsOrigin:CGPointMake(0.0, 0.0)];
+        [textView scrollRangeToVisible:ranges[i]];
+
+        [self assert:12.0 equals:[clipView bounds].origin.y message:CPStringFromRange(ranges[i])];
+    }
+}
+
+/*
+    Down stops at the end of the text that is laid out, and never goes back. Up goes to the line above the
+    last one, because the insertion point stands in the last one.
+*/
+- (void)testUpAndDownInTextThatIsNotLaidOut
+{
+    var left = @selector(moveLeft:),
+        right = @selector(moveRight:),
+        up = @selector(moveUp:),
+        down = @selector(moveDown:);
+
+    [self showTwoOfFourLines];
+
+    [self assert:[@"{2, 0}", @"{16, 0}", @"{28, 0}", @"{28, 0}", @"{2, 0}"]
+          equals:[self selectionsFrom:CPMakeRange(1, 0) afterCommands:[right, down, down, down, up]]];
+    [self assert:[@"{32, 0}", @"{32, 0}", @"{13, 0}"] equals:[self selectionsFrom:CPMakeRange(33, 0) afterCommands:[left, down, up]]];
+
+    [self assert:[@"{16, 12}"] equals:[self selectionsFrom:CPMakeRange(16, 0) afterCommands:[@selector(moveDownAndModifySelection:)]]];
+    [self assert:[@"{13, 20}"] equals:[self selectionsFrom:CPMakeRange(33, 0) afterCommands:[@selector(moveUpAndModifySelection:)]]];
+}
+
+- (void)testTheEndsOfTheLineInTextThatIsNotLaidOut
+{
+    var toLeftEnd = @selector(moveToLeftEndOfLine:),
+        toRightEnd = @selector(moveToRightEndOfLine:);
+
+    [self showTwoOfFourLines];
+
+    [self assert:[@"{30, 0}", @"{14, 0}", @"{27, 0}"] equals:[self selectionsFrom:CPMakeRange(30, 0) afterCommands:[toRightEnd, toLeftEnd, toRightEnd]]];
+
+    // At the end of a line, the command deletes the next character.
+    [self assert:@"one two three/four five six//sven {30, 0}" equals:[self textAfter:@selector(deleteToEndOfLine:) withSelection:CPMakeRange(30, 0)]];
+    [self assert:@"one two three/even {14, 0}" equals:[self textAfter:@selector(deleteToBeginningOfLine:) withSelection:CPMakeRange(30, 0)]];
+
+    // Only "one two " is laid out. There is no next line on which the end of this line could be shown.
+    [self showFourLinesInWidth:125.0];
+    [[textView textContainer] setMaximumNumberOfLines:1];
+
+    [self assert:[@"{8, 0}", @"{0, 0}"] equals:[self selectionsFrom:CPMakeRange(2, 0) afterCommands:[toRightEnd, toLeftEnd]]];
+}
+
+/*
+    The text ends with a line break, and both of its lines are laid out. The empty line after the line break
+    would be the third.
+*/
+- (void)testALineBreakAfterTheMaximumNumberOfLinesStartsNoLine
+{
+    [self showTwoOfFourLines];
+    [textView setString:@"one two\nthree four\n"];
+
+    [self assert:[self insertionPointAtCharacter:18] equals:[self insertionPointAtCharacter:19]];
+
+    [textView moveUpAndModifySelection:nil];
+    [self assert:@"{7, 12}" equals:CPStringFromRange([textView selectedRange])];
+
+    [textView setSelectedRange:CPMakeRange(19, 0)];
+    [textView moveToLeftEndOfLine:nil];
+    [self assert:@"{8, 0}" equals:CPStringFromRange([textView selectedRange])];
+}
+
+/*
+    No selected text is under the pointer below the last line, so a press there starts no drag, but selects.
+*/
+- (void)testAPressBelowTheLastLineStartsNoDragOfTextThatIsNotLaidOut
+{
+    [self showTwoOfFourLines];
+
+    [textView setSelectedRange:CPMakeRange(28, 6)];
+    [self assert:@"{28, 0}" equals:[self selectionAfterPressingAt:[29] modifierFlags:0]];
+
+    [textView setSelectedRange:CPMakeRange(0, 34)];
+    [self assert:@"{28, 0}" equals:[self selectionAfterPressingAt:[29] modifierFlags:0]];
+}
+
 @end
 
 @implementation CPTextViewTest (CPTextViewTestDelegate)
