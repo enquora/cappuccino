@@ -62,4 +62,25 @@
     [self assert:0 equals:[CPEvent modifierFlags] message:@"shift key released"];
 }
 
+- (CPEvent)keyEventWithCharacters:(CPString)someCharacters modifierFlags:(unsigned)someFlags
+{
+    return [CPEvent keyEventWithType:CPKeyDown location:CGPointMakeZero() modifierFlags:someFlags timestamp:0 windowNumber:0 context:nil characters:someCharacters charactersIgnoringModifiers:someCharacters isARepeat:NO keyCode:0 isActionKey:NO];
+}
+
+/*
+    A text view interprets such a key as a command, and leaves every other key to the browser as
+    text. A function key has a character, but the character is no text.
+*/
+- (void)testAKeyThatStandsForNoTextIsAnActionOrCommand
+{
+    var keys = [@"", CPF5FunctionKey, CPF6FunctionKey, CPModeSwitchFunctionKey, CPEscapeFunctionKey, CPDeleteCharacter];
+
+    for (var i = 0; i < keys.length; i++)
+        [self assertTrue:[[self keyEventWithCharacters:keys[i] modifierFlags:0] _isActionOrCommandEvent] message:@"key " + i];
+
+    [self assertTrue:[[self keyEventWithCharacters:@"a" modifierFlags:CPCommandKeyMask] _isActionOrCommandEvent]];
+    [self assertFalse:[[self keyEventWithCharacters:@"a" modifierFlags:0] _isActionOrCommandEvent]];
+    [self assertFalse:[[self keyEventWithCharacters:@"é" modifierFlags:0] _isActionOrCommandEvent]];
+}
+
 @end

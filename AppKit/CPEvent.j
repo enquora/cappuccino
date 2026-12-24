@@ -39,6 +39,7 @@
 @global CPNewlineCharacter
 @global CPCarriageReturnCharacter
 @global CPEnterCharacter
+@global CPDeleteCharacter
 @global document
 
 @typedef DOMEvent
@@ -609,6 +610,29 @@ var _CPEventPeriodicEventPeriod         = 0,
     return !firstResponderIsText;
 }
 
+/*
+    Returns YES if the key stands for text. A dead key or a media key has no characters, and the
+    character of a function key or a control character names a key. The constants of the function
+    keys end at U+F747; the Apple logo, U+F8FF, is text.
+*/
+- (BOOL)_hasText
+{
+    var count = [_characters length];
+
+    if (!count)
+        return NO;
+
+    for (var i = 0; i < count; i++)
+    {
+        var c = _characters.charAt(i);
+
+        if (c < CPSpaceFunctionKey || c === CPDeleteCharacter || (c >= CPUpArrowFunctionKey && c <= CPModeSwitchFunctionKey))
+            return NO;
+    }
+
+    return YES;
+}
+
 - (BOOL)_isActionOrCommandEvent
 {
     // This method is now platform-agnostic. It checks for abstract properties
@@ -617,8 +641,8 @@ var _CPEventPeriodicEventPeriod         = 0,
             // Is it a command shortcut?
             (_modifierFlags & (CPCommandKeyMask | CPControlKeyMask)) ||
 
-            // Is it a key that doesn't produce a character?
-            ([_characters length] === 0) ||
+            // Is it a key that doesn't stand for text?
+            ![self _hasText] ||
 
             // Was it identified as an action key by the platform-specific layer?
             _isActionKey

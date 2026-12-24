@@ -17,6 +17,7 @@
 
     responder = [TestResponder new];
     responder.doCommandCalls = [];
+    responder.insertedTexts = [];
 }
 
 - (void)testInterpretKeyEvents
@@ -62,11 +63,96 @@
     [self assert:[@selector(moveLeftAndModifySelection:)] equals:responder.doCommandCalls];
 }
 
+/*
+    Lets the responder interpret a key press, and forgets what earlier presses sent.
+*/
+- (void)pressKeyWithCharacters:(CPString)someCharacters modifierFlags:(unsigned)someFlags
+{
+    var keyEvent = [CPEvent keyEventWithType:CPKeyDown location:CGPointMakeZero() modifierFlags:someFlags
+        timestamp:0 windowNumber:0 context:nil
+        characters:someCharacters charactersIgnoringModifiers:someCharacters.toLowerCase() isARepeat:NO keyCode:0 isActionKey:NO];
+
+    responder.doCommandCalls = [];
+    responder.insertedTexts = [];
+    [responder interpretKeyEvents:[keyEvent]];
+}
+
+/*
+    The Apple logo, which a Mac types with Option-Shift-K, is above the range of the function keys.
+*/
+- (void)testAKeyThatStandsForTextInsertsIt
+{
+    var presses = [
+        [@"a", 0],
+        [@"A", CPShiftKeyMask],
+        [@" ", 0],
+        [@"é", 0],
+        [@"∂", CPAlternateKeyMask],
+        [@"\uF8FF", CPAlternateKeyMask | CPShiftKeyMask]
+    ];
+
+    for (var i = 0; i < presses.length; i++)
+    {
+        [self pressKeyWithCharacters:presses[i][0] modifierFlags:presses[i][1]];
+
+        [self assert:[presses[i][0]] equals:responder.insertedTexts];
+        [self assert:[] equals:responder.doCommandCalls];
+    }
+}
+
+/*
+    A dead key and a media key have no characters. A function key has a character that names the
+    key. Neither is text, and nor is a control character.
+*/
+- (void)testAKeyThatStandsForNoTextInsertsNone
+{
+    var keys = [@"", CPF1FunctionKey, CPF6FunctionKey, CPF35FunctionKey, CPInsertFunctionKey, CPHelpFunctionKey, CPModeSwitchFunctionKey, @"\u0001"],
+        flags = [0, CPShiftKeyMask, CPAlternateKeyMask, CPAlternateKeyMask | CPShiftKeyMask];
+
+    for (var i = 0; i < keys.length; i++)
+    {
+        for (var j = 0; j < flags.length; j++)
+        {
+            var message = @"key " + i + @", modifier flags " + flags[j];
+
+            [self pressKeyWithCharacters:keys[i] modifierFlags:flags[j]];
+
+            [self assert:[] equals:responder.insertedTexts message:message];
+            [self assert:[] equals:responder.doCommandCalls message:message];
+        }
+    }
+}
+
+- (void)testReturnAndBackspaceKeepTheirCommandsWithShift
+{
+    var keys = [
+        [CPCarriageReturnCharacter, @selector(insertNewline:)],
+        [CPNewlineCharacter, @selector(insertNewline:)],
+        [CPEnterCharacter, @selector(insertNewline:)],
+        [CPDeleteCharacter, @selector(deleteBackward:)],
+        [CPBackspaceCharacter, @selector(deleteBackward:)]
+    ];
+
+    for (var i = 0; i < keys.length; i++)
+    {
+        [self pressKeyWithCharacters:keys[i][0] modifierFlags:CPShiftKeyMask];
+
+        [self assert:[keys[i][1]] equals:responder.doCommandCalls];
+        [self assert:[] equals:responder.insertedTexts];
+    }
+}
+
 @end
 
 @implementation TestResponder : CPResponder
 {
     CPArray   doCommandCalls;
+    CPArray   insertedTexts;
+}
+
+- (void)insertText:(CPString)aString
+{
+    insertedTexts.push(aString);
 }
 
 - (void)doCommandBySelector:(SEL)aSelector

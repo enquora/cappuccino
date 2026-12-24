@@ -74,6 +74,17 @@ CPStandardKeyBindings[@"^" + CPNewlineCharacter] = @"insertLineBreak:";
 CPStandardKeyBindings[@"^" + CPCarriageReturnCharacter] = @"insertLineBreak:";
 CPStandardKeyBindings[@"^" + CPEnterCharacter] = @"insertLineBreak:";
 
+/*
+    2026-12-23: Problem: Shift-Return and Shift-Backspace put a control character in a text view.
+    Cause: they had no command, and a key without a command counted as text. With Shift, both keys
+    do what they do without it.
+*/
+CPStandardKeyBindings[@"$" + CPNewlineCharacter] = @"insertNewline:";
+CPStandardKeyBindings[@"$" + CPCarriageReturnCharacter] = @"insertNewline:";
+CPStandardKeyBindings[@"$" + CPEnterCharacter] = @"insertNewline:";
+CPStandardKeyBindings[@"$" + CPBackspaceCharacter] = @"deleteBackward:";
+CPStandardKeyBindings[@"$" + CPDeleteCharacter] = @"deleteBackward:";
+
 CPStandardKeyBindings[CPBackspaceCharacter] = @"deleteBackward:";
 CPStandardKeyBindings[@"~" + CPBackspaceCharacter] = @"deleteWordBackward:";
 CPStandardKeyBindings[CPDeleteCharacter] = @"deleteBackward:";

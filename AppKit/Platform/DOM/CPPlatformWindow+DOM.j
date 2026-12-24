@@ -252,6 +252,23 @@ KeyNameToUnicodeMap["ArrowRight"]               = CPRightArrowFunctionKey;
 KeyNameToUnicodeMap["ArrowDown"]                = CPDownArrowFunctionKey;
 KeyNameToUnicodeMap["Home"]                     = CPHomeFunctionKey;
 KeyNameToUnicodeMap["End"]                      = CPEndFunctionKey;
+KeyNameToUnicodeMap["Insert"]                   = CPInsertFunctionKey;
+KeyNameToUnicodeMap["Help"]                     = CPHelpFunctionKey;
+KeyNameToUnicodeMap["Clear"]                    = CPClearLineFunctionKey;
+KeyNameToUnicodeMap["PrintScreen"]              = CPPrintScreenFunctionKey;
+KeyNameToUnicodeMap["ScrollLock"]               = CPScrollLockFunctionKey;
+KeyNameToUnicodeMap["Pause"]                    = CPPauseFunctionKey;
+KeyNameToUnicodeMap["ContextMenu"]              = CPMenuFunctionKey;
+
+/*
+    The characters of F1 to F35 follow one another.
+
+    2026-12-23: These keys and the seven above had no characters, so nothing told F6 from F7 or
+    from a dead key, and F5 did not send the command that the key bindings give it.
+*/
+for (var functionKeyNumber = 1; functionKeyNumber <= 35; functionKeyNumber++)
+    KeyNameToUnicodeMap["F" + functionKeyNumber] = String.fromCharCode(CPF1FunctionKey.charCodeAt(0) + functionKeyNumber - 1);
+
 // Add safeguards for punctuation
 KeyNameToUnicodeMap[";"]                        = ";";
 KeyNameToUnicodeMap["-"]                        = "-";

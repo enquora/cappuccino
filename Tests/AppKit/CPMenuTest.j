@@ -216,8 +216,11 @@
     aNodeName has the browser's focus. Returns YES if the browser was kept from
     acting on the key.
 
-    The suite runs without a DOM, so the function that stops a browser event
-    does not exist here. The test puts one in its place that records the event.
+    For the length of the key press, a function that records the event takes the
+    place of the one that stops a browser event.
+
+    2026-12-23: The test deleted the function afterwards instead of putting it
+    back, so every later test that stops a browser event failed.
 */
 - (BOOL)_browserIsStoppedByTheKeyOfADisabledItemWithAction:(SEL)anAction inElementNamed:(CPString)aNodeName
 {
@@ -227,6 +230,7 @@
             timestamp:0 windowNumber:0 context:nil
             characters:@"k" charactersIgnoringModifiers:@"k" isARepeat:NO keyCode:0 isActionKey:NO],
         savedDOMAvailable = CPDOMAvailable,
+        savedEventStop = global._CPDOMEventStop,
         stoppedEvent = nil,
         isHandled = NO;
 
@@ -248,7 +252,7 @@
     finally
     {
         CPDOMAvailable = savedDOMAvailable;
-        delete global._CPDOMEventStop;
+        global._CPDOMEventStop = savedEventStop;
     }
 
     [self assertTrue:isHandled message:@"the menu handles the key of a disabled item"];

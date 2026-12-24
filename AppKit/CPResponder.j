@@ -101,7 +101,9 @@ CPDeleteForwardKeyCode  = 46;
 }
 
 /*!
-    Called to interpret a series of key events.
+    Called to interpret a series of key events. A key that has a command in the key bindings sends
+    it with -doCommandBySelector:, and a key that stands for text sends -insertText:. Any other key,
+    such as a function key without a command, sends nothing.
     @param events an array of key CPEvents
 */
 - (void)interpretKeyEvents:(CPArray)events
@@ -127,7 +129,12 @@ CPDeleteForwardKeyCode  = 46;
                 [self doCommandBySelector:CPSelectorFromString(selector)];
             }
         }
-        else if (!(modifierFlags & (CPCommandKeyMask | CPControlKeyMask)) && [self respondsToSelector:@selector(insertText:)])
+        /*
+            2026-12-23: Problem: a function key, a media key or a dead key deleted the selected text
+            of a text view, and cleared Redo. Cause: every key without a command was sent as text.
+            These keys had no characters, so an empty string replaced the selection.
+        */
+        else if ([event _hasText] && !(modifierFlags & (CPCommandKeyMask | CPControlKeyMask)) && [self respondsToSelector:@selector(insertText:)])
             [self insertText:[event characters]];
     }
 }

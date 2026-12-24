@@ -289,6 +289,31 @@
 }
 
 /*
+    Presses a key in the token field, and returns YES if the press goes on to the input element.
+*/
+- (BOOL)pressReachesInputElement:(CPString)someCharacters
+{
+    var platformWindow = [_theWindow platformWindow];
+
+    [_tokenField setEditable:YES];
+    [platformWindow _propagateCurrentDOMEvent:NO];
+    [_tokenField keyDown:[CPEvent keyEventWithType:CPKeyDown location:CGPointMakeZero() modifierFlags:0 timestamp:0 windowNumber:0 context:nil characters:someCharacters charactersIgnoringModifiers:someCharacters isARepeat:NO keyCode:0]];
+
+    return [platformWindow _willPropagateCurrentDOMEvent];
+}
+
+/*
+    A dead key has no characters. The browser composes the letter in the input element, so it has
+    to have the key. The comma makes a token instead.
+*/
+- (void)testTheBrowserHasALetterAndADeadKeyButNoComma
+{
+    [self assertTrue:[self pressReachesInputElement:@"a"]];
+    [self assertTrue:[self pressReachesInputElement:@""] message:@"a dead key"];
+    [self assertFalse:[self pressReachesInputElement:@","]];
+}
+
+/*
     A <textarea> starts its text at the top, an <input> centres it. A line as
     high as the element puts the text in the same place.
 */

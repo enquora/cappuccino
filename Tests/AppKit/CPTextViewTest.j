@@ -1517,6 +1517,99 @@
     [self assertTrue:[undoManager canRedo]];
 }
 
+// MARK: - Keys as the browser reports them
+
+/*
+    Puts the text view in the key window, where key presses go, and returns the window. Only a
+    titled window can become the key window.
+*/
+- (CPWindow)putTextViewInKeyWindow
+{
+    var titledWindow = [[CPWindow alloc] initWithContentRect:CGRectMake(0.0, 0.0, 400.0, 400.0) styleMask:CPTitledWindowMask];
+
+    [[titledWindow contentView] addSubview:textView];
+    [titledWindow makeKeyWindow];
+    [self assertTrue:[titledWindow makeFirstResponder:textView]];
+
+    return titledWindow;
+}
+
+/*
+    Sends the application a key press with the name and the code that the browser gives the key.
+*/
+- (void)pressBrowserKey:(CPString)aName keyCode:(int)aKeyCode shiftKey:(BOOL)hasShift
+{
+    var platformWindow = [[CPPlatformWindow alloc] _init],
+        browserEvent = {
+            type: "keydown",
+            key: aName,
+            keyCode: aKeyCode,
+            shiftKey: hasShift,
+            preventDefault: function() {},
+            stopPropagation: function() {}
+        };
+
+    [platformWindow keyEvent:browserEvent];
+}
+
+/*
+    F6, Insert and a media key describe no change of the text, and a dead key describes none until
+    the next key completes the letter. The selected text stays, and the change that was undone
+    before can still be redone.
+*/
+- (void)testAKeyThatStandsForNoTextIsNoChange
+{
+    var keys = [[@"F6", 117], [@"Insert", 45], [@"AudioVolumeUp", 175], [@"Dead", 229]],
+        undoManager = [[self putTextViewInKeyWindow] undoManager];
+
+    [self setFourLines];
+    [textView setSelectedRange:CPMakeRange(0, 0)];
+    [undoManager removeAllActions];
+    [textView insertText:@"x"];
+    [undoManager undo];
+    [textView setSelectedRange:CPMakeRange(4, 3)];
+    [delegateSpy reset];
+    [delegateSpy selector:@selector(textDidChange:) times:0];
+
+    for (var i = 0; i < keys.length; i++)
+    {
+        [self pressBrowserKey:keys[i][0] keyCode:keys[i][1] shiftKey:NO];
+        [self pressBrowserKey:keys[i][0] keyCode:keys[i][1] shiftKey:YES];
+
+        [self assert:@"one two three\nfour five six\n\nseven" equals:[textView string] message:keys[i][0]];
+        [self assert:@"{4, 3}" equals:CPStringFromRange([textView selectedRange]) message:keys[i][0]];
+        [self assertTrue:[undoManager canRedo] message:keys[i][0]];
+        [self assertFalse:[undoManager canUndo] message:keys[i][0]];
+    }
+
+    [delegateSpy verifyThatAllExpectationsHaveBeenMet];
+}
+
+/*
+    With Shift, Backspace and Return do what they do without it.
+*/
+- (void)testShiftChangesNeitherBackspaceNorReturn
+{
+    var shift = [NO, YES];
+
+    [self putTextViewInKeyWindow];
+
+    for (var i = 0; i < shift.length; i++)
+    {
+        [self setFourLines];
+        [textView setSelectedRange:CPMakeRange(5, 0)];
+        [self pressBrowserKey:@"Backspace" keyCode:8 shiftKey:shift[i]];
+
+        [self assert:@"one wo three\nfour five six\n\nseven" equals:[textView string]];
+        [self assert:@"{4, 0}" equals:CPStringFromRange([textView selectedRange])];
+
+        [self pressBrowserKey:@"Enter" keyCode:13 shiftKey:shift[i]];
+
+        [self assert:@"one \nwo three\nfour five six\n\nseven" equals:[textView string]];
+        [self assert:@"{5, 0}" equals:CPStringFromRange([textView selectedRange])];
+    }
+}
+
 // MARK: - Height
 
 /*

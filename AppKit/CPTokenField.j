@@ -1140,6 +1140,14 @@ CPTokenFieldDeleteButtonType     = 1;
     // If it was NO we want to leave it at NO however and only enable it in insertText:. This is what
     // allows a subclass to prevent characters from being inserted by overriding and not calling super.
 
+    /*
+        2026-12-23: A dead key has no characters, so it sends no insertText:. The browser composes the
+        letter in the input field and has to have the key. Before, insertText: was sent with an empty
+        string and raised an exception, and the browser had the key only because of that.
+    */
+    if (![[anEvent characters] length])
+        [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
+
     [self interpretKeyEvents:[anEvent]];
 
     [[CPRunLoop currentRunLoop] limitDateForMode:CPDefaultRunLoopMode];
