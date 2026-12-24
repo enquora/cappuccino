@@ -191,29 +191,36 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_ = 1 << 1,
         [self processEditing];
 }
 
+/*!
+    Records a change of the text or its attributes. A method that changes the characters or the
+    attributes sends this message after each change. Between \c -beginEditing and \c -endEditing the
+    changes are collected. Outside such a group each change is processed at once.
+    @param editedMask what has changed: \c CPTextStorageEditedCharacters,
+    \c CPTextStorageEditedAttributes or both
+    @param aRange the range of the changed characters, as it was before the change
+    @param lengthChange the number of characters added, or the negative number of characters removed
+*/
 - (void)edited:(unsigned)editedMask range:(CPRange)aRange changeInLength:(int)lengthChange
 {
-    var copyRange = CPMakeRangeCopy(aRange);
+    /*
+        Both ranges describe the text before this change. The range that covers them therefore
+        becomes longer or shorter by this change, wherever in the range it stands.
 
-    if (_editCount == 0) // used outside a beginEditing/endEditing
-    {
-        _editedMask = editedMask;
-        _changeInLength = lengthChange;
-        copyRange.length += lengthChange;
-        _editedRange = copyRange;
+        2026-12-24: Problem: if text was inserted above an earlier change of the same group, the
+        range ended before the end of that change, and the text view could go on showing the old
+        line. Cause: the length of the new change was added before the ranges were joined, so the
+        earlier change did not move.
+    */
+    var changedRange = _editedRange.location === CPNotFound ? CPMakeRangeCopy(aRange) : CPUnionRange(_editedRange, aRange);
+
+    changedRange.length += lengthChange;
+
+    _editedRange = changedRange;
+    _editedMask |= editedMask;
+    _changeInLength += lengthChange;
+
+    if (_editCount === 0)
         [self processEditing];
-    }
-    else
-    {
-        _editedMask |= editedMask;
-        _changeInLength += lengthChange;
-        copyRange.length += lengthChange;
-
-        if (_editedRange.location == CPNotFound)
-            _editedRange = copyRange;
-        else
-            _editedRange = CPUnionRange(_editedRange,copyRange);
-    }
 }
 
 /*

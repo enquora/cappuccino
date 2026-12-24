@@ -1674,6 +1674,31 @@
     [self assert:24.0 equals:CGRectGetHeight([self rectOfLineAtCharacterIndex:29])];
 }
 
+/*
+    The last line changes first, then the first. The two lines between them stay as they are. The
+    layout keeps lines that follow the last change, and may not keep the last line as it was before.
+*/
+- (void)testEveryLineShowsTheTextAfterAGroupOfChanges
+{
+    [self showFourLinesInWidth:300.0];
+
+    var textStorage = [textView textStorage],
+        insertedText = [[CPAttributedString alloc] initWithString:@"zero and " attributes:@{CPFontAttributeName: [textView font]}],
+        lines = [];
+
+    [textStorage beginEditing];
+    [textStorage replaceCharactersInRange:CPMakeRange(29, 5) withString:@"eight"];
+    [textStorage insertAttributedString:insertedText atIndex:0];
+    [textStorage endEditing];
+
+    var lineFragments = [textView layoutManager]._lineFragments;
+
+    for (var i = 0; i < lineFragments.length; i++)
+        lines.push(lineFragments[i]._runs[0].string);
+
+    [self assert:[@"zero and one two three\n", @"four five six\n", @"\n", @"eight"] equals:lines];
+}
+
 // MARK: - Height
 
 /*

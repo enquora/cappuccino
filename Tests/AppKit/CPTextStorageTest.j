@@ -135,6 +135,62 @@
     [self assert:@"characters and attributes {13, 2} 2" equals:[self reports]];
 }
 
+/*
+    The range reported for a group covers all its changes, and names their place in the text as it is
+    after the last one. A change moves the changes before it that stand further down in the text.
+*/
+- (void)testTheRangeOfAGroupCoversAllItsChanges
+{
+    var insertedText = [[CPAttributedString alloc] initWithString:@"abcde"],
+        groups = [
+            [@"an insertion above an insertion",
+                function()
+                {
+                    [textStorage insertAttributedString:insertedText atIndex:10];
+                    [textStorage insertAttributedString:insertedText atIndex:0];
+                },
+                @"characters and attributes {0, 20} 10"],
+            [@"an insertion below an insertion",
+                function()
+                {
+                    [textStorage insertAttributedString:insertedText atIndex:0];
+                    [textStorage insertAttributedString:insertedText atIndex:10];
+                },
+                @"characters and attributes {0, 15} 10"],
+            [@"a deletion above a replacement",
+                function()
+                {
+                    [textStorage replaceCharactersInRange:CPMakeRange(10, 3) withString:@"x"];
+                    [textStorage deleteCharactersInRange:CPMakeRange(0, 4)];
+                },
+                @"characters {0, 7} -6"],
+            [@"a deletion that takes part of an insertion",
+                function()
+                {
+                    [textStorage insertAttributedString:insertedText atIndex:4];
+                    [textStorage deleteCharactersInRange:CPMakeRange(6, 5)];
+                },
+                @"characters and attributes {4, 2} 0"],
+            [@"an insertion above a change of attributes",
+                function()
+                {
+                    [textStorage addAttributes:@{@"emphasis": 2} range:CPMakeRange(10, 3)];
+                    [textStorage insertAttributedString:insertedText atIndex:4];
+                },
+                @"characters and attributes {4, 14} 5"]
+        ];
+
+    for (var i = 0; i < groups.length; i++)
+    {
+        [self makeTextStorage];
+        [textStorage beginEditing];
+        groups[i][1]();
+        [textStorage endEditing];
+
+        [self assert:groups[i][2] equals:[self reports] message:groups[i][0]];
+    }
+}
+
 - (void)testObserversAreToldOfAppendedText
 {
     var center = [CPNotificationCenter defaultCenter];
