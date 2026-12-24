@@ -1237,7 +1237,7 @@ var _objectsInRange = function(aList, aRange)
 
             effectiveRange = attributes ? CPIntersectionRange(aRange, effectiveRange) : aRange;
 
-            var string = [textStorage._string substringWithRange:effectiveRange],
+            var string = [[textStorage string] substringWithRange:effectiveRange],
                 underline = [attributes objectForKey:CPUnderlineStyleAttributeName] || CPUnderlineStyleNone,
                 paragraphStyle = [attributes objectForKey:CPParagraphStyleAttributeName] || [CPParagraphStyle defaultParagraphStyle];
 

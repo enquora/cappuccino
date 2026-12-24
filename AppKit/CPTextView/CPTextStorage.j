@@ -266,17 +266,18 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
 }
 
 /*
-    Each change is reported once, by the method that makes it, and only after it is made. An insertion
-    that is refused with an exception is therefore not reported.
+    Every change of the text goes through the two methods below, and each of them reports the change
+    after it is made. The other methods are inherited. They send these two messages, and make a group of
+    a change in several steps, so it is reported once.
 
-    -addAttribute:value:range:, -appendAttributedString: and -deleteCharactersInRange: are inherited.
-    They send one of the messages below, which reports the change.
+    A subclass that keeps its text in an object of its own overrides -string,
+    -attributesAtIndex:effectiveRange: and the two methods below. Its versions of the two methods send
+    -edited:range:changeInLength: after each change, as these do.
 
     2026-12-24: Problem: text added with -appendAttributedString: or -insertAttributedString:atIndex:,
     text set with -setAttributedString:, and attributes set with -setAttributes:range: did not appear
-    in the text view. Cause: these methods were inherited and reported nothing. The deletion of n
-    characters was reported as a change of -2n, because -deleteCharactersInRange: and the method it
-    sends both reported it.
+    in the text view. Cause: these methods were inherited, changed the text directly and reported
+    nothing.
 */
 
 - (void)setAttributes:(CPDictionary)aDictionary range:(CPRange)aRange
@@ -285,54 +286,10 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
     [self edited:CPTextStorageEditedAttributes range:aRange changeInLength:0];
 }
 
-- (void)addAttributes:(CPDictionary)aDictionary range:(CPRange)aRange
-{
-    [super addAttributes:aDictionary range:aRange];
-    [self edited:CPTextStorageEditedAttributes range:aRange changeInLength:0];
-}
-
-- (void)removeAttribute:(CPString)anAttribute range:(CPRange)aRange
-{
-    [super removeAttribute:anAttribute range:aRange];
-    [self edited:CPTextStorageEditedAttributes range:aRange changeInLength:0];
-}
-
 - (void)replaceCharactersInRange:(CPRange)aRange withString:(CPString)aString
 {
     [super replaceCharactersInRange:aRange withString:aString];
     [self edited:CPTextStorageEditedCharacters range:aRange changeInLength:([aString length] - aRange.length)];
-}
-
-- (void)insertAttributedString:(CPAttributedString)aString atIndex:(CPUInteger)anIndex
-{
-    [super insertAttributedString:aString atIndex:anIndex];
-    [self edited:(CPTextStorageEditedAttributes | CPTextStorageEditedCharacters) range:CPMakeRange(anIndex, 0) changeInLength:[aString length]];
-}
-
-- (void)setAttributedString:(CPAttributedString)aString
-{
-    var previousLength = [self length];
-
-    [super setAttributedString:aString];
-    [self edited:(CPTextStorageEditedAttributes | CPTextStorageEditedCharacters) range:CPMakeRange(0, previousLength) changeInLength:([self length] - previousLength)];
-}
-
-/*
-    The inherited method deletes the range, then inserts aString. The group makes one report of both.
-*/
-- (void)replaceCharactersInRange:(CPRange)aRange withAttributedString:(CPAttributedString)aString
-{
-    [self beginEditing];
-    [super replaceCharactersInRange:aRange withAttributedString:aString];
-    [self endEditing];
-}
-
-- (CPAttributedString)attributedSubstringFromRange:(CPRange)aRange
-{
-    if (!aRange.length)
-        return [CPAttributedString new];
-
-    return [super attributedSubstringFromRange:aRange];
 }
 
 /*!

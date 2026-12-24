@@ -963,7 +963,7 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
 
 - (CPString)stringValue
 {
-    return _textStorage._string;
+    return [_textStorage string];
 }
 
 - (CPString)objectValue
@@ -978,7 +978,7 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
         replaced the characters of the stored value too. As AppKit's attributedString binding
         does, the method now returns a copy.
     */
-    return [self isRichText] ? [[CPAttributedString alloc] initWithAttributedString:_textStorage] : _textStorage._string;
+    return [self isRichText] ? [[CPAttributedString alloc] initWithAttributedString:_textStorage] : [_textStorage string];
 }
 - (void)setObjectValue:(id)aValue
 {

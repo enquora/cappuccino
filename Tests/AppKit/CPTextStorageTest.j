@@ -119,6 +119,47 @@ var descriptionOfChange = function(aMask, aRange, aChange)
 
 @end
 
+/*
+    Keeps its text in an attributed string of its own. It has only the four methods that a subclass has
+    to provide, and the two of them that change the text report the change.
+*/
+@implementation _CPTextStorageTestSubclass : CPTextStorage
+{
+    CPMutableAttributedString _contents;
+}
+
+- (id)init
+{
+    if (self = [super init])
+        _contents = [[CPMutableAttributedString alloc] init];
+
+    return self;
+}
+
+- (CPString)string
+{
+    return [_contents string];
+}
+
+- (CPDictionary)attributesAtIndex:(CPUInteger)anIndex effectiveRange:(CPRangePointer)aRange
+{
+    return [_contents attributesAtIndex:anIndex effectiveRange:aRange];
+}
+
+- (void)replaceCharactersInRange:(CPRange)aRange withString:(CPString)aString
+{
+    [_contents replaceCharactersInRange:aRange withString:aString];
+    [self edited:CPTextStorageEditedCharacters range:aRange changeInLength:([aString length] - aRange.length)];
+}
+
+- (void)setAttributes:(CPDictionary)aDictionary range:(CPRange)aRange
+{
+    [_contents setAttributes:aDictionary range:aRange];
+    [self edited:CPTextStorageEditedAttributes range:aRange changeInLength:0];
+}
+
+@end
+
 @implementation CPTextStorageTest : OJTestCase
 {
     CPTextStorage               textStorage;
@@ -290,6 +331,102 @@ var descriptionOfChange = function(aMask, aRange, aChange)
 
     [self assert:@"one two three!" equals:[textStorage string]];
     [self assert:@"characters and attributes {13, 1} 1" equals:[self reports]];
+}
+
+- (void)testARefusedReplacementLeavesLaterChangesReported
+{
+    var insertedText = [[CPAttributedString alloc] initWithString:@"!"];
+
+    [self assertThrows:function() { [textStorage replaceCharactersInRange:CPMakeRange(99, 0) withAttributedString:insertedText]; }];
+    [textStorage appendAttributedString:insertedText];
+
+    [self assert:@"one two three!" equals:[textStorage string]];
+    [self assert:@"characters and attributes {13, 1} 1" equals:[self reports]];
+}
+
+// MARK: - Subclasses
+
+/*
+    Changes a text in each way that a text storage offers, once in a CPTextStorage and once in a
+    subclass that keeps its text elsewhere. Both hold the same text afterwards, and both report the
+    same change, once.
+*/
+- (void)testASubclassWithItsOwnTextReportsEveryChangeOnce
+{
+    var text = [[CPAttributedString alloc] initWithString:@"one two three" attributes:@{@"emphasis": 1}],
+        insertedText = [[CPAttributedString alloc] initWithString:@"ab" attributes:@{@"emphasis": 2}],
+        range = CPMakeRange(4, 3),
+        classes = [CPTextStorage, _CPTextStorageTestSubclass],
+        changes = [
+            [@"insertAttributedString:atIndex:", function(aStorage) { [aStorage insertAttributedString:insertedText atIndex:4]; }],
+            [@"appendAttributedString:", function(aStorage) { [aStorage appendAttributedString:insertedText]; }],
+            [@"setAttributedString:", function(aStorage) { [aStorage setAttributedString:insertedText]; }],
+            [@"replaceCharactersInRange:withAttributedString:", function(aStorage) { [aStorage replaceCharactersInRange:range withAttributedString:insertedText]; }],
+            [@"replaceCharactersInRange:withString:", function(aStorage) { [aStorage replaceCharactersInRange:range withString:@"2"]; }],
+            [@"deleteCharactersInRange:", function(aStorage) { [aStorage deleteCharactersInRange:range]; }],
+            [@"setAttributes:range:", function(aStorage) { [aStorage setAttributes:@{@"emphasis": 2} range:range]; }],
+            [@"addAttribute:value:range:", function(aStorage) { [aStorage addAttribute:@"emphasis" value:2 range:range]; }],
+            [@"removeAttribute:range:", function(aStorage) { [aStorage removeAttribute:@"emphasis" range:range]; }]
+        ];
+
+    for (var i = 0; i < changes.length; i++)
+    {
+        var results = [];
+
+        for (var j = 0; j < classes.length; j++)
+        {
+            var storage = [[classes[j] alloc] init],
+                result = "";
+
+            recorder = [[_CPTextStorageTestRecorder alloc] init];
+            [storage setAttributedString:text];
+            [storage addLayoutManager:recorder];
+            changes[i][1](storage);
+
+            for (var index = 0; index < [storage length]; index++)
+                result += [[storage string] characterAtIndex:index] + [storage attribute:@"emphasis" atIndex:index effectiveRange:nil];
+
+            results.push(result + " " + [self reports]);
+        }
+
+        [self assert:1 equals:[[recorder reports] count] message:changes[i][0]];
+        [self assert:results[0] equals:results[1] message:changes[i][0]];
+    }
+}
+
+/*
+    The view reads its text, lays it out and changes it through the methods of the subclass.
+*/
+- (void)testATextViewShowsASubclassWithItsOwnText
+{
+    var storage = [[_CPTextStorageTestSubclass alloc] init],
+        container = [[CPTextContainer alloc] initWithContainerSize:CGSizeMake(300.0, 1e7)],
+        theWindow = [[CPWindow alloc] initWithContentRect:CGRectMake(0.0, 0.0, 400.0, 400.0) styleMask:CPWindowNotSizable],
+        laidOutText = "";
+
+    [storage addLayoutManager:[container layoutManager]];
+
+    var textView = [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 300.0) textContainer:container];
+
+    [[theWindow contentView] addSubview:textView];
+    [textView setString:@"one two"];
+    [textView setSelectedRange:CPMakeRange(7, 0)];
+    [textView insertText:@"!"];
+
+    [self assert:@"one two!" equals:[storage string]];
+    [self assert:@"one two!" equals:[textView string]];
+    [self assert:@"one two!" equals:[textView stringValue]];
+    [self assert:@"one two!" equals:[textView objectValue]];
+
+    [textView setRichText:YES];
+    [self assert:@"one two!" equals:[[textView objectValue] string]];
+
+    var runs = [container layoutManager]._lineFragments[0]._runs;
+
+    for (var i = 0; i < runs.length; i++)
+        laidOutText += runs[i].string;
+
+    [self assert:@"one two!" equals:laidOutText];
 }
 
 // MARK: - Delegate

@@ -829,6 +829,230 @@ var sharedObject = [CPObject new];
     [self assertFalse:[original isEqual:decoded]];
 }
 
+/*
+    The attributes of an empty string go to the text that is inserted next. A text view without text
+    keeps its font this way in a cib.
+*/
+- (void)testEncodingKeepsTheAttributesOfAnEmptyString
+{
+    var original = [[CPMutableAttributedString alloc] initWithString:@"" attributes:@{ @"format": @"A" }],
+        decoded = [CPKeyedUnarchiver unarchiveObjectWithData:[CPKeyedArchiver archivedDataWithRootObject:original]];
+
+    [decoded replaceCharactersInRange:CPMakeRange(0, 0) withString:@"ab"];
+
+    [self assert:@"ab A{0, 2}" equals:[self descriptionOfString:decoded]];
+}
+
+//Subclasses
+
+/*
+    Changes a text of three formats in each way that a mutable attributed string offers, once in a
+    CPMutableAttributedString and once in a subclass that keeps its text elsewhere. Both give the
+    same text with the same formats, and both can be read in the same way.
+*/
+- (void)testASubclassWithTheFourPrimitiveMethodsHasAllTheOthers
+{
+    var insertedText = [self stringWithParts:[@"X", @"Y"]],
+        changes = [
+            [@"no change", function(aString) { }],
+            [@"appendAttributedString:", function(aString) { [aString appendAttributedString:insertedText]; }],
+            [@"insertAttributedString:atIndex:", function(aString) { [aString insertAttributedString:insertedText atIndex:3]; }],
+            [@"replaceCharactersInRange:withAttributedString:", function(aString) { [aString replaceCharactersInRange:CPMakeRange(1, 3) withAttributedString:insertedText]; }],
+            [@"setAttributedString:", function(aString) { [aString setAttributedString:insertedText]; }],
+            [@"deleteCharactersInRange:", function(aString) { [aString deleteCharactersInRange:CPMakeRange(1, 3)]; }],
+            [@"addAttribute:value:range:", function(aString) { [aString addAttribute:@"format" value:@"Z" range:CPMakeRange(1, 3)]; }],
+            [@"addAttributes:range:", function(aString) { [aString addAttributes:@{ @"format": @"Z", @"size": 2 } range:CPMakeRange(1, 3)]; }],
+            [@"removeAttribute:range:", function(aString) { [aString removeAttribute:@"format" range:CPMakeRange(1, 3)]; }],
+            [@"replaceOccurrencesOfString:withString:options:range:", function(aString) { [aString replaceOccurrencesOfString:@"b" withString:@"bb" options:0 range:nil]; }]
+        ];
+
+    for (var i = 0; i < changes.length; i++)
+    {
+        var parts = [self stringWithParts:[@"ab", @"cd", @"ef"]],
+            string = [[CPMutableAttributedString alloc] init],
+            subclassString = [[_CPAttributedStringTestSubclass alloc] init],
+            name = changes[i][0];
+
+        [string setAttributedString:parts];
+        [subclassString setAttributedString:parts];
+        changes[i][1](string);
+        changes[i][1](subclassString);
+
+        [self assert:[self descriptionOfString:string] equals:[self descriptionOfString:subclassString] message:name];
+        [self assert:[self longestRangesOfString:string] equals:[self longestRangesOfString:subclassString] message:name];
+        [self assertTrue:[string isEqualToAttributedString:subclassString] message:name];
+        [self assertTrue:[subclassString isEqualToAttributedString:string] message:name];
+
+        var range = CPMakeRange(1, [string length] - 1),
+            copy = [[CPAttributedString alloc] initWithAttributedString:subclassString];
+
+        [self assert:[self descriptionOfString:[string attributedSubstringFromRange:range]]
+              equals:[self descriptionOfString:[subclassString attributedSubstringFromRange:range]]
+             message:name];
+        [self assert:[self descriptionOfString:string] equals:[self descriptionOfString:copy] message:name];
+    }
+}
+
+- (void)testASubclassIsArchivedWithItsText
+{
+    var string = [[_CPAttributedStringTestSubclass alloc] init];
+
+    [string setAttributedString:[self stringWithParts:[@"ab", @"cd", @"ef"]]];
+
+    var decoded = [CPKeyedUnarchiver unarchiveObjectWithData:[CPKeyedArchiver archivedDataWithRootObject:string]];
+
+    [self assertTrue:[decoded isKindOfClass:[_CPAttributedStringTestSubclass class]]];
+    [self assert:@"abcdef A{0, 2} B{2, 2} C{4, 2}" equals:[self descriptionOfString:decoded]];
+}
+
+/*
+    Returns, for each character, the longest range of its format and of all its attributes.
+*/
+- (CPString)longestRangesOfString:(CPAttributedString)aString
+{
+    var limit = CPMakeRange(0, [aString length]),
+        result = [aString length] + ":";
+
+    for (var index = 0; index < [aString length]; index++)
+    {
+        var formatRange = CPMakeRange(0, 0),
+            attributesRange = CPMakeRange(0, 0),
+            format = [aString attribute:@"format" atIndex:index longestEffectiveRange:formatRange inRange:limit],
+            attributes = [aString attributesAtIndex:index longestEffectiveRange:attributesRange inRange:limit];
+
+        result += " " + format + CPStringFromRange(formatRange) + [attributes count] + CPStringFromRange(attributesRange);
+    }
+
+    return result;
+}
+
+- (void)testLongestRangesJoinPartsWithTheSameFormat
+{
+    var string = [self stringWithParts:[@"ab", @"cd", @"ef"]];
+
+    [string addAttribute:@"size" value:1 range:CPMakeRange(0, 6)];
+    [string addAttribute:@"size" value:2 range:CPMakeRange(3, 1)];
+    [string addAttribute:@"format" value:@"A" range:CPMakeRange(2, 2)];
+
+    var formatRange = CPMakeRange(0, 0),
+        attributesRange = CPMakeRange(0, 0),
+        limitedRange = CPMakeRange(0, 0);
+
+    [string attribute:@"format" atIndex:2 longestEffectiveRange:formatRange inRange:CPMakeRange(0, 6)];
+    [string attributesAtIndex:2 longestEffectiveRange:attributesRange inRange:CPMakeRange(0, 6)];
+    [string attribute:@"format" atIndex:2 longestEffectiveRange:limitedRange inRange:CPMakeRange(1, 2)];
+
+    [self assert:@"{0, 4}" equals:CPStringFromRange(formatRange)];
+    [self assert:@"{0, 3}" equals:CPStringFromRange(attributesRange)];
+    [self assert:@"{1, 2}" equals:CPStringFromRange(limitedRange)];
+}
+
+/*
+    Parts that get the same attributes become one.
+*/
+- (void)testPartsWithTheSameAttributesAreJoined
+{
+    var string = [self stringWithParts:[@"ab", @"cd", @"ef"]];
+
+    [string addAttribute:@"format" value:@"Z" range:CPMakeRange(0, 6)];
+    [self assert:@"abcdef Z{0, 6}" equals:[self descriptionOfString:string]];
+
+    string = [self stringWithParts:[@"ab", @"cd", @"ef"]];
+    [string removeAttribute:@"format" range:CPMakeRange(1, 4)];
+    [self assert:@"abcdef A{0, 1} null{1, 4} C{5, 1}" equals:[self descriptionOfString:string]];
+}
+
+/*
+    Setting an empty string removes the attributes of the earlier text too. Text that is inserted next
+    takes those of the empty string.
+*/
+- (void)testSettingAnEmptyStringReplacesTheAttributes
+{
+    var string = [self stringWithParts:[@"ab", @"cd"]];
+
+    [string setAttributedString:[[CPAttributedString alloc] initWithString:@"" attributes:@{ @"format": @"Z" }]];
+    [string replaceCharactersInRange:CPMakeRange(0, 0) withString:@"x"];
+
+    [self assert:@"x Z{0, 1}" equals:[self descriptionOfString:string]];
+}
+
+- (void)testAStringCanBeInsertedIntoItself
+{
+    var string = [self stringWithParts:[@"ab", @"cd"]];
+
+    [string insertAttributedString:string atIndex:1];
+    [self assert:@"aabcdbcd A{0, 3} B{3, 2} A{5, 1} B{6, 2}" equals:[self descriptionOfString:string]];
+
+    [string setAttributedString:string];
+    [self assert:@"aabcdbcd A{0, 3} B{3, 2} A{5, 1} B{6, 2}" equals:[self descriptionOfString:string]];
+}
+
+/*
+    An empty string has no characters, so it brings no attributes with it.
+*/
+- (void)testInsertingAnEmptyStringLeavesTheAttributes
+{
+    var string = [self stringWithParts:[@"ab", @"cd"]],
+        emptyString = [[CPAttributedString alloc] initWithString:@""];
+
+    [string insertAttributedString:emptyString atIndex:0];
+    [string insertAttributedString:emptyString atIndex:2];
+    [string insertAttributedString:emptyString atIndex:4];
+
+    [self assert:@"abcd A{0, 2} B{2, 2}" equals:[self descriptionOfString:string]];
+}
+
+- (void)testAnEmptyRangeAtTheEndOfTheText
+{
+    var string = [self stringWithParts:[@"ab", @"cd"]],
+        endRange = CPMakeRange(4, 0);
+
+    [string addAttribute:@"format" value:@"Z" range:endRange];
+    [string removeAttribute:@"format" range:endRange];
+
+    [self assert:@"abcd A{0, 2} B{2, 2}" equals:[self descriptionOfString:string]];
+    [self assert:@"" equals:[[string attributedSubstringFromRange:endRange] string]];
+}
+
+@end
+
+/*
+    Keeps its text in another attributed string. It has only the four methods that a subclass has to
+    provide.
+*/
+@implementation _CPAttributedStringTestSubclass : CPMutableAttributedString
+{
+    CPMutableAttributedString _contents;
+}
+
+- (id)init
+{
+    if (self = [super init])
+        _contents = [[CPMutableAttributedString alloc] init];
+
+    return self;
+}
+
+- (CPString)string
+{
+    return [_contents string];
+}
+
+- (CPDictionary)attributesAtIndex:(CPUInteger)anIndex effectiveRange:(CPRangePointer)aRange
+{
+    return [_contents attributesAtIndex:anIndex effectiveRange:aRange];
+}
+
+- (void)replaceCharactersInRange:(CPRange)aRange withString:(CPString)aString
+{
+    [_contents replaceCharactersInRange:aRange withString:aString];
+}
+
+- (void)setAttributes:(CPDictionary)aDictionary range:(CPRange)aRange
+{
+    [_contents setAttributes:aDictionary range:aRange];
+}
+
 @end
 
 /*

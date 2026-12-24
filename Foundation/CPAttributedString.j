@@ -42,6 +42,11 @@
     implements functionality from both NSAttributedString and
     NSMutableAttributedString. However, to ease converting of existing
     Objective-C code a CPMutableAttributedString alias to this class exists.
+
+    A subclass can keep its text in an object of its own. It then overrides
+    \c -string, \c -attributesAtIndex:effectiveRange:,
+    \c -replaceCharactersInRange:withString: and \c -setAttributes:range:. The
+    other methods read and change the text through these four only.
 */
 @implementation CPAttributedString : CPObject
 {
@@ -135,7 +140,7 @@
 */
 - (unsigned)length
 {
-    return _string.length;
+    return [self string].length;
 }
 
 // private method
@@ -221,62 +226,15 @@
 */
 - (CPDictionary)attributesAtIndex:(CPUInteger)anIndex longestEffectiveRange:(CPRangePointer)aRange inRange:(CPRange)rangeLimit
 {
-    var startingEntryIndex = [self _indexOfEntryWithIndex:anIndex];
+    var attributes = [self attributesAtIndex:anIndex effectiveRange:nil];
 
-    if (startingEntryIndex === CPNotFound)
-        return @{};
-
-    if (!aRange)
-        return _rangeEntries[startingEntryIndex].attributes;
-
-    if (CPRangeInRange(_rangeEntries[startingEntryIndex].range, rangeLimit))
-    {
-        aRange.location = rangeLimit.location;
-        aRange.length = rangeLimit.length;
-
-        return _rangeEntries[startingEntryIndex].attributes;
-    }
-
-    // scan backwards
-    var nextRangeIndex = startingEntryIndex - 1,
-        currentEntry = _rangeEntries[startingEntryIndex],
-        comparisonDict = currentEntry.attributes;
-
-    while (nextRangeIndex >= 0)
-    {
-        var nextEntry = _rangeEntries[nextRangeIndex];
-
-        if (CPMaxRange(nextEntry.range) > rangeLimit.location && [nextEntry.attributes isEqualToDictionary:comparisonDict])
+    if (aRange)
+        setLongestEffectiveRange(aRange, self, anIndex, rangeLimit, function(otherAttributes)
         {
-            currentEntry = nextEntry;
-            nextRangeIndex--;
-        }
-        else
-            break;
-    }
+            return [otherAttributes isEqualToDictionary:attributes];
+        });
 
-    aRange.location = MAX(currentEntry.range.location, rangeLimit.location);
-
-    // scan forwards
-    currentEntry = _rangeEntries[startingEntryIndex];
-    nextRangeIndex = startingEntryIndex + 1;
-
-    while (nextRangeIndex < _rangeEntries.length)
-    {
-        var nextEntry = _rangeEntries[nextRangeIndex];
-
-        if (nextEntry.range.location < CPMaxRange(rangeLimit) && [nextEntry.attributes isEqualToDictionary:comparisonDict])
-        {
-            currentEntry = nextEntry;
-            nextRangeIndex++;
-        }
-        else
-            break;
-    }
-
-    aRange.length = MIN(CPMaxRange(currentEntry.range), CPMaxRange(rangeLimit)) - aRange.location;
-
-    return comparisonDict;
+    return attributes;
 }
 
 /*!
@@ -302,7 +260,7 @@
         if (aRange)
         {
             aRange.location = 0;
-            aRange.length = _string.length;
+            aRange.length = [self length];
         }
 
         return nil;
@@ -334,62 +292,18 @@
 */
 - (id)attribute:(CPString)attribute atIndex:(CPUInteger)anIndex longestEffectiveRange:(CPRangePointer)aRange inRange:(CPRange)rangeLimit
 {
-    var startingEntryIndex = [self _indexOfEntryWithIndex:anIndex];
-
-    if (startingEntryIndex === CPNotFound || !attribute)
+    if (!attribute)
         return nil;
 
-    if (!aRange)
-        return [_rangeEntries[startingEntryIndex].attributes objectForKey:attribute];
+    var value = [[self attributesAtIndex:anIndex effectiveRange:nil] objectForKey:attribute];
 
-    if (CPRangeInRange(_rangeEntries[startingEntryIndex].range, rangeLimit))
-    {
-        aRange.location = rangeLimit.location;
-        aRange.length = rangeLimit.length;
-
-        return [_rangeEntries[startingEntryIndex].attributes objectForKey:attribute];
-    }
-
-    // scan backwards
-    var nextRangeIndex = startingEntryIndex - 1,
-        currentEntry = _rangeEntries[startingEntryIndex],
-        comparisonAttribute = [currentEntry.attributes objectForKey:attribute];
-
-    while (nextRangeIndex >= 0)
-    {
-        var nextEntry = _rangeEntries[nextRangeIndex];
-
-        if (CPMaxRange(nextEntry.range) > rangeLimit.location && isEqual(comparisonAttribute, [nextEntry.attributes objectForKey:attribute]))
+    if (aRange)
+        setLongestEffectiveRange(aRange, self, anIndex, rangeLimit, function(otherAttributes)
         {
-            currentEntry = nextEntry;
-            nextRangeIndex--;
-        }
-        else
-            break;
-    }
+            return isEqual(value, [otherAttributes objectForKey:attribute]);
+        });
 
-    aRange.location = MAX(currentEntry.range.location, rangeLimit.location);
-
-    // scan forwards
-    currentEntry = _rangeEntries[startingEntryIndex];
-    nextRangeIndex = startingEntryIndex + 1;
-
-    while (nextRangeIndex < _rangeEntries.length)
-    {
-        var nextEntry = _rangeEntries[nextRangeIndex];
-
-        if (nextEntry.range.location < CPMaxRange(rangeLimit) && isEqual(comparisonAttribute, [nextEntry.attributes objectForKey:attribute]))
-        {
-            currentEntry = nextEntry;
-            nextRangeIndex++;
-        }
-        else
-            break;
-    }
-
-    aRange.length = MIN(CPMaxRange(currentEntry.range), CPMaxRange(rangeLimit)) - aRange.location;
-
-    return comparisonAttribute;
+    return value;
 }
 
 //Comparing Attributed Strings
@@ -404,14 +318,14 @@
     if (!aString)
         return NO;
 
-    if (_string !== [aString string])
+    if ([self string] !== [aString string])
         return NO;
 
     var myRange = CPMakeRange(),
         comparisonRange = CPMakeRange(),
         myAttributes = [self attributesAtIndex:0 effectiveRange:myRange],
         comparisonAttributes = [aString attributesAtIndex:0 effectiveRange:comparisonRange],
-        length = _string.length;
+        length = [self length];
 
     do
     {
@@ -451,57 +365,25 @@
 /*!
     Extracts a substring from the receiver, both characters and attributes,
     within the range given by \c aRange.
-    @param aRange the range of the substring to extract.
+    @param aRange the range of the substring to extract. An empty range gives
+    an empty string without attributes.
     @return a CPAttributedString containing the desired substring.
     @exception CPRangeException if the range lies outside the receiver's bounds.
 */
 - (CPAttributedString)attributedSubstringFromRange:(CPRange)aRange
 {
-    if (!aRange || CPMaxRange(aRange) > _string.length || aRange.location < 0)
+    if (!aRange || CPMaxRange(aRange) > [self length] || aRange.location < 0)
         [CPException raise:CPRangeException
                     reason:"tried to get attributedSubstring for an invalid range: "+(aRange?CPStringFromRange(aRange):"nil")];
 
-    var newString = [[CPAttributedString alloc] initWithString:_string.substring(aRange.location, CPMaxRange(aRange))],
-        entryIndex = [self _indexOfEntryWithIndex:aRange.location];
+    var newString = [[CPAttributedString alloc] initWithString:[[self string] substringWithRange:aRange]],
+        entries = rangeEntriesInRange(self, aRange);
 
-    if (entryIndex === CPNotFound)
-        _CPRaiseRangeException(self, _cmd, aRange.location, _string.length);
+    for (var i = 0; i < entries.length; i++)
+        entries[i].range.location -= aRange.location;
 
-    var currentRangeEntry = _rangeEntries[entryIndex],
-        lastIndex = CPMaxRange(aRange);
-
-    newString._rangeEntries = [];
-
-    while (currentRangeEntry && CPMaxRange(currentRangeEntry.range) < lastIndex)
-    {
-        var newEntry = copyRangeEntry(currentRangeEntry);
-        newEntry.range.location -= aRange.location;
-
-        if (newEntry.range.location < 0)
-        {
-            newEntry.range.length += newEntry.range.location;
-            newEntry.range.location = 0;
-        }
-
-        newString._rangeEntries.push(newEntry);
-        currentRangeEntry = _rangeEntries[++entryIndex];
-    }
-
-    if (currentRangeEntry)
-    {
-        var newRangeEntry = copyRangeEntry(currentRangeEntry);
-
-        newRangeEntry.range.length = CPMaxRange(aRange) - newRangeEntry.range.location;
-        newRangeEntry.range.location -= aRange.location;
-
-        if (newRangeEntry.range.location < 0)
-        {
-            newRangeEntry.range.length += newRangeEntry.range.location;
-            newRangeEntry.range.location = 0;
-        }
-
-        newString._rangeEntries.push(newRangeEntry);
-    }
+    if (entries.length)
+        newString._rangeEntries = entries;
 
     return newString;
 }
@@ -577,7 +459,7 @@
 */
 - (void)deleteCharactersInRange:(CPRange)aRange
 {
-    [self replaceCharactersInRange:aRange withString:nil];
+    [self replaceCharactersInRange:aRange withString:@""];
 }
 
 //Changing Attributes
@@ -601,7 +483,8 @@
     if (current < 0)
         current = MAX(_rangeEntries.length - 1, 0);
 
-    if (endingEntryIndex === CPNotFound)
+    // An empty string keeps one entry, whose attributes go to the text that is inserted next.
+    if (endingEntryIndex === CPNotFound || !_string.length)
         endingEntryIndex = _rangeEntries.length;
 
     while (current < endingEntryIndex)
@@ -623,26 +506,10 @@
 */
 - (void)addAttributes:(CPDictionary)aDictionary range:(CPRange)aRange
 {
-    var startingEntryIndex = [self _indexOfRangeEntryForIndex:aRange.location splitOnMaxIndex:YES],
-        endingEntryIndex = [self _indexOfRangeEntryForIndex:CPMaxRange(aRange) splitOnMaxIndex:YES],
-        current = startingEntryIndex;
-
-    if (endingEntryIndex === CPNotFound)
-        endingEntryIndex = _rangeEntries.length;
-
-    while (current < endingEntryIndex)
+    changeAttributesInRange(self, aRange, function(attributes)
     {
-        var keys = [aDictionary allKeys],
-            count = [keys count];
-
-        while (count--)
-            [_rangeEntries[current].attributes setObject:[aDictionary objectForKey:keys[count]] forKey:keys[count]];
-
-        current++;
-    }
-
-    //necessary?
-    [self _coalesceRangeEntriesFromIndex:startingEntryIndex toIndex:endingEntryIndex];
+        [attributes addEntriesFromDictionary:aDictionary];
+    });
 }
 
 /*!
@@ -670,18 +537,10 @@
 */
 - (void)removeAttribute:(CPString)anAttribute range:(CPRange)aRange
 {
-    var startingEntryIndex = [self _indexOfRangeEntryForIndex:aRange.location splitOnMaxIndex:YES],
-        endingEntryIndex = [self _indexOfRangeEntryForIndex:CPMaxRange(aRange) splitOnMaxIndex:YES],
-        current = startingEntryIndex;
-
-    if (endingEntryIndex === CPNotFound)
-        endingEntryIndex = _rangeEntries.length;
-
-    while (current < endingEntryIndex)
-        [_rangeEntries[current++].attributes removeObjectForKey:anAttribute];
-
-    //necessary?
-    [self _coalesceRangeEntriesFromIndex:startingEntryIndex toIndex:endingEntryIndex];
+    changeAttributesInRange(self, aRange, function(attributes)
+    {
+        [attributes removeObjectForKey:anAttribute];
+    });
 }
 
 //Changing Characters and Attributes
@@ -692,7 +551,7 @@
 */
 - (void)appendAttributedString:(CPAttributedString)aString
 {
-    [self insertAttributedString:aString atIndex:_string.length];
+    [self insertAttributedString:aString atIndex:[self length]];
 }
 
 /*!
@@ -706,34 +565,7 @@
 */
 - (void)insertAttributedString:(CPAttributedString)aString atIndex:(CPUInteger)anIndex
 {
-    if (anIndex < 0 || anIndex > [self length])
-        [CPException raise:CPRangeException reason:"tried to insert attributed string at an invalid index: " + anIndex];
-
-    var entryIndexOfNextEntry = [self _indexOfRangeEntryForIndex:anIndex splitOnMaxIndex:YES],
-        otherRangeEntries = aString._rangeEntries,
-        length = [aString length];
-
-    if (entryIndexOfNextEntry === CPNotFound)
-        entryIndexOfNextEntry = _rangeEntries.length;
-
-    _string = _string.substring(0, anIndex) + aString._string + _string.substring(anIndex);
-
-    var current = entryIndexOfNextEntry;
-    while (current < _rangeEntries.length)
-        _rangeEntries[current++].range.location += length;
-
-    var newRangeEntryCount = otherRangeEntries.length,
-        index = 0;
-
-    while (index < newRangeEntryCount)
-    {
-        var entryCopy = copyRangeEntry(otherRangeEntries[index++]);
-        entryCopy.range.location += anIndex;
-
-        _rangeEntries.splice(entryIndexOfNextEntry - 1 + index, 0, entryCopy);
-    }
-
-    [self _coalesceRangeEntriesFromIndex:MAX(0, entryIndexOfNextEntry - 1) toIndex:MIN(entryIndexOfNextEntry + 1, _rangeEntries.length - 1)];
+    replaceCharactersWithAttributedString(self, CPMakeRange(anIndex, 0), aString);
 }
 
 /*!
@@ -743,11 +575,11 @@
     attributes in the object to replace.
     @param aString a CPAttributedString containing the data to be used for
     replacement.
+    @exception CPRangeException If the range starts outside the receiver's bounds.
 */
 - (void)replaceCharactersInRange:(CPRange)aRange withAttributedString:(CPAttributedString)aString
 {
-    [self deleteCharactersInRange:aRange];
-    [self insertAttributedString:aString atIndex:aRange.location];
+    replaceCharactersWithAttributedString(self, aRange, aString);
 }
 
 /*!
@@ -757,11 +589,14 @@
 */
 - (void)setAttributedString:(CPAttributedString)aString
 {
-    _string = aString._string;
-    _rangeEntries = [aString._rangeEntries arrayByApplyingBlock:function(entry)
-    {
-        return copyRangeEntry(entry);
-    }];
+    [self beginEditing];
+    replaceCharactersWithAttributedString(self, CPMakeRange(0, [self length]), aString);
+
+    // The attributes of an empty string go to the text that is inserted next.
+    if (![aString length])
+        [self setAttributes:[aString attributesAtIndex:0 effectiveRange:nil] || [CPDictionary dictionary] range:CPMakeRange(0, 0)];
+
+    [self endEditing];
 }
 
 //Private methods
@@ -809,21 +644,21 @@
 
 //Grouping Changes
 /*!
-    This function is deliberately empty. It is provided to ease code converting
-    from Cocoa.
+    Begins a group of changes. A method that makes a change in several steps
+    sends this message before the first step and \c -endEditing after the last.
+    The method does nothing here. A subclass overrides it to treat the changes
+    of a group as one, as CPTextStorage does.
 */
 - (void)beginEditing
 {
-    //do nothing (says cocotron and gnustep)
 }
 
 /*!
-    This function is deliberately empty. It is provided to ease code converting
-    from Cocoa.
+    Ends a group of changes begun with \c -beginEditing. The method does nothing
+    here.
 */
 - (void)endEditing
 {
-    //do nothing (says cocotron and gnustep)
 }
 
 @end
@@ -840,14 +675,20 @@ var CPAttributedStringStringKey     = "CPAttributedStringString",
 
     if (self)
     {
-        _string = [aCoder decodeObjectForKey:CPAttributedStringStringKey];
-        var decodedRanges = [aCoder decodeObjectForKey:CPAttributedStringRangesKey],
-            decodedAttributes = [aCoder decodeObjectForKey:CPAttributedStringAttributesKey];
+        var decodedString = [[CPAttributedString alloc] initWithString:[aCoder decodeObjectForKey:CPAttributedStringStringKey] || @""],
+            decodedRanges = [aCoder decodeObjectForKey:CPAttributedStringRangesKey],
+            decodedAttributes = [aCoder decodeObjectForKey:CPAttributedStringAttributesKey],
+            decodedEntries = [];
 
-        _rangeEntries = [];
-
+        // An older archive can hold ranges without characters next to the others. They describe nothing.
         for (var i = 0, l = decodedRanges.length; i < l; i++)
-            _rangeEntries.push(makeRangeEntry(decodedRanges[i], decodedAttributes[i]));
+            if (decodedRanges[i].length || ![decodedString length])
+                decodedEntries.push(makeRangeEntry(decodedRanges[i], decodedAttributes[i]));
+
+        if (decodedEntries.length)
+            decodedString._rangeEntries = decodedEntries;
+
+        [self setAttributedString:decodedString];
     }
 
     return self;
@@ -855,15 +696,20 @@ var CPAttributedStringStringKey     = "CPAttributedStringString",
 
 - (void)encodeWithCoder:(CPCoder)aCoder
 {
-    [aCoder encodeObject:_string forKey:CPAttributedStringStringKey];
+    [aCoder encodeObject:[self string] forKey:CPAttributedStringStringKey];
 
-    var rangesForEncoding = [],
+    var entries = rangeEntriesInRange(self, CPMakeRange(0, [self length])),
+        rangesForEncoding = [],
         dictsForEncoding = [];
 
-    for (var i = 0, l = _rangeEntries.length; i < l; i++)
+    // The attributes of an empty string go to the text that is inserted next.
+    if (!entries.length)
+        entries.push(makeRangeEntry(CPMakeRange(0, 0), [self attributesAtIndex:0 effectiveRange:nil]));
+
+    for (var i = 0, l = entries.length; i < l; i++)
     {
-        rangesForEncoding.push(_rangeEntries[i].range);
-        dictsForEncoding.push(_rangeEntries[i].attributes);
+        rangesForEncoding.push(entries[i].range);
+        dictsForEncoding.push(entries[i].attributes);
     }
 
     [aCoder encodeObject:rangesForEncoding forKey:CPAttributedStringRangesKey];
@@ -904,8 +750,8 @@ var CPAttributedStringStringKey     = "CPAttributedStringString",
         search started again at the beginning of the range, and so included the text just
         inserted. The search now covers only the part of the range that is still to be searched.
     */
-    var remainingRange = searchRange ? CPMakeRangeCopy(searchRange) : CPMakeRange(0, _string.length),
-        foundRange = [_string rangeOfString:target options:options range:remainingRange],
+    var remainingRange = searchRange ? CPMakeRangeCopy(searchRange) : CPMakeRange(0, [self length]),
+        foundRange = [[self string] rangeOfString:target options:options range:remainingRange],
         numberOfReplacements = 0;
 
     while (foundRange.location !== CPNotFound)
@@ -918,7 +764,7 @@ var CPAttributedStringStringKey     = "CPAttributedStringString",
         [self replaceCharactersInRange:foundRange withString:replacement];
         numberOfReplacements++;
 
-        foundRange = [_string rangeOfString:target options:options range:remainingRange];
+        foundRange = [[self string] rangeOfString:target options:options range:remainingRange];
     }
 
     return numberOfReplacements;
@@ -958,4 +804,133 @@ var splitRangeEntryAtIndex = function(/*RangeEntry*/aRangeEntry, /*unsigned*/anI
     newRangeEntry.attributes = [newRangeEntry.attributes copy];
 
     return [aRangeEntry, newRangeEntry];
+};
+
+/*
+    The functions below read and change a string only with the four methods that a subclass has to
+    provide, never through the variables of the class.
+
+    2026-12-24: Problem: a subclass that keeps its text in an object of its own, as AppKit describes
+    for subclasses of CPTextStorage, had no characters according to -length, and text added with
+    -appendAttributedString: did not reach that object. Cause: most methods used the variables _string
+    and _rangeEntries, which such a subclass leaves empty.
+*/
+
+/*
+    Returns the characters of aString in aRange as range entries, each with a copy of its attributes.
+    Places outside the string are left out, so an empty string has no entries.
+*/
+var rangeEntriesInRange = function(/*CPAttributedString*/aString, /*CPRange*/aRange)
+{
+    var entries = [],
+        location = MAX(aRange.location, 0),
+        end = MIN(CPMaxRange(aRange), [aString length]);
+
+    while (location < end)
+    {
+        var effectiveRange = CPMakeRange(location, 0),
+            attributes = [aString attributesAtIndex:location effectiveRange:effectiveRange],
+            nextLocation = MIN(MAX(CPMaxRange(effectiveRange), location + 1), end);
+
+        entries.push(makeRangeEntry(CPMakeRange(location, nextLocation - location), attributes));
+        location = nextLocation;
+    }
+
+    return entries;
+};
+
+/*
+    Sets aRange to the longest range around anIndex, within rangeLimit, for whose attributes matches
+    returns YES. An index outside the string leaves aRange as it is.
+*/
+var setLongestEffectiveRange = function(/*CPRange*/aRange, /*CPAttributedString*/aString, /*unsigned*/anIndex, /*CPRange*/rangeLimit, /*Function*/matches)
+{
+    var length = [aString length];
+
+    if (anIndex == nil || anIndex < 0 || anIndex >= MAX(length, 1))
+        return;
+
+    var effectiveRange = CPMakeRange(anIndex, 0),
+        firstLocation = MAX(rangeLimit.location, 0),
+        lastLocation = MIN(CPMaxRange(rangeLimit), length);
+
+    [aString attributesAtIndex:anIndex effectiveRange:effectiveRange];
+
+    var start = MIN(effectiveRange.location, anIndex),
+        end = MAX(CPMaxRange(effectiveRange), anIndex + 1);
+
+    while (start > firstLocation && matches([aString attributesAtIndex:start - 1 effectiveRange:effectiveRange]))
+        start = MIN(effectiveRange.location, start - 1);
+
+    while (end < lastLocation && matches([aString attributesAtIndex:end effectiveRange:effectiveRange]))
+        end = MAX(CPMaxRange(effectiveRange), end + 1);
+
+    aRange.location = MAX(start, firstLocation);
+    aRange.length = MIN(end, lastLocation) - aRange.location;
+};
+
+/*
+    Changes the attributes of the characters in aRange with aFunction, which receives a dictionary for
+    each range entry. Neighbors with the same attributes afterwards become one.
+*/
+var changeAttributesInRange = function(/*CPAttributedString*/aString, /*CPRange*/aRange, /*Function*/aFunction)
+{
+    var entries = rangeEntriesInRange(aString, aRange),
+        changedEntries = [];
+
+    for (var i = 0; i < entries.length; i++)
+    {
+        var entry = entries[i],
+            previousEntry = changedEntries[changedEntries.length - 1];
+
+        aFunction(entry.attributes);
+
+        if (previousEntry && [previousEntry.attributes isEqualToDictionary:entry.attributes])
+            previousEntry.range.length += entry.range.length;
+        else
+            changedEntries.push(entry);
+    }
+
+    if (!changedEntries.length)
+        return;
+
+    [aString beginEditing];
+
+    for (var i = 0; i < changedEntries.length; i++)
+        [aString setAttributes:changedEntries[i].attributes range:changedEntries[i].range];
+
+    [aString endEditing];
+};
+
+/*
+    Replaces the characters of aString in aRange with those of anotherString, and gives them the
+    attributes they have there. The new characters first take the attributes of the text around them.
+    Only those with other attributes are changed, so that text with the same attributes stays in one
+    entry.
+*/
+var replaceCharactersWithAttributedString = function(/*CPAttributedString*/aString, /*CPRange*/aRange, /*CPAttributedString*/anotherString)
+{
+    var location = aRange.location;
+
+    // An exception inside the group would leave the group open.
+    if (location < 0 || location > [aString length])
+        [CPException raise:CPRangeException reason:"tried to insert attributed string at an invalid index: " + location];
+
+    // Read first, because anotherString can be aString itself.
+    var entries = rangeEntriesInRange(anotherString, CPMakeRange(0, [anotherString length]));
+
+    [aString beginEditing];
+    [aString replaceCharactersInRange:aRange withString:[anotherString string]];
+
+    var inheritedAttributes = entries.length ? [aString attributesAtIndex:location effectiveRange:nil] : nil;
+
+    for (var i = 0; i < entries.length; i++)
+    {
+        var entry = entries[i];
+
+        if (![entry.attributes isEqualToDictionary:inheritedAttributes])
+            [aString setAttributes:entry.attributes range:CPMakeRange(location + entry.range.location, entry.range.length)];
+    }
+
+    [aString endEditing];
 };
