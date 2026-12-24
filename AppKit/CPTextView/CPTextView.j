@@ -1093,6 +1093,8 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
     if (CPMaxRange(_selectionRange) > length)
         [self setSelectedRange:CPMakeRange(length, 0)];
 
+    // The new text can have another paragraph style, and the new text container another width.
+    [self _updateRulerIfClient];
     [self setNeedsDisplay:YES];
 }
 
@@ -1103,6 +1105,9 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
 
     // A container that tracks the text view's size must shrink or grow with the new inset.
     [_textContainer textViewFrameChanged:nil];
+
+    // The lines start at another place, also in a container that keeps its size.
+    [self _updateRulerIfClient];
 }
 
 - (void)invalidateTextContainerOrigin
@@ -3781,6 +3786,17 @@ var _CPTextViewRulerImageNameForTab = function(aTab)
     [ruler setMarkers:markers];
 }
 
+/* @ignore
+    Updates the ruler after a change of the text container or of the text, if the ruler shows this text
+    view. A cell of a table in the text has a text view of its own, which shares the ruler with the text
+    around it. A change of its width does not take the ruler away from the text view that is in use.
+*/
+- (void)_updateRulerIfClient
+{
+    if ([[[self enclosingScrollView] horizontalRulerView] clientView] === self)
+        [self updateRuler];
+}
+
 // MARK: Ruler Client Methods
 
 /*!
@@ -4024,10 +4040,16 @@ var _CPTextViewRulerImageNameForTab = function(aTab)
 
 /* @ignore
     Returns the width available to lines of text.
+
+    2026-12-24: Problem: a text view with a visible ruler raised an exception when it lost its text
+    container. Cause: the ruler asked for the width of the text container, and there was none.
 */
 - (float)_rulerTextWidth
 {
-    return [_textContainer containerSize].width - 2.0 * [_textContainer lineFragmentPadding];
+    if (!_textContainer)
+        return 0.0;
+
+    return [_textContainer _layoutSize].width - 2.0 * [_textContainer lineFragmentPadding];
 }
 
 /* @ignore */

@@ -804,6 +804,33 @@ _oncontextmenuhandler = function () { return false; };
 }
 
 /*!
+    Lays the text out again after the size or the shape of a text container has changed. A text container
+    sends this message when its size or its padding changes. A subclass of CPTextContainer that changes its
+    shape in another way has to send it as well.
+    @param aContainer the text container
+*/
+- (void)textContainerChangedGeometry:(CPTextContainer)aContainer
+{
+    /*
+        2026-12-24: Problem: a new height or line fragment padding of a text container had no effect
+        until the text was changed. Cause: only a new width laid the text out again.
+
+        The whole text is laid out, not only the part from this text container on. A layout that starts
+        further on takes its position from the old line there, which still has the old padding. Old
+        lines are not kept: one that looks the same can belong in another text container now.
+    */
+    [self _removeAllLineFragments];
+    [self _layOutAllText];
+
+    /*
+        2026-12-24: Problem: after a change of width, the ruler showed the end of the lines where it had
+        been before. Cause: the markers were placed only after a change of the selection, the text or the
+        paragraph style.
+    */
+    [[aContainer textView] _updateRulerIfClient];
+}
+
+/*!
     Removes the lines of a text container from the text view that showed them, and fits its new text view to
     them. The new text view shows the lines when it is drawn. A text container sends this message when its
     text view changes.
@@ -1126,7 +1153,7 @@ _oncontextmenuhandler = function () { return false; };
     if (!lineFragments.length)
         return rectArray;
 
-    var containerSize = [container containerSize];
+    var containerSize = [container _layoutSize];
 
     for (var i = 0; i < lineFragments.length; i++)
     {

@@ -279,9 +279,6 @@ var _CPTypesetterDecimalSeparator = function()
     if (!lineCount)  // do not rescue on first line
         return NO;
 
-    if (aContainer._inResizing)
-        return NO;
-
     return ([_layoutManager _rescuingInvalidFragmentsWasPossibleForGlyphRange:lineRange]);
 }
 
@@ -309,7 +306,7 @@ var _CPTypesetterDecimalSeparator = function()
     _lineWidth = 0;
 
     // containerSizeWidth is the width inside the line fragment padding at both ends.
-    var containerSize = [_currentTextContainer containerSize],
+    var containerSize = [_currentTextContainer _layoutSize],
         lineFragmentPadding = [_currentTextContainer lineFragmentPadding],
         containerSizeWidth = containerSize.width - 2.0 * lineFragmentPadding,
         containerSizeHeight = containerSize.height,
@@ -697,7 +694,7 @@ var _CPTypesetterDecimalSeparator = function()
                 if (lineOrigin.y > containerSizeHeight && _indexOfCurrentContainer < textContainersCount - 1)
                 {
                     _currentTextContainer = textContainers[++_indexOfCurrentContainer];
-                    containerSize = [_currentTextContainer containerSize];
+                    containerSize = [_currentTextContainer _layoutSize];
                     lineFragmentPadding = [_currentTextContainer lineFragmentPadding];
                     containerSizeWidth = containerSize.width - 2.0 * lineFragmentPadding;
                     containerSizeHeight = containerSize.height;

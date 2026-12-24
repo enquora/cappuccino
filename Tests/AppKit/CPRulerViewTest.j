@@ -104,4 +104,83 @@
     [self assertFalse:[textView isRulerVisible]];
 }
 
+/*
+    The last marker shows where lines of text end: at 297, after the inset of 2, the padding of 5 and a
+    line of 290. A text view without a text container has no text and no room for any. Its selection
+    moves to the start, and the ruler follows it.
+*/
+- (void)testTheRulerOfATextViewThatLosesItsTextContainer
+{
+    var textView = [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 200.0)];
+
+    [scrollView setDocumentView:textView];
+    [textView setString:@"one"];
+    [textView setRulerVisible:YES];
+    [textView setSelectedRange:CPMakeRange(3, 0)];
+
+    [self assert:297.0 equals:[[[ruler markers] lastObject] markerLocation]];
+
+    [[textView textContainer] setTextView:nil];
+
+    [self assert:2.0 equals:[[[ruler markers] lastObject] markerLocation]];
+}
+
+/*
+    The last marker moves with the end of the lines. It stands at the inset, plus the padding on the left
+    side, plus the width of the text container without the padding on both sides.
+*/
+- (void)testTheRulerFollowsTheTextContainer
+{
+    var textView = [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 200.0)],
+        container = [[CPTextContainer alloc] initWithSize:CGSizeMake(100.0, 1e7)];
+
+    [scrollView setDocumentView:textView];
+    [textView setString:@"one"];
+    [textView setRulerVisible:YES];
+
+    [[textView textContainer] setSize:CGSizeMake(200.0, 1e7)];
+    [self assert:197.0 equals:[[[ruler markers] lastObject] markerLocation] message:@"another width"];
+
+    [[textView textContainer] setLineFragmentPadding:10.0];
+    [self assert:192.0 equals:[[[ruler markers] lastObject] markerLocation] message:@"another padding"];
+
+    [textView setTextContainerInset:CGSizeMake(20.0, 0.0)];
+    [self assert:210.0 equals:[[[ruler markers] lastObject] markerLocation] message:@"another inset"];
+
+    [textView replaceTextContainer:container];
+    [self assert:115.0 equals:[[[ruler markers] lastObject] markerLocation] message:@"another text container"];
+
+    [container setWidthTracksTextView:YES];
+    [textView setFrameSize:CGSizeMake(500.0, 200.0)];
+    [self assert:475.0 equals:[[[ruler markers] lastObject] markerLocation] message:@"a wider text view"];
+}
+
+/*
+    A table cell is a text view inside the text view of the document, and both use the same ruler. The ruler
+    shows the one that is in use, also when the width of the other one changes.
+*/
+- (void)testTheRulerStaysWithTheTextViewInUse
+{
+    var textView = [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 200.0)],
+        cell = [[CPTextView alloc] initWithFrame:CGRectMake(50.0, 0.0, 100.0, 20.0)];
+
+    [scrollView setDocumentView:textView];
+    [textView addSubview:cell];
+    [textView setRulerVisible:YES];
+
+    [[cell textContainer] setSize:CGSizeMake(80.0, 1e7)];
+    [self assert:textView same:[ruler clientView]];
+    [self assert:297.0 equals:[[[ruler markers] lastObject] markerLocation]];
+
+    // A text view sends itself this message when it becomes first responder.
+    [cell updateRuler];
+
+    [[textView textContainer] setSize:CGSizeMake(200.0, 1e7)];
+    [self assert:cell same:[ruler clientView]];
+    [self assert:77.0 equals:[[[ruler markers] lastObject] markerLocation]];
+
+    [[cell textContainer] setSize:CGSizeMake(100.0, 1e7)];
+    [self assert:97.0 equals:[[[ruler markers] lastObject] markerLocation]];
+}
+
 @end

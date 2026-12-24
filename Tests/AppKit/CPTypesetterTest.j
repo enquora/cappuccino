@@ -277,6 +277,60 @@ var CPTypesetterTestMaximumLineCount = 20;
     [self assert:454.0 equals:[self displayedWidthOfAttachment:attachment]];
 }
 
+// MARK: The width of the container
+
+/*
+    29 letters fit into a line. "seven" does not fit behind the first six words, and starts a new line. With
+    a width of 0 or less there is no limit, and the text stays on one line.
+*/
+- (void)testTextDoesNotWrapWithoutALimitToTheWidth
+{
+    var widths = [300.0, 0.0, 300.0, -1.0];
+
+    [self makeLettersTenPointsWide];
+    [self layOutString:@"one two three four five six seven eight"
+           attachments:[]
+                 style:[self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0]];
+
+    for (var i = 0; i < widths.length; i++)
+    {
+        [container setSize:CGSizeMake(widths[i], 1e7)];
+
+        if (widths[i] > 0.0)
+            [self assertRange:CPMakeRange(28, 11) ofLineFragmentAtIndex:28];
+        else
+            [self assertRange:CPMakeRange(0, 39) ofLineFragmentAtIndex:28];
+    }
+}
+
+/*
+    A selection that goes on in the next line reaches to the right edge of the container. A container
+    without a limit is as wide as a new one, which has a width of 1e7.
+*/
+- (void)testASelectionReachesTheEdgeOfTheContainer
+{
+    var widths = [300.0, 0.0],
+        expectedWidths = [295.0, 1e7 - 5.0];
+
+    [self makeLettersTenPointsWide];
+    [self layOutString:@"one\ntwo"
+           attachments:[]
+                 style:[self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0]];
+
+    for (var i = 0; i < widths.length; i++)
+    {
+        [container setSize:CGSizeMake(widths[i], 1e7)];
+
+        var rects = [layoutManager rectArrayForCharacterRange:CPMakeRange(0, 7)
+                                 withinSelectedCharacterRange:CPMakeRange(0, 7)
+                                              inTextContainer:container
+                                                    rectCount:nil];
+
+        [self assert:2 equals:rects.length];
+        [self assert:expectedWidths[i] equals:CGRectGetWidth(rects[0])];
+    }
+}
+
 - (void)testLargeImageInsertedInAListItemOfATextView
 {
     var theWindow = [[CPWindow alloc] initWithContentRect:CGRectMake(0.0, 0.0, 1024.0, 768.0) styleMask:CPWindowNotSizable],

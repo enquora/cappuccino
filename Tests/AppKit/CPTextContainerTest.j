@@ -599,6 +599,99 @@
     [self assert:container same:[textView textContainer]];
 }
 
+// MARK: - Size and padding
+
+/*
+    -containerSize is the older name of -size. The text container keeps a size of its own, which does not
+    change with the one that was given to it or that it has returned.
+*/
+- (void)testSizeAndContainerSizeAreTheSame
+{
+    var size = CGSizeMake(100.0, 50.0),
+        container = [[CPTextContainer alloc] initWithSize:size],
+        returnedSize = [container size];
+
+    size.width = 1.0;
+    returnedSize.width = 2.0;
+
+    [self assert:@"{100, 50}" equals:CPStringFromSize([container size])];
+    [self assert:@"{100, 50}" equals:CPStringFromSize([container containerSize])];
+
+    [container setContainerSize:CGSizeMake(80.0, 40.0)];
+    [self assert:@"{80, 40}" equals:CPStringFromSize([container size])];
+
+    [container setSize:CGSizeMake(60.0, 30.0)];
+    [self assert:@"{60, 30}" equals:CPStringFromSize([container containerSize])];
+
+    [self assert:@"{10000000, 10000000}" equals:CPStringFromSize([[[CPTextContainer alloc] init] size])];
+}
+
+/*
+    The first text container has room for one line, then for two, and then for all of them. A height of 0
+    means that there is no limit.
+*/
+- (void)testAChangeOfHeightMovesLinesToTheNextTextContainer
+{
+    var layoutManager = [[CPLayoutManager alloc] init],
+        container = [self textContainerWithHeight:10.0],
+        heights = [20.0, 1e7, 10.0, 0.0],
+        expectedRanges = [[@"{0, 8}", @"{8, 5}"],
+                          [@"{0, 13}", @"{-1, 0}"],
+                          [@"{0, 4}", @"{4, 9}"],
+                          [@"{0, 13}", @"{-1, 0}"]];
+
+    [[self textStorageWithString:@"one\ntwo\nthree"] addLayoutManager:layoutManager];
+    [layoutManager addTextContainer:container];
+    [layoutManager addTextContainer:[self textContainerWithHeight:10.0]];
+
+    [self assert:[@"{0, 4}", @"{4, 9}"] equals:[self rangesOfTextContainersOf:layoutManager]];
+
+    for (var i = 0; i < heights.length; i++)
+    {
+        [container setSize:CGSizeMake(300.0, heights[i])];
+
+        [self assert:expectedRanges[i]
+              equals:[self rangesOfTextContainersOf:layoutManager]
+             message:@"height " + heights[i]];
+    }
+}
+
+- (void)testAChangeOfThePaddingMovesTheText
+{
+    var textView = [self textViewShowing:[self textStorageWithString:@"one"]],
+        layoutManager = [textView layoutManager];
+
+    [self assert:5.0 equals:[layoutManager lineFragmentRectForGlyphAtIndex:0 effectiveRange:nil].origin.x];
+
+    textView._dirtyRect = nil;
+    [[textView textContainer] setLineFragmentPadding:12.0];
+
+    [self assert:12.0 equals:[layoutManager lineFragmentRectForGlyphAtIndex:0 effectiveRange:nil].origin.x];
+    [self assertTrue:[textView needsDisplay]];
+}
+
+/*
+    The line is wider than the first text container, and the point lies outside it. The second text container
+    has a size of 0, which means that there is no limit.
+*/
+- (void)testATextContainerWithoutALimitHasRoomForEveryLine
+{
+    var sizes = [CGSizeMake(300.0, 100.0), CGSizeMake(0.0, 0.0)],
+        widths = [300.0, 500.0];
+
+    for (var i = 0; i < sizes.length; i++)
+    {
+        var container = [[CPTextContainer alloc] initWithSize:sizes[i]],
+            lineRect = [container lineFragmentRectForProposedRect:CGRectMake(0.0, 0.0, 500.0, 20.0)
+                                                   sweepDirection:CPLineSweepRight
+                                                movementDirection:CPLineMovesDown
+                                                    remainingRect:nil];
+
+        [self assert:widths[i] equals:CGRectGetWidth(lineRect)];
+        [self assert:i === 1 equals:[container containsPoint:CGPointMake(400.0, 400.0)]];
+    }
+}
+
 // MARK: - Layout
 
 /*

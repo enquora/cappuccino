@@ -73,6 +73,12 @@ CPLineMovesDown = 3;
 */
 CPLineMovesUp = 4;
 
+/*
+    The width and the height of a text container that is made without a size, as in Cocoa. A side without a
+    limit is laid out with the same length.
+*/
+var CPTextContainerDefaultLength = 1e7;
+
 /*!
     @ingroup appkit
     @class CPTextContainer
@@ -80,10 +86,9 @@ CPLineMovesUp = 4;
 @implementation CPTextContainer : CPObject
 {
     float           _lineFragmentPadding    @accessors(property=lineFragmentPadding);
-    CGSize          _size                   @accessors(property=containerSize);
+    CGSize          _size;
     CPLayoutManager _layoutManager          @accessors(property=layoutManager);
     CPTextView      _textView               @accessors(property=textView);
-    BOOL            _inResizing;
     BOOL            _widthTracksTextView;
     BOOL            _heightTracksTextView;
 }
@@ -92,22 +97,37 @@ CPLineMovesUp = 4;
 // MARK: -
 // MARK: Init methods
 
-- (id)initWithContainerSize:(CGSize)aSize
+/*!
+    Initializes a text container with the size of the area for text.
+    @param aSize the size. See \c -setSize:.
+*/
+- (id)initWithSize:(CGSize)aSize
 {
     self = [super init];
 
     if (self)
     {
-        _size = aSize;
+        _size = CGSizeMakeCopy(aSize);
         [self _init];
     }
 
     return self;
 }
 
+/*!
+    The older name of \c -initWithSize:.
+*/
+- (id)initWithContainerSize:(CGSize)aSize
+{
+    return [self initWithSize:aSize];
+}
+
+/*!
+    Initializes a text container that is 1e7 points wide and high.
+*/
 - (id)init
 {
-    return [self initWithContainerSize:CPMakeSize(1e7, 1e7)];
+    return [self initWithSize:CGSizeMake(CPTextContainerDefaultLength, CPTextContainerDefaultLength)];
 }
 
 - (void)_init
@@ -162,23 +182,69 @@ CPLineMovesUp = 4;
         [newLayoutManager addTextContainer:self];
 }
 
-- (void)setContainerSize:(CGSize)someSize
+/*!
+    Returns the size of the area for text. See \c -setSize:.
+*/
+- (CGSize)size
 {
-    var oldSize = _size;
+    return CGSizeMakeCopy(_size);
+}
 
-    _size = CGSizeMakeCopy(someSize);
+/*!
+    Sets the size of the area for text, and lays the text out again. Lines wrap at the width. Text that does
+    not fit into the height continues in the next text container of the layout manager.
 
-    if (oldSize.width != _size.width)
-    {
-        _inResizing = YES;
-        [_layoutManager invalidateLayoutForCharacterRange:CPMakeRange(0, [[_layoutManager textStorage] length])
-                                                   isSoft:NO
-                                     actualCharacterRange:NULL];
+    A width or a height of 0 or less means that there is no limit.
+    @param aSize the size
+*/
+- (void)setSize:(CGSize)aSize
+{
+    if (CGSizeEqualToSize(_size, aSize))
+        return;
 
-        [_layoutManager _validateLayoutAndGlyphs];
-        [_textView sizeToFit]; // this is necessary to adopt the height of CPTextView in case of rewrapping
-        _inResizing = NO;
-    }
+    _size = CGSizeMakeCopy(aSize);
+    [_layoutManager textContainerChangedGeometry:self];
+}
+
+/*!
+    The older name of \c -size.
+*/
+- (CGSize)containerSize
+{
+    return [self size];
+}
+
+/*!
+    The older name of \c -setSize:.
+*/
+- (void)setContainerSize:(CGSize)aSize
+{
+    [self setSize:aSize];
+}
+
+/* @ignore
+    Returns the size that the layout uses. A width or a height without a limit is as large as that of a new
+    text container.
+*/
+- (CGSize)_layoutSize
+{
+    return CGSizeMake(_size.width > 0.0 ? _size.width : CPTextContainerDefaultLength,
+                      _size.height > 0.0 ? _size.height : CPTextContainerDefaultLength);
+}
+
+/*!
+    Sets the space between the text and each end of a line, and lays the text out again. The default is 5.
+
+    To give a text a margin, use the text container inset of the text view or the indents of the paragraphs.
+    @param aPadding the space in points
+*/
+- (void)setLineFragmentPadding:(float)aPadding
+{
+    if (_lineFragmentPadding === aPadding)
+        return;
+
+    _lineFragmentPadding = aPadding;
+    [_layoutManager textContainerChangedGeometry:self];
 }
 
 // Controls whether the receiver adjusts the width of its bounding rectangle when its text view is resized.
@@ -245,7 +311,7 @@ CPLineMovesUp = 4;
     if (_heightTracksTextView)
         newSize.height = MAX(0.0, frameSize.height - 2.0 * inset.height);
 
-    [self setContainerSize:newSize];
+    [self setSize:newSize];
 }
 
 /*!
@@ -296,7 +362,9 @@ CPLineMovesUp = 4;
 
 - (BOOL)containsPoint:(CGPoint)aPoint
 {
-    return CGRectContainsPoint(CGRectMake(0, 0, _size.width, _size.height), aPoint);
+    var size = [self _layoutSize];
+
+    return CGRectContainsPoint(CGRectMake(0, 0, size.width, size.height), aPoint);
 }
 
 - (BOOL)isSimpleRectangularTextContainer
@@ -309,7 +377,8 @@ CPLineMovesUp = 4;
                         movementDirection:(CPLineMovementDirection)movement
                             remainingRect:(CGRectPointer)remainingRect
 {
-    var resultRect = CGRectCreateCopy(proposedRect);
+    var resultRect = CGRectCreateCopy(proposedRect),
+        width = [self _layoutSize].width;
 
     if (sweep != CPLineSweepRight || movement != CPLineMovesDown)
     {
@@ -317,8 +386,8 @@ CPLineMovesUp = 4;
         return CGRectMakeZero();
     }
 
-    if (resultRect.origin.x + resultRect.size.width > _size.width)
-        resultRect.size.width = _size.width - resultRect.origin.x;
+    if (resultRect.origin.x + resultRect.size.width > width)
+        resultRect.size.width = width - resultRect.origin.x;
 
     if (resultRect.size.width < 0)
         resultRect = CGRectMakeZero();
@@ -328,7 +397,7 @@ CPLineMovesUp = 4;
         remainingRect.origin.x = resultRect.origin.x + resultRect.size.width;
         remainingRect.origin.y = resultRect.origin.y;
         remainingRect.size.height =  resultRect.size.height;
-        remainingRect.size.width = _size.width - (resultRect.origin.x + resultRect.size.width);
+        remainingRect.size.width = width - (resultRect.origin.x + resultRect.size.width);
     }
 
     return resultRect;
