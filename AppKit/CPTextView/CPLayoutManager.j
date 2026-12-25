@@ -1848,6 +1848,7 @@ var _objectsInRange = function(aList, aRange)
         underlineColor: [attributes objectForKey:CPUnderlineColorAttributeName],
         strikethrough: [attributes objectForKey:CPStrikethroughStyleAttributeName] || CPUnderlineStyleNone,
         strikethroughColor: [attributes objectForKey:CPStrikethroughColorAttributeName],
+        shadow: [attributes objectForKey:CPShadowAttributeName],
         baselineOffset: baselineOffset,
         wordSpacing: 0.0
     };
@@ -2199,6 +2200,9 @@ var _objectsInRange = function(aList, aRange)
     if (aRun.bgcolor)
         aRun.elem.style.backgroundColor = [aRun.bgcolor cssString];
 
+    if (aRun.shadow)
+        aRun.elem.style.textShadow = [aRun.shadow cssString];
+
     // A line without a color of its own has that of the text, and follows it.
     if (aRun.underlineColor || aRun.strikethroughColor)
         [self _drawLinesOfRun:aRun];
@@ -2227,6 +2231,10 @@ var _objectsInRange = function(aList, aRange)
             {
                 if (run.wordSpacing)
                     run.elem.style.wordSpacing = run.wordSpacing + "px";
+
+                // The lines that the browser draws are inside this element, so they have the shadow too.
+                if (run.shadow)
+                    run.elem.style.textShadow = [run.shadow cssString];
 
                 [self _drawLinesOfRun:run];
             }

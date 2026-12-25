@@ -40,6 +40,18 @@ var CPLayoutManagerTestLineColors = [];
 @end
 
 /*
+    Makes a plain object with a style where a browser would make an element.
+*/
+@implementation _CPLayoutManagerTestDrawnLineFragment : _CPLineFragment
+
+- (id)createDOMElementWithText:(CPString)aString andFont:(CPFont)aFont andColor:(CPColor)fgColor andBackgroundColor:(CPColor)bgColor
+{
+    return {style: {}};
+}
+
+@end
+
+/*
     Raises an exception after two lines, as long as it is told to fail.
 */
 @implementation _CPLayoutManagerTestTypesetter : CPSimpleTypesetter
@@ -1028,6 +1040,65 @@ var CPLayoutManagerTestLineColors = [];
     [self colorsAfterDrawingInAppearanceNamed:CPAppearanceNameDarkAqua theme:theme];
 
     [self assert:[[[CPColor blackColor] cssString], [[CPColor whiteColor] cssString]] equals:CPLayoutManagerTestLineColors];
+}
+
+// MARK: - Shadows
+
+/*
+    Lays out three letters with this shadow in a text view, which has not drawn them yet. The text counts as being
+    in the text view already, because without a browser nothing can be added to it.
+*/
+- (void)layOutTextWithShadow:(CPShadow)aShadow
+{
+    var text = [self attributedStringWithString:@"abc" lineSpacing:0.0];
+
+    [text addAttribute:CPShadowAttributeName value:aShadow range:CPMakeRange(0, 3)];
+    [self layOutAttributedString:text];
+
+    [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 20.0) textContainer:firstContainer];
+    [layoutManager setLineFragmentFactory:[_CPLayoutManagerTestDrawnLineFragment class]];
+    [layoutManager textContainerChangedGeometry:firstContainer];
+
+    layoutManager._lineFragments[0]._runs[0].DOMactive = YES;
+}
+
+/*
+    Draws the text as a text view with this appearance does, and returns the CSS text shadow of its element.
+*/
+- (CPString)shadowAfterDrawingInAppearanceNamed:(CPString)aName
+{
+    [self colorsAfterDrawingInAppearanceNamed:aName theme:nil];
+
+    return layoutManager._lineFragments[0]._runs[0].elem.style.textShadow;
+}
+
+/*
+    A positive offset moves the shadow to the right and down, as in CSS. The color of the shadow follows the
+    appearance.
+*/
+- (void)testTextIsDrawnWithItsShadow
+{
+    var color = [[_CPLayoutManagerTestColor alloc] _initDynamicColor],
+        geometry = @" 1px 2.5px 3px";
+
+    [color setDarkTheme:[[CPTheme alloc] initWithName:@"CPLayoutManagerTest"]];
+    [self layOutTextWithShadow:[CPShadow shadowWithOffset:CGSizeMake(1.0, 2.5) blurRadius:3.0 color:color]];
+
+    [self assert:[[CPColor blackColor] cssString] + geometry equals:[self shadowAfterDrawingInAppearanceNamed:CPAppearanceNameAqua]];
+    [self assert:[[CPColor whiteColor] cssString] + geometry equals:[self shadowAfterDrawingInAppearanceNamed:CPAppearanceNameDarkAqua]];
+}
+
+/*
+    NSShadow has a default color. A shadow whose color was set to nil is not drawn.
+*/
+- (void)testAShadowWithoutAColorIsNotDrawn
+{
+    var shadow = [[CPShadow alloc] init];
+
+    [shadow setShadowColor:nil];
+    [self layOutTextWithShadow:shadow];
+
+    [self assert:@"none" equals:[self shadowAfterDrawingInAppearanceNamed:CPAppearanceNameAqua]];
 }
 
 // MARK: - The text view

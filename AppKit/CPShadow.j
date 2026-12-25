@@ -86,11 +86,19 @@
 }
 
 /*!
-    Returns a CSS string representation of the shadow.
+    Returns the shadow as a value of the CSS properties text-shadow and box-shadow. As in CSS, a positive offset
+    moves the shadow to the right and down.
+
+    2026-12-25: Problem: a shadow with an offset of half a point was drawn a whole point away, and one without a
+    color gave a text that CSS does not accept. Cause: the offset and the blur radius were rounded, and the color
+    was taken to be there. Without a color, no shadow is drawn.
 */
 - (CPString)cssString
 {
-    return [_color cssString] + " " + ROUND(_offset.width) + @"px " + ROUND(_offset.height) + @"px " + ROUND(_blurRadius) + @"px";
+    if (!_color)
+        return @"none";
+
+    return [_color cssString] + " " + _offset.width + @"px " + _offset.height + @"px " + _blurRadius + @"px";
 }
 
 @end

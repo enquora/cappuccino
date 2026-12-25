@@ -36,7 +36,8 @@
     nothing, so each style here starts with one.
 
     A line takes the colour of the text, unless the text has an attribute for
-    the colour of the line as well.
+    the colour of the line as well. If the text has a shadow, a line that the
+    browser draws has it too.
 */
 @implementation UnderlineExample : CPObject
 
@@ -111,6 +112,20 @@
                 CPUnderlineStyleAttributeName: CPUnderlineStyleSingle,
                 CPStrikethroughStyleAttributeName: CPUnderlineStyleThick | CPUnderlineStyleByWord,
                 CPStrikethroughColorAttributeName: red
+            }
+        },
+        {
+            text: @"A single line below text with a sharp grey shadow",
+            attributes: @{
+                CPUnderlineStyleAttributeName: CPUnderlineStyleSingle,
+                CPShadowAttributeName: [CPShadow shadowWithOffset:CGSizeMake(2.0, 2.0) blurRadius:0.0 color:[CPColor secondaryLabelColor]]
+            }
+        },
+        {
+            text: @"A line through text with a blurred red shadow",
+            attributes: @{
+                CPStrikethroughStyleAttributeName: CPUnderlineStyleSingle,
+                CPShadowAttributeName: [CPShadow shadowWithOffset:CGSizeMake(0.0, 4.0) blurRadius:3.0 color:red]
             }
         }
     ];
