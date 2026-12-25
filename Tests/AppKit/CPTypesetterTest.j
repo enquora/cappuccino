@@ -215,7 +215,8 @@ var CPTypesetterTestMaximumLineCount = 20;
 
     [self assert:234.0 equals:[self displayedWidthOfAttachment:attachment]];
     [self assert:117.0 equals:[[attachment _attachmentView] frameSize].height message:@"the image keeps its proportions"];
-    [self assertOrigin:CGPointMake(41.0, 0.0) ofLineFragmentAtIndex:4];
+    [self assertRange:CPMakeRange(0, 5) ofLineFragmentAtIndex:4];
+    [self assert:[41.0, 234.0] equals:[self extentOfCharacterAtIndex:4]];
 }
 
 - (void)testImagesThatFillTheirLinesStandBelowEachOther
@@ -453,7 +454,7 @@ var CPTypesetterTestMaximumLineCount = 20;
 }
 
 /*
-    Returns the range of each line fragment. A line has one, and one more for each tab in it.
+    Returns the range of each line fragment. Each line has one.
 */
 - (CPArray)rangesOfLineFragments
 {
@@ -512,8 +513,8 @@ var CPTypesetterTestMaximumLineCount = 20;
 {
     var modes = [CPLineBreakByWordWrapping, CPLineBreakByCharWrapping],
         strings = [[self lettersWithCount:35], @"\t" + [self lettersWithCount:35], [self lettersWithCount:29] + @" bb"],
-        expectedRanges = [[[@"{0, 29}", @"{29, 6}"], [@"{0, 1}", @"{1, 26}", @"{27, 9}"], [@"{0, 30}", @"{30, 2}"]],
-                          [[@"{0, 29}", @"{29, 6}"], [@"{0, 1}", @"{1, 26}", @"{27, 9}"], [@"{0, 29}", @"{29, 3}"]]];
+        expectedRanges = [[[@"{0, 29}", @"{29, 6}"], [@"{0, 27}", @"{27, 9}"], [@"{0, 30}", @"{30, 2}"]],
+                          [[@"{0, 29}", @"{29, 6}"], [@"{0, 27}", @"{27, 9}"], [@"{0, 29}", @"{29, 3}"]]];
 
     [self makeLettersTenPointsWide];
 
@@ -552,7 +553,7 @@ var CPTypesetterTestMaximumLineCount = 20;
             [@"{0, 29}", @"{29, 1}"],
             [@"{0, 22}", @"{22, 8}"],
             [@"{0, 28}", @"{28, 3}"],
-            [@"{0, 1}", @"{1, 25}", @"{26, 3}"],
+            [@"{0, 26}", @"{26, 3}"],
             nil,
             [@"{0, 28}", @"{28, 4}"]
         ],
@@ -848,15 +849,7 @@ var CPTypesetterTestMaximumLineCount = 20;
 */
 - (CPArray)runsOfLineAtIndex:(unsigned)anIndex
 {
-    var fragments = layoutManager._lineFragments,
-        index = [fragments indexOfObject:[layoutManager _firstLineFragmentForLineFromLocation:anIndex]],
-        runs = [];
-
-    do
-        runs = runs.concat(fragments[index]._runs);
-    while (!fragments[index++]._isLast && index < fragments.length);
-
-    return runs;
+    return [layoutManager _lineFragmentForLocation:anIndex]._runs;
 }
 
 /*
@@ -959,7 +952,7 @@ var CPTypesetterTestMaximumLineCount = 20;
 }
 
 /*
-    A tab keeps the width that it has in the complete line. Each of these lines has more than one line fragment.
+    A tab keeps the width that it has in the complete line.
 */
 - (void)testALineWithTabsIsTruncatedAsAWhole
 {
@@ -983,7 +976,7 @@ var CPTypesetterTestMaximumLineCount = 20;
     [self assert:[253.0, 10.0] equals:[self extentOfCharacterAtIndex:31]];
     [self assert:[263.0, 18.0] equals:[self extentOfCharacterAtIndex:32]];
     [self assert:[281.0, 10.0] equals:[self extentOfCharacterAtIndex:33]];
-    [self assertOrigin:CGPointMake(253.0, 0.0) ofLineFragmentAtIndex:31];
+    [self assertOrigin:CGPointMake(5.0, 0.0) ofLineFragmentAtIndex:31];
 
     // The missing text begins before the tab and ends after it.
     [self layOutString:[self lettersWithCount:20] + @"\t" + [self lettersWithCount:20] lineBreakMode:CPLineBreakByTruncatingMiddle];
@@ -1236,7 +1229,7 @@ var CPTypesetterTestMaximumLineCount = 20;
 
 /*
     After a change, only some of the lines are laid out again. A complete layout of the same text shows
-    what they should be. The long line has a tab, so it has two line fragments.
+    what they should be. The long line has a tab.
 */
 - (void)testAChangeOfTheTextKeepsTheEllipsis
 {
@@ -1309,7 +1302,8 @@ var CPTypesetterTestMaximumLineCount = 20;
                  style:[self listItemStyleWithTailIndent:0.0]];
 
     // Beside the marker the image is 254 points wide and 127 high.
-    [self assertOrigin:CGPointMake(41.0, 0.0) ofLineFragmentAtIndex:4];
+    [self assertRange:CPMakeRange(0, 5) ofLineFragmentAtIndex:4];
+    [self assert:[41.0, 254.0] equals:[self extentOfCharacterAtIndex:4]];
     [self assertOrigin:CGPointMake(41.0, 127.0) ofLineFragmentAtIndex:5];
     [self assertRange:CPMakeRange(5, 13) ofLineFragmentAtIndex:5];
 }
@@ -1333,8 +1327,8 @@ var CPTypesetterTestMaximumLineCount = 20;
            attachments:[[self viewWithSize:CGSizeMake(240.0, 50.0)]]
                  style:[self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0]];
 
-    [self assertOrigin:CGPointMake(245.0, 0.0) ofLineFragmentAtIndex:1];
-    [self assertRange:CPMakeRange(1, 3) ofLineFragmentAtIndex:1];
+    [self assert:[245.0, 10.0] equals:[self extentOfCharacterAtIndex:1]];
+    [self assertRange:CPMakeRange(0, 4) ofLineFragmentAtIndex:1];
     [self assertOrigin:CGPointMake(5.0, 50.0) ofLineFragmentAtIndex:4];
 }
 
@@ -1345,12 +1339,12 @@ var CPTypesetterTestMaximumLineCount = 20;
     [self makeLettersTenPointsWide];
     [self layOutString:_CPAttachmentCharacterAsString + @" a" attachments:[[self viewWithSize:CGSizeMake(290.0, 50.0)]] style:style];
 
-    [self assertOrigin:CGPointMake(295.0, 0.0) ofLineFragmentAtIndex:1];
+    [self assertRange:CPMakeRange(0, 2) ofLineFragmentAtIndex:1];
     [self assertOrigin:CGPointMake(5.0, 50.0) ofLineFragmentAtIndex:2];
 
     [self layOutString:_CPAttachmentCharacterAsString + @"\na" attachments:[[self viewWithSize:CGSizeMake(290.0, 50.0)]] style:style];
 
-    [self assertOrigin:CGPointMake(295.0, 0.0) ofLineFragmentAtIndex:1];
+    [self assertRange:CPMakeRange(0, 2) ofLineFragmentAtIndex:1];
     [self assertOrigin:CGPointMake(5.0, 50.0) ofLineFragmentAtIndex:2];
 }
 
@@ -1365,7 +1359,8 @@ var CPTypesetterTestMaximumLineCount = 20;
 
     [textStorage deleteCharactersInRange:CPMakeRange(2, 3)];
 
-    [self assertOrigin:CGPointMake(275.0, 0.0) ofLineFragmentAtIndex:1];
+    [self assertRange:CPMakeRange(0, 2) ofLineFragmentAtIndex:1];
+    [self assert:[275.0, 10.0] equals:[self extentOfCharacterAtIndex:1]];
 }
 
 /*
@@ -1384,6 +1379,219 @@ var CPTypesetterTestMaximumLineCount = 20;
     [self assertOrigin:CGPointMake(5.0, 20.0) ofLineFragmentAtIndex:3];
     [self assertOrigin:CGPointMake(5.0, 70.0) ofLineFragmentAtIndex:4];
     [self assertRange:CPMakeRange(4, 4) ofLineFragmentAtIndex:4];
+}
+
+// MARK: One line fragment for each line
+
+- (CPParagraphStyle)styleWithAlignment:(CPTextAlignment)anAlignment
+{
+    var style = [self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0];
+
+    [style setAlignment:anAlignment];
+
+    return style;
+}
+
+/*
+    Tabs and attachments are glyphs of their line, and every glyph is as high as the line.
+*/
+- (void)testALineWithTabsAndAttachmentsIsOneLineFragment
+{
+    [self makeLettersTenPointsWide];
+    [self layOutString:@"a\tb" + _CPAttachmentCharacterAsString + @"c\nd"
+           attachments:[[self viewWithSize:CGSizeMake(40.0, 50.0)]]
+                 style:[self styleWithAlignment:CPLeftTextAlignment]];
+
+    [self assert:[@"{0, 6}", @"{6, 1}"] equals:[self rangesOfLineFragments]];
+    [self assertOrigin:CGPointMake(5.0, 50.0) ofLineFragmentAtIndex:6];
+
+    for (var i = 0; i < 6; i++)
+    {
+        var rect = [layoutManager boundingRectForGlyphRange:CPMakeRange(i, 1) inTextContainer:container];
+
+        [self assertOrigin:CGPointMake(5.0, 0.0) ofLineFragmentAtIndex:i];
+        [self assert:[0.0, 50.0] equals:[CGRectGetMinY(rect), CGRectGetHeight(rect)] message:@"index " + i];
+    }
+}
+
+- (void)testTheSelectionOnALineWithATabIsOneRectangle
+{
+    [self makeLettersTenPointsWide];
+    [self layOutString:@"one\ttwo\nthree" attachments:[] style:[self styleWithAlignment:CPLeftTextAlignment]];
+
+    // The tab ends 56 points from the beginning of the line. The selection goes from "n" to "w".
+    var rects = [layoutManager rectArrayForCharacterRange:CPMakeRange(1, 5)
+                             withinSelectedCharacterRange:CPMakeRange(1, 5)
+                                          inTextContainer:container
+                                                rectCount:nil];
+
+    [self assert:1 equals:rects.length];
+    [self assert:[15.0, 66.0] equals:[CGRectGetMinX(rects[0]), CGRectGetWidth(rects[0])]];
+}
+
+/*
+    With the tab, the first line is 38 points wide, and "b" begins 28 points after "a". With the view, the second
+    is 60 points wide, and "b" begins 50 points after "a". There is room for 290 points.
+*/
+- (void)testALineWithATabOrAnAttachmentIsAlignedAsAWhole
+{
+    var alignments = [CPLeftTextAlignment, CPCenterTextAlignment, CPRightTextAlignment, CPJustifiedTextAlignment],
+        expectedOriginsWithTab = [5.0, 131.0, 257.0, 5.0],
+        expectedOriginsWithView = [5.0, 120.0, 235.0, 5.0];
+
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < alignments.length; i++)
+    {
+        var style = [self styleWithAlignment:alignments[i]],
+            message = @"alignment " + alignments[i];
+
+        [self layOutString:@"a\tb" attachments:[] style:style];
+        [self assert:[expectedOriginsWithTab[i], 10.0] equals:[self extentOfCharacterAtIndex:0] message:message];
+        [self assert:[expectedOriginsWithTab[i] + 28.0, 10.0] equals:[self extentOfCharacterAtIndex:2] message:message];
+
+        [self layOutString:@"a" + _CPAttachmentCharacterAsString + @"b" attachments:[[self viewWithSize:CGSizeMake(40.0, 50.0)]] style:style];
+        [self assert:[expectedOriginsWithView[i], 10.0] equals:[self extentOfCharacterAtIndex:0] message:message];
+        [self assert:[expectedOriginsWithView[i] + 50.0, 10.0] equals:[self extentOfCharacterAtIndex:2] message:message];
+    }
+}
+
+/*
+    The view goes to the next line, and its width does not count on the line with the text.
+*/
+- (void)testTextBeforeAnAttachmentOnTheNextLineIsAligned
+{
+    [self makeLettersTenPointsWide];
+    [self layOutString:@"ab" + _CPAttachmentCharacterAsString
+           attachments:[[self viewWithSize:CGSizeMake(400.0, 50.0)]]
+                 style:[self styleWithAlignment:CPRightTextAlignment]];
+
+    [self assert:[@"{0, 2}", @"{2, 1}"] equals:[self rangesOfLineFragments]];
+    [self assert:[275.0, 10.0] equals:[self extentOfCharacterAtIndex:0]];
+}
+
+/*
+    The first line ends with "d ", and the word after it is on the second. The space at the end of a line keeps
+    its width. A tab ends the text that is justified, but an attachment does not.
+*/
+- (void)testAJustifiedLineWidensTheSpacesAfterItsLastTab
+{
+    var word = [self lettersWithCount:25];
+
+    [self makeLettersTenPointsWide];
+
+    // The tab ends at 56 points. Without the space at its end, the line is 86 points wide.
+    [self layOutString:@"a b\tc d " + word attachments:[] style:[self styleWithAlignment:CPJustifiedTextAlignment]];
+
+    var runs = [self runsOfLineAtIndex:0];
+
+    [self assert:[@"{0, 8}", @"{8, 25}"] equals:[self rangesOfLineFragments]];
+    [self assert:[25.0, 10.0] equals:[self extentOfCharacterAtIndex:2]];
+    [self assert:[61.0, 10.0] equals:[self extentOfCharacterAtIndex:4]];
+    [self assert:[285.0, 10.0] equals:[self extentOfCharacterAtIndex:6]];
+
+    // In a browser, each run is an element, which widens its spaces itself.
+    [self assert:[@"a b", @"c d "] equals:[runs[0].string, runs[2].string]];
+    [self assert:[0.0, 204.0] equals:[runs[0].wordSpacing, runs[2].wordSpacing]];
+
+    // With the view, the line is 100 points wide and has two spaces.
+    [self layOutString:@"a b" + _CPAttachmentCharacterAsString + @"c d " + word
+           attachments:[[self viewWithSize:CGSizeMake(40.0, 50.0)]]
+                 style:[self styleWithAlignment:CPJustifiedTextAlignment]];
+
+    [self assert:[@"{0, 8}", @"{8, 25}"] equals:[self rangesOfLineFragments]];
+    [self assert:[120.0, 10.0] equals:[self extentOfCharacterAtIndex:2]];
+    [self assert:[285.0, 10.0] equals:[self extentOfCharacterAtIndex:6]];
+}
+
+/*
+    Returns the distance of the baseline from the upper edge of the text container.
+*/
+- (float)baselineOfCharacterAtIndex:(unsigned)anIndex
+{
+    var rect = [layoutManager boundingRectForGlyphRange:CPMakeRange(anIndex, 1) inTextContainer:container],
+        font = [textStorage attribute:CPFontAttributeName atIndex:anIndex effectiveRange:nil];
+
+    return CGRectGetMinY(rect) + [layoutManager _characterOffsetAtLocation:anIndex] + [font ascender];
+}
+
+- (void)testTheTextBeforeAndAfterATabHasOneBaseline
+{
+    var sizes = [10.0, 20.0],
+        ranges = [CPMakeRange(0, 2), CPMakeRange(2, 1)];
+
+    [self layOutString:@"a\tb" attachments:[] style:[self styleWithAlignment:CPLeftTextAlignment]];
+
+    for (var i = 0; i < sizes.length; i++)
+    {
+        // Fonts are shared, so these have a name of their own.
+        var font = [CPFont fontWithName:@"CPTypesetterTest" size:sizes[i]];
+
+        font._ascender = 0.8 * sizes[i];
+        font._descender = -0.2 * sizes[i];
+        font._lineHeight = 1.2 * sizes[i];
+
+        [textStorage addAttribute:CPFontAttributeName value:font range:ranges[i]];
+    }
+
+    [self assert:16.0 equals:[self baselineOfCharacterAtIndex:0]];
+    [self assert:16.0 equals:[self baselineOfCharacterAtIndex:2]];
+}
+
+/*
+    The same view twice is one range of equal attributes in the text storage.
+*/
+- (void)testTheSameAttachmentTwiceIsNotShownAsText
+{
+    var view = [self viewWithSize:CGSizeMake(40.0, 50.0)];
+
+    [self layOutString:_CPAttachmentCharacterAsString + _CPAttachmentCharacterAsString
+           attachments:[view, view]
+                 style:[self styleWithAlignment:CPLeftTextAlignment]];
+
+    [self assert:@"" equals:[self textShownOnLineAtIndex:0]];
+    [self assert:2 equals:[self numberOfViewsOnLineAtIndex:0]];
+    [self assert:[45.0, 40.0] equals:[self extentOfCharacterAtIndex:1]];
+}
+
+/*
+    After a change, only some of the lines are laid out again. A complete layout of the same text shows
+    what they should be.
+*/
+- (void)testAChangeOfTheTextKeepsLinesWithTabs
+{
+    var alignments = [CPLeftTextAlignment, CPRightTextAlignment],
+        // The characters that are replaced, and the text that takes their place.
+        changes = [
+            [CPMakeRange(0, 0), @"\t"],
+            [CPMakeRange(1, 1), @""],
+            [CPMakeRange(4, 0), @"\t"],
+            [CPMakeRange(4, 0), @"\n"],
+            [CPMakeRange(4, 1), @""],
+            [CPMakeRange(5, 1), @""],
+            [CPMakeRange(9, 0), @"\t"],
+            [CPMakeRange(8, 1), @"\n"],
+            [CPMakeRange(11, 1), @""],
+            [CPMakeRange(14, 1), @""]
+        ];
+
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < alignments.length; i++)
+    {
+        for (var j = 0; j < changes.length; j++)
+        {
+            [self layOutString:@"a\tb\n\n\tcc\tdd\nee\tff\ng" attachments:[] style:[self styleWithAlignment:alignments[i]]];
+            [textStorage replaceCharactersInRange:changes[j][0] withString:changes[j][1]];
+
+            var description = [self descriptionOfLayout];
+
+            // Lays out the whole text.
+            [layoutManager textContainerChangedGeometry:container];
+
+            [self assert:[self descriptionOfLayout] equals:description message:@"alignment " + alignments[i] + @", change " + j];
+        }
+    }
 }
 
 @end

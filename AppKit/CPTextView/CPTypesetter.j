@@ -38,6 +38,7 @@
 @class CPLayoutManager
 @class CPTextContainer
 @class CPTextView
+@class _CPLineFragment
 
 /*
     CPTypesetterControlCharacterAction
@@ -137,8 +138,6 @@ var _CPTypesetterDecimalSeparator = function()
     BOOL                _isLineTooLong;     // for a line that does not break, if it reaches past the margin
 
     unsigned            _indexOfCurrentContainer;
-
-    CPArray             _lineFragments;
 }
 
 
@@ -209,12 +208,20 @@ var _CPTypesetterDecimalSeparator = function()
     return anIndex + length;
 }
 
+/* @ignore
+    Stores a complete line as one line fragment, and returns YES if the lines below it are as they were before,
+    so that the layout ends here.
+
+    2026-12-25: Problem: in a centered or right-aligned line with a tab, the text after the tab could cover the
+    text before it. If the text after the tab was larger, it had a baseline of its own. Cause: each tab and each
+    attachment ended a line fragment, and each of these was aligned on its own. Only the first glyph of a line
+    starts a line fragment, see setLineFragmentRect:forGlyphRange:usedRect: in Apple's NSLayoutManager.h.
+*/
 - (BOOL)_flushRange:(CPRange)lineRange
          lineOrigin:(CGPoint)lineOrigin
    currentContainer:(CPTextContainer)aContainer
        advancements:(CPArray)advancements
           lineCount:(unsigned)lineCount
-           sameLine:(BOOL)sameLine
         wordWrapped:(BOOL)wordWrapped
         rightMargin:(float)rightMargin
 {
@@ -245,9 +252,7 @@ var _CPTypesetterDecimalSeparator = function()
     [_layoutManager _appendNewLineFragmentInTextContainer:_currentTextContainer forGlyphRange:lineRange];
 
     var fragment = [_layoutManager._lineFragments lastObject];
-    fragment._isLast = !sameLine;
     fragment._isClipped = _isLineTooLong && _lineBreakMode === CPLineBreakByClipping;
-    _lineFragments.push(fragment);
 
     [_layoutManager setLineFragmentRect:rect forGlyphRange:lineRange usedRect:rect];
 
@@ -270,16 +275,21 @@ var _CPTypesetterDecimalSeparator = function()
             // before a tab on the same line, stay left aligned, as in Cocoa. The spare width is
             // spread evenly over the spaces inside the visible part of the line. The line fragment
             // draws its spans with the same extra word spacing.
-            if (wordWrapped && !sameLine)
+            if (wordWrapped)
             {
-                var spaceIndexes = [];
+                var spaceIndexes = [],
+                    justifiedStart = visibleLength;
 
-                for (var i = 0; i < visibleLength; i++)
+                // Goes back to the last tab, or to the beginning of the line.
+                for (; justifiedStart > 0; justifiedStart--)
                 {
-                    var charCode = theString.charCodeAt(lineRange.location + i);
+                    var charCode = theString.charCodeAt(lineRange.location + justifiedStart - 1);
+
+                    if (charCode === 9)
+                        break;
 
                     if (charCode === 32 || charCode === 160)
-                        spaceIndexes.push(i);
+                        spaceIndexes.push(justifiedStart - 1);
                 }
 
                 var spaceCount = spaceIndexes.length,
@@ -290,7 +300,7 @@ var _CPTypesetterDecimalSeparator = function()
                     for (var i = 0; i < spaceCount; i++)
                         advancements[spaceIndexes[i]].width += extraWidth;
 
-                    fragment._wordSpacing = extraWidth;
+                    [fragment _setWordSpacing:extraWidth fromIndex:lineRange.location + justifiedStart];
                 }
             }
             break;
@@ -299,20 +309,9 @@ var _CPTypesetterDecimalSeparator = function()
     [_layoutManager setLocation:CGPointMake(myX, _lineBase) forStartOfGlyphRange:lineRange];
     [_layoutManager _setAdvancements:advancements forGlyphRange:lineRange];
 
-    // fix the _lineFragments when fontsizes differ
-    var l = _lineFragments.length;
-
-    for (var i = 0 ; i < l ; i++)
-        [_lineFragments[i] _adjustForHeight:_lineHeight];
-
-    if (!sameLine)
-        [self _truncateLineAtRightMargin:rightMargin];
+    [self _truncateLineFragment:fragment atRightMargin:rightMargin];
 
     if (!lineCount)  // do not rescue on first line
-        return NO;
-
-    // Only a complete line shows whether an ellipsis is needed, and where. Its first fragments can still change.
-    if (sameLine && [self _truncatesLine])
         return NO;
 
     return ([_layoutManager _rescuingInvalidFragmentsWasPossibleForGlyphRange:lineRange]);
@@ -328,36 +327,31 @@ var _CPTypesetterDecimalSeparator = function()
 
 /* @ignore
     Shortens the current line to the room up to the margin, if it is too long and its line break mode shows an
-    ellipsis. The line is complete, and _lineFragments holds all of its text.
+    ellipsis.
 
     As many characters stay as fit beside the ellipsis: those at the end, those at the beginning, or the same
     number at both ends. The beginning then keeps the odd one, as in a cell. The line end is never missing.
     If there is no room for the whole ellipsis, it is cut off at the margin.
+    @param aFragment the line fragment of the current line
 */
-- (void)_truncateLineAtRightMargin:(float)rightMargin
+- (void)_truncateLineFragment:(_CPLineFragment)aFragment atRightMargin:(float)rightMargin
 {
     if (!_isLineTooLong || ![self _truncatesLine])
         return;
 
-    var count = _lineFragments.length,
-        firstFragment = _lineFragments[0],
-        lineStart = firstFragment._range.location,
-        lineEnd = CPMaxRange(_lineFragments[count - 1]._range),
-        x = CGRectGetMinX(firstFragment._fragmentRect),
-        availableWidth = MAX(0.0, rightMargin + [_currentTextContainer lineFragmentPadding] - x),
+    var lineStart = aFragment._range.location,
+        lineEnd = CPMaxRange(aFragment._range),
+        availableWidth = MAX(0.0, rightMargin + [_currentTextContainer lineFragmentPadding] - CGRectGetMinX(aFragment._fragmentRect)),
         theString = [_textStorage string],
         lastCharCode = theString.charCodeAt(lineEnd - 1),
-        frames = [];
-
-    for (var i = 0; i < count; i++)
-        frames = frames.concat([_lineFragments[i] glyphFrames]);
+        frames = [aFragment glyphFrames];
 
     if (lastCharCode === 10 || lastCharCode === 13)
         lineEnd--;
 
     var line = theString.substring(lineStart, lineEnd),
         missingRange = CPMakeRange(lineStart, lineEnd - lineStart),
-        ellipsis = [self _ellipsisForGlyphAtIndex:lineStart],
+        ellipsis = [self _ellipsisForGlyphAtIndex:lineStart inLineFragment:aFragment],
         keptWidth = 0.0,
         countAtStart = 0,
         countAtEnd = 0;
@@ -376,7 +370,7 @@ var _CPTypesetterDecimalSeparator = function()
             break;
 
         var range = CPMakeRange(rangeStart, rangeEnd - rangeStart),
-            rangeEllipsis = isAtStart ? [self _ellipsisForGlyphAtIndex:rangeStart] : ellipsis,
+            rangeEllipsis = isAtStart ? [self _ellipsisForGlyphAtIndex:rangeStart inLineFragment:aFragment] : ellipsis,
             width = keptWidth;
 
         for (var i = 0; i < characterRange.length; i++)
@@ -409,27 +403,20 @@ var _CPTypesetterDecimalSeparator = function()
             break;
     }
 
-    for (var i = 0; i < count; i++)
-    {
-        var fragment = _lineFragments[i];
-
-        [fragment _replaceGlyphsInRange:missingRange withEllipsis:ellipsis.run width:ellipsisWidth];
-        [fragment _setOriginX:x glyphOffset:glyphOffset];
-        fragment._isClipped = ellipsisWidth < ellipsis.width;
-
-        x = CGRectGetMaxX(fragment._fragmentRect);
-    }
+    [aFragment _replaceGlyphsInRange:missingRange withEllipsis:ellipsis.run width:ellipsisWidth];
+    [aFragment _setGlyphOffset:glyphOffset];
+    aFragment._isClipped = ellipsisWidth < ellipsis.width;
 }
 
 /* @ignore
     Returns an ellipsis with the attributes of the character that it replaces, and its width.
 */
-- (JSObject)_ellipsisForGlyphAtIndex:(unsigned)anIndex
+- (JSObject)_ellipsisForGlyphAtIndex:(unsigned)anIndex inLineFragment:(_CPLineFragment)aFragment
 {
-    var run = [_lineFragments[0] _runWithString:CPTypesetterEllipsis
-                                          range:CPMakeRange(anIndex, 1)
-                                     attributes:[_textStorage attributesAtIndex:anIndex effectiveRange:nil]
-                                    textStorage:_textStorage];
+    var run = [aFragment _runWithString:CPTypesetterEllipsis
+                                  range:CPMakeRange(anIndex, 1)
+                             attributes:[_textStorage attributesAtIndex:anIndex effectiveRange:nil]
+                            textStorage:_textStorage];
 
     return {run: run, width: [CPTypesetterEllipsis sizeWithFont:run.font inWidth:NULL].width};
 }
@@ -465,9 +452,8 @@ var _CPTypesetterDecimalSeparator = function()
         containerSizeWidth = containerSize.width - 2.0 * lineFragmentPadding,
         containerSizeHeight = containerSize.height,
         lineRange = CPMakeRange(glyphIndex, 0),
-        wrapRange = CPMakeRange(0, 0),
+        wrapRange = nil,        // the line up to the last place where it can break, nil if there is no such place
         wrapWidth = 0,
-        followsAttachment = NO,
         isNewline = NO,
         isTabStop = NO,
         isAttachment = NO,
@@ -496,12 +482,8 @@ var _CPTypesetterDecimalSeparator = function()
         currentParagraphLineSpacing,
         currentParagraphLineBreakMode;
 
-    // Track physical line starts to prevent overwriting lineOrigin.x in tab segments
-    var isStartOfPhysicalLine = YES;
-
     // Track paragraph indents and margins
-    var isFirstLineOfLayout = YES,
-        isFirstLineOfParagraph = YES,
+    var isFirstLineOfParagraph = YES,
         rightMargin = containerSizeWidth;
 
     if (glyphIndex > 0)
@@ -527,8 +509,6 @@ var _CPTypesetterDecimalSeparator = function()
     if (maximumNumberOfLines && numLinesInContainer >= maximumNumberOfLines)
         return;
 
-    _lineFragments = [];
-
     for (; numLines != maxNumLines && glyphIndex < numberOfGlyphs; glyphIndex++)
     {
         // check whether there is any change in the attributes from here on
@@ -551,8 +531,8 @@ var _CPTypesetterDecimalSeparator = function()
             else
                 rightMargin = containerSizeWidth;
 
-            // If we are at the start of a physical line, we update lineOrigin.x
-            if (isStartOfPhysicalLine)
+            // If we are at the start of a line, we update lineOrigin.x
+            if (!lineRange.length)
             {
                 if (glyphIndex > 0)
                 {
@@ -564,23 +544,6 @@ var _CPTypesetterDecimalSeparator = function()
                     isFirstLineOfParagraph = YES;
                 }
                 lineOrigin.x = isFirstLineOfParagraph ? [_currentParagraph firstLineHeadIndent] : [_currentParagraph headIndent];
-                isFirstLineOfLayout = NO;
-            }
-
-            // Handle the layout's very first line indentation
-            if (isFirstLineOfLayout)
-            {
-                if (glyphIndex > 0)
-                {
-                    var prevChar = theString.charCodeAt(glyphIndex - 1);
-                    isFirstLineOfParagraph = (prevChar === 10 || prevChar === 13);
-                }
-                else
-                {
-                    isFirstLineOfParagraph = YES;
-                }
-                lineOrigin.x = isFirstLineOfParagraph ? [_currentParagraph firstLineHeadIndent] : [_currentParagraph headIndent];
-                isFirstLineOfLayout = NO;
             }
 
             if (!currentFont)
@@ -643,7 +606,7 @@ var _CPTypesetterDecimalSeparator = function()
 
         if (!lineRange.length || glyphIndex >= characterEnd)
         {
-            // An attachment has a line fragment of its own, so nothing joins it.
+            // An attachment is a character of its own, so nothing joins it.
             characterStart = glyphIndex;
             characterEnd = currentCharCode === CPAttachmentCharacter ? glyphIndex + 1 : [self _endOfCharacterAtIndex:glyphIndex];
 
@@ -675,9 +638,6 @@ var _CPTypesetterDecimalSeparator = function()
         lineRange.length++;
         measuringRange.length++;
 
-        // We are processing characters, so we are no longer at the start of a physical line
-        isStartOfPhysicalLine = NO;
-
         // Text past the end of a clipped line takes no room, so it is not measured. It can be very long.
         var clipsLine = _lineBreakMode === CPLineBreakByClipping,
             truncatesLine = [self _truncatesLine],
@@ -687,11 +647,9 @@ var _CPTypesetterDecimalSeparator = function()
         {
             case CPAttachmentCharacter:
             {
-                // _lineFragments holds the fragments already stored for this physical line, for
-                // example those of a list item's marker, which ends with a tab.
                 var attributes = [_textStorage attributesAtIndex:glyphIndex effectiveRange:nil],
                     attachment = [attributes objectForKey:CPAttachmentAttributeName],
-                    isFirstOnLine = !_lineFragments.length && lineRange.length === 1;
+                    isFirstOnLine = lineRange.length === 1;
 
                 /*
                     2026-12-23: AppKit asks an attachment for its bounds during layout, and gives
@@ -719,7 +677,14 @@ var _CPTypesetterDecimalSeparator = function()
                 rangeWidth = prevRangeWidth + viewSize.width; // undo sizing of dummy character
 
                 isAttachment = YES;
+
+                /*
+                    2026-12-25: Problem: centered or right-aligned text stood too far to the left if the
+                    attachment after it went to the next line. Cause: the width of the attachment still
+                    counted on the line that it had left.
+                */
                 wrapRange = CPMakeRange(lineRange.location, lineRange.length - 1); // wrap before image
+                wrapWidth = prevRangeWidth;
 
                 /*
                     2026-12-23: A line can break before an attachment and after it (Unicode
@@ -733,9 +698,11 @@ var _CPTypesetterDecimalSeparator = function()
                     AppKit.
                 */
                 if (isFirstOnLine)
+                {
                     wrapRange.length++;
+                    wrapWidth = rangeWidth;
+                }
 
-                wrapWidth = rangeWidth;
                 wrapRange._height = _lineHeight;
                 wrapRange._base = _lineBase;
 
@@ -886,9 +853,9 @@ var _CPTypesetterDecimalSeparator = function()
                 The typesetter knew no place to break after an attachment, so the first letter that
                 did not fit stayed on the line, outside the margin, and the next line began with
                 the letter after it. The line now breaks after the attachment, and the word moves
-                down as a whole. wrapRange is empty then: the line holds nothing more.
+                down as a whole.
             */
-            if ((wrapWidth || followsAttachment) && !breaksAtCharacter)
+            if (wrapRange && !breaksAtCharacter)
             {
                 lineRange   = wrapRange;
                _lineWidth   = wrapWidth;
@@ -901,7 +868,7 @@ var _CPTypesetterDecimalSeparator = function()
                 outside the margin. Cause: the line broke after the first character that does not fit, not
                 before it. The first character on a line stays there, so that each line takes at least one.
             */
-            else if (!isNewline && !isAttachment && (breaksAtCharacter || !isTabStop) && (characterStart > lineRange.location || _lineFragments.length))
+            else if (!isNewline && !isAttachment && (breaksAtCharacter || !isTabStop) && characterStart > lineRange.location)
             {
                 lineRange.length = characterStart - lineRange.location;
                _lineWidth   = previousLineWidth;
@@ -921,98 +888,90 @@ var _CPTypesetterDecimalSeparator = function()
             glyphIndex = CPMaxRange(lineRange) - 1;
         }
 
-        if (isNewline || isTabStop || isAttachment)
+        if (isNewline)
         {
-            if ([self _flushRange:lineRange lineOrigin:lineOrigin currentContainer:_currentTextContainer advancements:advancements lineCount:numLines sameLine:!isNewline wordWrapped:isWordWrapped rightMargin:rightMargin])
+            if ([self _flushRange:lineRange lineOrigin:lineOrigin currentContainer:_currentTextContainer advancements:advancements lineCount:numLines wordWrapped:isWordWrapped rightMargin:rightMargin])
                 return;
 
-            if (isTabStop || isAttachment)
-               lineOrigin.x += rangeWidth;
+            if (currentParagraphMinimumLineHeight && currentParagraphMinimumLineHeight > _lineHeight)
+                _lineHeight = currentParagraphMinimumLineHeight;
 
-            // Whether an attachment on this line stands directly before the text that follows.
-            followsAttachment = isAttachment && !isNewline;
+            if (currentParagraphMaximumLineHeight && currentParagraphMaximumLineHeight < _lineHeight)
+                _lineHeight = currentParagraphMaximumLineHeight;
 
-            if (isNewline)
+            lineOrigin.y += _lineHeight;
+
+            if (currentParagraphLineSpacing)
+                lineOrigin.y += currentParagraphLineSpacing;
+
+            numLinesInContainer++;
+
+            var hasMaximumNumberOfLines = maximumNumberOfLines && numLinesInContainer >= maximumNumberOfLines;
+
+            if ((hasMaximumNumberOfLines || lineOrigin.y > containerSizeHeight) && _indexOfCurrentContainer < textContainersCount - 1)
             {
-                if (currentParagraphMinimumLineHeight && currentParagraphMinimumLineHeight > _lineHeight)
-                    _lineHeight = currentParagraphMinimumLineHeight;
-
-                if (currentParagraphMaximumLineHeight && currentParagraphMaximumLineHeight < _lineHeight)
-                    _lineHeight = currentParagraphMaximumLineHeight;
-
-                lineOrigin.y += _lineHeight;
-
-                if (currentParagraphLineSpacing)
-                    lineOrigin.y += currentParagraphLineSpacing;
-
-                numLinesInContainer++;
-
-                var hasMaximumNumberOfLines = maximumNumberOfLines && numLinesInContainer >= maximumNumberOfLines;
-
-                if ((hasMaximumNumberOfLines || lineOrigin.y > containerSizeHeight) && _indexOfCurrentContainer < textContainersCount - 1)
-                {
-                    _currentTextContainer = textContainers[++_indexOfCurrentContainer];
-                    containerSize = [_currentTextContainer _layoutSize];
-                    lineFragmentPadding = [_currentTextContainer lineFragmentPadding];
-                    containerSizeWidth = containerSize.width - 2.0 * lineFragmentPadding;
-                    containerSizeHeight = containerSize.height;
-                    maximumNumberOfLines = [_currentTextContainer maximumNumberOfLines];
-                    containerLineBreakMode = [_currentTextContainer lineBreakMode];
-                    numLinesInContainer = 0;
-                }
-                else if (hasMaximumNumberOfLines)
-                {
-                    // The last text container is full. The text ends here, without an empty line after it.
-                    [_layoutManager setExtraLineFragmentRect:CGRectMakeZero() usedRect:CGRectMakeZero() textContainer:nil];
-                    return;
-                }
-
-                isFirstLineOfParagraph = !isWordWrapped;
-                lineOrigin.x = isFirstLineOfParagraph ? [_currentParagraph firstLineHeadIndent] : [_currentParagraph headIndent];
-
-                numLines++;
-                isNewline = NO;
-                _isLineTooLong = NO;
-                _lineFragments = [];
-                _lineHeight    = 0;
-                _lineBase      = 0;
-                isStartOfPhysicalLine = YES;
+                _currentTextContainer = textContainers[++_indexOfCurrentContainer];
+                containerSize = [_currentTextContainer _layoutSize];
+                lineFragmentPadding = [_currentTextContainer lineFragmentPadding];
+                containerSizeWidth = containerSize.width - 2.0 * lineFragmentPadding;
+                containerSizeHeight = containerSize.height;
+                maximumNumberOfLines = [_currentTextContainer maximumNumberOfLines];
+                containerLineBreakMode = [_currentTextContainer lineBreakMode];
+                numLinesInContainer = 0;
+            }
+            else if (hasMaximumNumberOfLines)
+            {
+                // The last text container is full. The text ends here, without an empty line after it.
+                [_layoutManager setExtraLineFragmentRect:CGRectMakeZero() usedRect:CGRectMakeZero() textContainer:nil];
+                return;
             }
 
-            isTabStop       = NO;
-            isAttachment    = NO;
+            isFirstLineOfParagraph = !isWordWrapped;
+            lineOrigin.x = isFirstLineOfParagraph ? [_currentParagraph firstLineHeadIndent] : [_currentParagraph headIndent];
+
+            numLines++;
+            isNewline       = NO;
             isWordWrapped   = NO;
+            _isLineTooLong  = NO;
+            _lineHeight     = 0;
+            _lineBase       = 0;
             _lineWidth      = 0;
             advancements    = [];
             currentAnchor   = 0;
             prevRangeWidth  = 0;
             lineRange       = CPMakeRange(glyphIndex + 1, 0);
             measuringRange  = CPMakeRange(glyphIndex + 1, 0);
-            wrapWidth       = 0;
-
-            // A break before the next character leaves the line as high as it is now.
-            wrapRange         = CPMakeRange(glyphIndex + 1, 0);
-            wrapRange._height = _lineHeight;
-            wrapRange._base   = _lineBase;
+            wrapRange       = nil;
         }
+        else if (isTabStop || isAttachment)
+        {
+            // The text after a tab or an attachment is measured from there on.
+            currentAnchor   = rangeWidth;
+            measuringRange  = CPMakeRange(glyphIndex + 1, 0);
+
+            // The line can break after an attachment. After a tab, it no longer breaks at a space before the tab.
+            wrapRange       = nil;
+
+            if (isAttachment)
+            {
+                wrapRange = CPMakeRangeCopy(lineRange);
+                wrapWidth = rangeWidth;
+                wrapRange._height = _lineHeight;
+                wrapRange._base = _lineBase;
+            }
+        }
+
+        isTabStop    = NO;
+        isAttachment = NO;
     }
 
     // Flush remaining characters
     if (lineRange.length)
-        [self _flushRange:lineRange lineOrigin:lineOrigin currentContainer:_currentTextContainer advancements:advancements lineCount:numLines sameLine:NO wordWrapped:NO rightMargin:rightMargin];
-
-    // A text that ends with a tab or an attachment has no characters left, but its last line ends here as well.
-    else
-        [self _truncateLineAtRightMargin:rightMargin];
+        [self _flushRange:lineRange lineOrigin:lineOrigin currentContainer:_currentTextContainer advancements:advancements lineCount:numLines wordWrapped:NO rightMargin:rightMargin];
 
     // The empty line after the text starts inside the padding, and at least 1 point in, so the insertion point stays visible.
     var rect = CGRectMake(MAX(1.0, lineFragmentPadding), lineOrigin.y - descent, containerSizeWidth, currentFontLineHeight);
     [_layoutManager setExtraLineFragmentRect:rect usedRect:rect textContainer:_currentTextContainer];
-
-    var fragment = [_layoutManager._lineFragments lastObject];
-
-    if (fragment)
-        fragment._isLast = YES;
 }
 
 @end

@@ -526,10 +526,7 @@ var CPLayoutManagerTestDrawnLines = [];
     [self assertGlyph:0 fraction:0.0 atPoint:CGPointMake(right, 5.0) inTextContainer:firstContainer];
 }
 
-/*
-    A tab and an attachment each end a line fragment, so a line with one of them has several.
-*/
-- (void)testAPointBesideALineWithSeveralLineFragments
+- (void)testAPointBesideALineWithATabOrAnAttachment
 {
     [self layOutAttributedString:[self attributedStringWithString:@"one\ttwo" lineSpacing:0.0]];
 

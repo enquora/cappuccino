@@ -468,7 +468,7 @@ _oncontextmenuhandler = function () { return false; };
 }
 
 /* @ignore
-    Returns how many lines are laid out in aTextContainer. A line can have several fragments.
+    Returns how many lines are laid out in aTextContainer.
 */
 - (unsigned)_numberOfLinesInTextContainer:(CPTextContainer)aTextContainer
 {
@@ -479,7 +479,7 @@ _oncontextmenuhandler = function () { return false; };
 
     for (var i = 0; i < count; i++)
     {
-        if (_lineFragments[i]._textContainer === aTextContainer && _lineFragments[i]._isLast)
+        if (_lineFragments[i]._textContainer === aTextContainer)
             numberOfLines++;
     }
 
@@ -527,9 +527,6 @@ _oncontextmenuhandler = function () { return false; };
         {
             if (_lineFragments[i]._isInvalid)
             {
-                while (i > 0 && !_lineFragments[i - 1]._isLast)
-                    i--;
-
                 startIndex = _lineFragments[i]._range.location;
                 removeRange.location = i;
                 removeRange.length = l - i;
@@ -641,7 +638,7 @@ _oncontextmenuhandler = function () { return false; };
         isIdentical = NO;
 
         // deleting newline in its own line-> move up instead of re-layouting
-        if (newLength < oldLength && oldLineFragment._range.length == 1 && newLineFragment._range.length > 1 && newLineFragment._range.location === oldLineFragment._range.location && oldLineFragment._isLast)
+        if (newLength < oldLength && oldLineFragment._range.length == 1 && newLineFragment._range.length > 1 && newLineFragment._range.location === oldLineFragment._range.location)
         {
             isIdentical = YES;
             targetLine--;
@@ -649,7 +646,7 @@ _oncontextmenuhandler = function () { return false; };
         }
 
         // newline entered in its own line-> move down instead of re-layouting
-        if (newLength > oldLength && newLineFragment._range.length == 1 && oldLineFragment._range.length > 1 && newLineFragment._range.location === oldLineFragment._range.location && newLineFragment._isLast)
+        if (newLength > oldLength && newLineFragment._range.length == 1 && oldLineFragment._range.length > 1 && newLineFragment._range.location === oldLineFragment._range.location)
         {
             isIdentical = YES;
             startLineForDOMRemoval--;
@@ -958,21 +955,18 @@ _oncontextmenuhandler = function () { return false; };
 /* @ignore
     Returns the index of the glyph that is nearest to aPoint, and the fraction of it that lies before the point.
 
-    2026-12-25: Problem: a press between two lines put the insertion point at the end of the text. A press to
-    the left of a line with a tab put it after the last tab, and the Up arrow key did not leave such a line.
-    Cause: a point between two lines counted as below the text. A line with tabs or attachments has several
-    fragments, and for a point beside the line only the last one was used. For any point without a glyph, the
-    nearest glyph is the right one, see glyphIndexForPoint:inTextContainer:fractionOfDistanceThroughGlyph: in
-    Apple's NSLayoutManager.h.
+    2026-12-25: Problem: a press between two lines put the insertion point at the end of the text. Cause: a point
+    between two lines counted as below the text. For any point without a glyph, the nearest glyph is the right
+    one, see glyphIndexForPoint:inTextContainer:fractionOfDistanceThroughGlyph: in Apple's NSLayoutManager.h.
 */
 - (JSObject)_glyphNearestToPoint:(CGPoint)aPoint inTextContainer:(CPTextContainer)aTextContainer
 {
     [self _ensureLayout];
 
-    // The nearest line. A fragment without text follows an attachment that fills its line.
+    // The nearest line.
     var fragments = _lineFragments.filter(function(aFragment)
         {
-            return aFragment._textContainer === aTextContainer && aFragment._range.length > 0;
+            return aFragment._textContainer === aTextContainer;
         }),
         count = fragments.length,
         nearestFragment = nil,
@@ -1000,36 +994,26 @@ _oncontextmenuhandler = function () { return false; };
         }
     }
 
-    // The nearest glyph on that line. All fragments of a line begin at the same height.
-    var lineTop = CGRectGetMinY(nearestFragment._fragmentRect),
+    // The nearest glyph on that line.
+    var frames = [nearestFragment glyphFrames],
         nearestIndex = nearestFragment._range.location,
         nearestFrame = nil;
 
     nearestDistance = Infinity;
 
-    for (var i = 0; i < count; i++)
+    for (var i = 0; i < frames.length; i++)
     {
-        var fragment = fragments[i],
-            frames = [fragment glyphFrames];
+        var left = CGRectGetMinX(frames[i]),
+            right = CGRectGetMaxX(frames[i]),
+            isAtPoint = aPoint.x >= left && aPoint.x < right,
+            distance = MAX(left - aPoint.x, aPoint.x - right, 0.0);
 
-        if (CGRectGetMinY(fragment._fragmentRect) !== lineTop || !frames)
-            continue;
-
-        for (var j = 0; j < frames.length; j++)
+        // A line end has no width. To the right of the line it is as near as the glyph before it, and comes last.
+        if (isAtPoint || distance < nearestDistance || (distance === nearestDistance && aPoint.x > right))
         {
-            var left = CGRectGetMinX(frames[j]),
-                right = CGRectGetMaxX(frames[j]),
-                isAtPoint = aPoint.x >= left && aPoint.x < right,
-                distance = MAX(left - aPoint.x, aPoint.x - right, 0.0);
-
-            // A line end has no width. To the right of the line it is as near as the glyph before it, and comes last.
-            if (isAtPoint || distance < nearestDistance || (distance === nearestDistance && aPoint.x > right))
-            {
-                nearestDistance = distance;
-                nearestFragment = fragment;
-                nearestFrame = frames[j];
-                nearestIndex = fragment._range.location + j;
-            }
+            nearestDistance = distance;
+            nearestFrame = frames[i];
+            nearestIndex = nearestFragment._range.location + i;
         }
     }
 
@@ -1157,57 +1141,13 @@ _oncontextmenuhandler = function () { return false; };
         fragments[i]._textContainer = aTextContainer;
 }
 
-- (id)_lineFragmentForLocation:(unsigned) aLoc
+/* @ignore
+    Returns the line fragment of the line with the character at aLocation. After the last character that is laid
+    out, it is that of the last line. Returns \c nil if there is no line.
+*/
+- (_CPLineFragment)_lineFragmentForLocation:(unsigned)aLocation
 {
-    var fragments = _objectsInRange(_lineFragments, CPMakeRange(aLoc, 0)),
-        l = fragments.length;
-
-    if (l > 0)
-        return fragments[0];
-
-    return nil;
-}
-
-- (id)_firstLineFragmentForLineFromLocation:(unsigned)location
-{
-    var l = _lineFragments.length;
-
-    for (var i = 0; i < l; i++)
-    {
-        if (CPLocationInRange(location, _lineFragments[i]._range))
-        {
-            var j = i;
-
-            while (j > 0 && !_lineFragments[j - 1]._isLast)
-                j--;
-
-            return _lineFragments[j];
-        }
-    }
-
-    return nil;
-}
-- (id)_lastLineFragmentForLineFromLocation:(unsigned)location
-{
-    var l = _lineFragments.length;
-
-    if (location >= CPMaxRange(_lineFragments[l - 1]._range))
-        return _lineFragments[l - 1];
-
-    for (var i = 0; i < l; i++)
-    {
-        if (CPLocationInRange(location, _lineFragments[i]._range))
-        {
-            var j = i;
-
-            while (j < l && !_lineFragments[j]._isLast)
-                j++;
-
-            return _lineFragments[j];
-        }
-    }
-
-    return nil;
+    return _objectWithLocationInRange(_lineFragments, aLocation) || [_lineFragments lastObject];
 }
 
 - (double)_characterOffsetAtLocation:(unsigned)location
@@ -1550,13 +1490,9 @@ _oncontextmenuhandler = function () { return false; };
 
     var len = rectArray.length;
 
+    // Each line has one rectangle. Where the selection goes on in the next line, it reaches to the edge.
     for (var i = 0; i < len - 1; i++)
-    {
-        if (FLOOR(CGRectGetMaxY(rectArray[i])) == FLOOR(CGRectGetMaxY(rectArray[i + 1])))
-            continue;
-
         rectArray[i].size.width = containerSize.width - rectArray[i].origin.x;
-    }
 
     return rectArray;
 }
@@ -1676,14 +1612,12 @@ var _objectsInRange = function(aList, aRange)
     CPArray         _glyphsOffsets;
 
     BOOL            _isInvalid;
-    BOOL            _isLast;
     BOOL            _isClipped;
-    float           _wordSpacing;
     CGRect          _fragmentRect;
     CGRect          _usedRect;
     CGPoint         _location;
     CPRange         _range;
-    CPRange         _truncatedRange;    // the text that is missing from the whole line, nil if none is
+    CPRange         _truncatedRange;    // the text that is missing from the line, nil if none is
     CPTextContainer _textContainer;
     CPMutableArray  _runs;
 }
@@ -1718,10 +1652,6 @@ var _objectsInRange = function(aList, aRange)
     style.backgroundColor = "transparent";
     style.font = [aFont cssString];
 
-    // A justified line widens its spaces; the typesetter has added the same width to their advancements.
-    if (_wordSpacing)
-        style.wordSpacing = _wordSpacing + "px";
-    
     if (aUnderline)
     {
         style.textDecoration = "underline";
@@ -1774,7 +1704,6 @@ var _objectsInRange = function(aList, aRange)
         _textContainer = aContainer;
         _isInvalid = NO;
         _isClipped = NO;
-        _wordSpacing = 0.0;
         _runs = [];
         _glyphsFrames = [];
         _glyphsOffsets = [];
@@ -1787,58 +1716,52 @@ var _objectsInRange = function(aList, aRange)
 
             var string = [[textStorage string] substringWithRange:effectiveRange],
                 underline = [attributes objectForKey:CPUnderlineStyleAttributeName] || CPUnderlineStyleNone,
-                paragraphStyle = [attributes objectForKey:CPParagraphStyleAttributeName] || [CPParagraphStyle defaultParagraphStyle];
+                paragraphStyle = [attributes objectForKey:CPParagraphStyleAttributeName] || [CPParagraphStyle defaultParagraphStyle],
+                currentLoc = effectiveRange.location,
+                strLen = string.length,
+                startIdx = 0;
 
-            // this is an attachment -> create a run for it
-            if (string === _CPAttachmentCharacterAsString)
+            // Each tab and each attachment has a run of its own. If one attachment stands twice in a row, both
+            // are in the same range of attributes.
+            for (var i = 0; i < strLen; i++)
             {
-                if (![attributes objectForKey:_CPAttachmentInvisible])
-                {
-                    var view = [attributes objectForKey:_CPAttachmentView];
-                    var run = {_range:CPMakeRangeCopy(effectiveRange), color:nil, font:nil, elem:nil, string:nil, view:view, paragraphStyle:paragraphStyle, underline:underline, baselineOffset:0.0};
-                    _runs.push(run);
-                }
-            }
-            else
-            {
-                var currentLoc = effectiveRange.location,
-                    strLen = string.length,
-                    startIdx = 0;
+                var charCode = string.charCodeAt(i),
+                    isAttachment = charCode === CPAttachmentCharacter;
 
-                for (var i = 0; i < strLen; i++)
-                {
-                    if (string.charCodeAt(i) === 9) // Tabulator-Zeichen '\t'
-                    {
-                        if (i > startIdx)
-                            _runs.push([self _runWithString:string.substring(startIdx, i)
-                                                      range:CPMakeRange(currentLoc + startIdx, i - startIdx)
-                                                 attributes:attributes
-                                                textStorage:textStorage]);
+                if (charCode !== 9 && !isAttachment)
+                    continue;
 
-                        var tabRange = CPMakeRange(currentLoc + i, 1),
-                            tabRun = {
-                                _range: tabRange,
-                                color: nil,
-                                font: nil,
-                                elem: nil,
-                                string: nil,
-                                bgcolor: nil,
-                                paragraphStyle: paragraphStyle,
-                                underline: underline,
-                                baselineOffset: 0.0
-                            };
-                        _runs.push(tabRun);
-
-                        startIdx = i + 1;
-                    }
-                }
-
-                if (startIdx < strLen)
-                    _runs.push([self _runWithString:string.substring(startIdx, strLen)
-                                              range:CPMakeRange(currentLoc + startIdx, strLen - startIdx)
+                if (i > startIdx)
+                    _runs.push([self _runWithString:string.substring(startIdx, i)
+                                              range:CPMakeRange(currentLoc + startIdx, i - startIdx)
                                          attributes:attributes
                                         textStorage:textStorage]);
+
+                startIdx = i + 1;
+
+                if (isAttachment && [attributes objectForKey:_CPAttachmentInvisible])
+                    continue;
+
+                _runs.push({
+                    _range: CPMakeRange(currentLoc + i, 1),
+                    color: nil,
+                    font: nil,
+                    elem: nil,
+                    string: nil,
+                    view: isAttachment ? [attributes objectForKey:_CPAttachmentView] : nil,
+                    bgcolor: nil,
+                    paragraphStyle: paragraphStyle,
+                    underline: underline,
+                    baselineOffset: 0.0,
+                    wordSpacing: 0.0
+                });
             }
+
+            if (startIdx < strLen)
+                _runs.push([self _runWithString:string.substring(startIdx, strLen)
+                                          range:CPMakeRange(currentLoc + startIdx, strLen - startIdx)
+                                     attributes:attributes
+                                    textStorage:textStorage]);
 
             if (!CPMaxRange(effectiveRange))
                 break;
@@ -1891,7 +1814,8 @@ var _objectsInRange = function(aList, aRange)
         bgcolor: [attributes objectForKey:CPBackgroundColorAttributeName],
         paragraphStyle: [attributes objectForKey:CPParagraphStyleAttributeName] || [CPParagraphStyle defaultParagraphStyle],
         underline: [attributes objectForKey:CPUnderlineStyleAttributeName] || CPUnderlineStyleNone,
-        baselineOffset: baselineOffset
+        baselineOffset: baselineOffset,
+        wordSpacing: 0.0
     };
 }
 
@@ -1916,46 +1840,45 @@ var _objectsInRange = function(aList, aRange)
     }
 }
 
-- (void)_adjustForHeight:(double)height
+/* @ignore
+    Widens the spaces in the text from anIndex on, as a justified line does. The typesetter has added the same
+    width to the advancements of these spaces.
+    @param aWidth the width that each space gains
+    @param anIndex the beginning of the text that is justified: the character after the last tab, or the first
+    one of the line
+*/
+- (void)_setWordSpacing:(float)aWidth fromIndex:(unsigned)anIndex
 {
-    var count = _glyphsFrames.length;
+    var count = _runs.length;
 
     for (var i = 0; i < count; i++)
-        _glyphsFrames[i].origin.y += (height - _fragmentRect.size.height);
-
-    _fragmentRect.size.height = height;
+    {
+        if (_runs[i]._range.location >= anIndex)
+            _runs[i].wordSpacing = aWidth;
+    }
 }
 
 /* @ignore
     Shows an ellipsis in place of the text in aRange. The first character of that text gets the width of the
-    ellipsis, and the others take no room. A line with tabs or attachments has several fragments, and each of
-    them gets this message, so aRange can begin before the fragment and end after it.
+    ellipsis, and the others take no room.
     @param aRange the range of the missing text
     @param anEllipsis a run with the ellipsis and its attributes
     @param aWidth the room that the ellipsis takes
 */
 - (void)_replaceGlyphsInRange:(CPRange)aRange withEllipsis:(JSObject)anEllipsis width:(float)aWidth
 {
-    var missingRange = CPIntersectionRange(aRange, _range),
+    var index = aRange.location - _range.location,
         runs = [],
         count = _runs.length;
 
     _truncatedRange = CPMakeRangeCopy(aRange);
 
-    if (!missingRange.length)
-        return;
+    for (var i = 0; i < aRange.length; i++)
+        _glyphsFrames[index + i].size.width = 0.0;
 
-    for (var i = missingRange.location; i < CPMaxRange(missingRange); i++)
-        _glyphsFrames[i - _range.location].size.width = 0.0;
-
-    if (missingRange.location === aRange.location)
-    {
-        var index = aRange.location - _range.location;
-
-        _glyphsFrames[index].size.width = aWidth;
-        _glyphsFrames[index]._descent = ([anEllipsis.font descender] || 0.0) + anEllipsis.baselineOffset;
-        _glyphsOffsets[index] = _location.y - ([anEllipsis.font ascender] || 0.0) - anEllipsis.baselineOffset;
-    }
+    _glyphsFrames[index].size.width = aWidth;
+    _glyphsFrames[index]._descent = ([anEllipsis.font descender] || 0.0) + anEllipsis.baselineOffset;
+    _glyphsOffsets[index] = _location.y - ([anEllipsis.font ascender] || 0.0) - anEllipsis.baselineOffset;
 
     for (var i = 0; i < count; i++)
     {
@@ -1994,13 +1917,14 @@ var _objectsInRange = function(aList, aRange)
 }
 
 /* @ignore
-    Moves the fragment to a new place on its line, and makes it as wide as its glyphs.
-    @param anX where the fragment begins
-    @param anOffset how far the alignment of the paragraph moves the glyphs from there
+    Places the glyphs one after the other again, after their widths have changed, and makes the fragment as wide
+    as its glyphs.
+    @param anOffset how far the alignment of the paragraph moves the glyphs from the beginning of the fragment
 */
-- (void)_setOriginX:(float)anX glyphOffset:(float)anOffset
+- (void)_setGlyphOffset:(float)anOffset
 {
-    var x = anX + anOffset,
+    var start = _fragmentRect.origin.x + anOffset,
+        x = start,
         count = _glyphsFrames.length;
 
     for (var i = 0; i < count; i++)
@@ -2010,8 +1934,7 @@ var _objectsInRange = function(aList, aRange)
     }
 
     _location.x = anOffset;
-    _fragmentRect.origin.x = _usedRect.origin.x = anX;
-    _fragmentRect.size.width = _usedRect.size.width = x - anX - anOffset;
+    _fragmentRect.size.width = _usedRect.size.width = x - start;
 }
 
 - (CPString)description
@@ -2092,7 +2015,12 @@ var _objectsInRange = function(aList, aRange)
         var run = runs[i];
 
         if (!run.elem && CPRectIntersectsRect([_textContainer._textView exposedRect], _fragmentRect))
+        {
             run.elem = [self createDOMElementWithText:run.string andFont:run.font andColor:run.color andBackgroundColor:run.bgcolor andUnderline:run.underline];
+
+            if (run.elem && run.wordSpacing)
+                run.elem.style.wordSpacing = run.wordSpacing + "px";
+        }
 
         if (run.DOMactive && !run.DOMpatched)
             continue;
@@ -2100,8 +2028,8 @@ var _objectsInRange = function(aList, aRange)
         if (!_glyphsFrames)
             continue;
 
-        var loc = run._range.location - _runs[0]._range.location;
-        
+        var loc = run._range.location - _range.location;
+
         // Safety bounds check to protect against uninitialized/empty glyph frames or offsets
         if (loc < 0 || loc >= _glyphsFrames.length || !_glyphsFrames[loc] || !_glyphsOffsets || loc >= _glyphsOffsets.length)
             continue;
@@ -2168,9 +2096,6 @@ var _objectsInRange = function(aList, aRange)
     if (!oldFragmentRuns || !newFragmentRuns || oldFragmentRuns.length !== newFragmentRuns.length)
         return NO;
 
-    if (newLineFragment._wordSpacing !== _wordSpacing)
-        return NO;
-
     var l = oldFragmentRuns.length;
 
     for (var i = 0; i < l; i++)
@@ -2184,6 +2109,7 @@ var _objectsInRange = function(aList, aRange)
         if (newFragmentRuns[i].color !== oldFragmentRuns[i].color || 
             newFragmentRuns[i].bgcolor !== oldFragmentRuns[i].bgcolor || 
             newFragmentRuns[i].font !== oldFragmentRuns[i].font ||
+            newFragmentRuns[i].wordSpacing !== oldFragmentRuns[i].wordSpacing ||
             newFragmentRuns[i].baselineOffset !== oldFragmentRuns[i].baselineOffset)
             return NO;
 

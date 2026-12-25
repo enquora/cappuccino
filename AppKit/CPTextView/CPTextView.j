@@ -1662,8 +1662,8 @@ Sets the selection to a range of characters in response to user action.
         pressedLocation < [self _endOfLaidOutText])
     {
         var visibleRange = [_layoutManager glyphRangeForBoundingRect:[self exposedRect] inTextContainer:_textContainer],
-            firstFragment = [_layoutManager _firstLineFragmentForLineFromLocation:_selectionRange.location],
-            lastFragment = [_layoutManager _lastLineFragmentForLineFromLocation:CPMaxRange(_selectionRange)],
+            firstFragment = [_layoutManager _lineFragmentForLocation:_selectionRange.location],
+            lastFragment = [_layoutManager _lineFragmentForLocation:CPMaxRange(_selectionRange)],
             lineBeginningIndex = firstFragment._range.location,
             lineEndIndex = CPMaxRange(lastFragment._range),
             placeholderRange = CPIntersectionRange(_MakeRangeFromAbs(lineBeginningIndex, lineEndIndex), visibleRange),
@@ -1926,7 +1926,7 @@ Sets the selection to a range of characters in response to user action.
     if (aLocation >= textEnd)
         return aLocation;
 
-    var nextLine = CPMaxRange([_layoutManager _lastLineFragmentForLineFromLocation:aLocation]._range);
+    var nextLine = CPMaxRange([_layoutManager _lineFragmentForLocation:aLocation]._range);
 
     return nextLine < textEnd ? [self _locationNearLocation:aLocation onLineOfCharacterAtIndex:nextLine] : textEnd;
 }
@@ -1956,7 +1956,7 @@ Sets the selection to a range of characters in response to user action.
         return location;
 
     var locationAfter = [self _locationAfterCharacterAtLocation:location],
-        lineEnd = CPMaxRange([_layoutManager _lastLineFragmentForLineFromLocation:anIndex]._range);
+        lineEnd = CPMaxRange([_layoutManager _lineFragmentForLocation:anIndex]._range);
 
     return locationAfter === lineEnd && lineEnd < [self _endOfLaidOutText] ? location : locationAfter;
 }
@@ -2109,7 +2109,7 @@ Sets the selection to a range of characters in response to user action.
     if ([self _isOnEmptyLastLineAtLocation:aLocation])
         return [_layoutManager numberOfCharacters];
 
-    var fragment = [_layoutManager _firstLineFragmentForLineFromLocation:[self _indexOfLaidOutCharacterAtLocation:aLocation]];
+    var fragment = [_layoutManager _lineFragmentForLocation:[self _indexOfLaidOutCharacterAtLocation:aLocation]];
 
     return fragment ? fragment._range.location : aLocation;
 }
@@ -2127,7 +2127,7 @@ Sets the selection to a range of characters in response to user action.
     if (aLocation >= [self _endOfLaidOutText])
         return MIN(aLocation, [_layoutManager numberOfCharacters]);
 
-    var fragment = [_layoutManager _lastLineFragmentForLineFromLocation:aLocation],
+    var fragment = [_layoutManager _lineFragmentForLocation:aLocation],
         end = fragment ? CPMaxRange(fragment._range) : aLocation;
 
     return end > aLocation && _isNewlineCharacter([[_textStorage string] characterAtIndex:end - 1]) ? end - 1 : end;
