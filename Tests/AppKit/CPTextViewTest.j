@@ -2358,6 +2358,67 @@
           equals:[self selectionsInString:@"aa bbbbbbbbbb cc dddddddddd" from:CPMakeRange(11, 0) afterCommands:[right, up, down, down, down]]];
 }
 
+/*
+    Both lines are centered, and begin 40 points further on than without the indent. "a" in the second line is
+    below "c" in the first.
+*/
+- (void)testUpAndDownFromTheStartOfACenteredLine
+{
+    var style = [[CPParagraphStyle defaultParagraphStyle] mutableCopy];
+
+    [self showString:@"abcdef\nab"];
+    [style setFirstLineHeadIndent:40.0];
+    [style setAlignment:CPCenterTextAlignment];
+    [[textView textStorage] addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(0, 9)];
+
+    [textView setSelectedRange:CPMakeRange(6, 0)];
+    [textView moveRight:nil];
+    [textView moveUp:nil];
+    [self assert:@"{2, 0}" equals:CPStringFromRange([textView selectedRange])];
+
+    [textView moveDown:nil];
+    [self assert:@"{7, 0}" equals:CPStringFromRange([textView selectedRange])];
+
+    [textView moveUpAndModifySelection:nil];
+    [self assert:@"{2, 5}" equals:CPStringFromRange([textView selectedRange])];
+}
+
+/*
+    At the end of the text, the insertion point stands after the last letter. On an empty last line, it stands
+    at the start of the line.
+*/
+- (void)testUpAndDownFromTheEndOfTheText
+{
+    var right = @selector(moveRight:),
+        up = @selector(moveUp:),
+        down = @selector(moveDown:);
+
+    [self showString:@"abcdef\nabc"];
+    [self assert:[@"{10, 0}", @"{3, 0}", @"{10, 0}"] equals:[self selectionsInShownStringFrom:CPMakeRange(9, 0) afterCommands:[right, up, down]]];
+
+    [self showString:@"abc\n"];
+    [self assert:[@"{4, 0}", @"{0, 0}", @"{4, 0}"] equals:[self selectionsInShownStringFrom:CPMakeRange(3, 0) afterCommands:[right, up, down]]];
+}
+
+/*
+    The text begins 20 points further on in the text view, but not in its text container.
+*/
+- (void)testUpAfterTypingAndAfterDeletingInATextViewWithAnInset
+{
+    [self showString:@"abcdef\nab"];
+    [textView setTextContainerInset:CGSizeMake(20.0, 0.0)];
+    [textView setSelectedRange:CPMakeRange(9, 0)];
+
+    [textView insertText:@"c"];
+    [textView moveUp:nil];
+    [self assert:@"{3, 0}" equals:CPStringFromRange([textView selectedRange]) message:@"after typing"];
+
+    [textView setSelectedRange:CPMakeRange(10, 0)];
+    [textView deleteBackward:nil];
+    [textView moveUp:nil];
+    [self assert:@"{2, 0}" equals:CPStringFromRange([textView selectedRange]) message:@"after deleting"];
+}
+
 - (void)testAPressToTheLeftOfALineWithATabGoesToItsStart
 {
     [self showString:@"one\ttwo"];

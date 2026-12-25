@@ -1291,7 +1291,7 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
     [self didChangeText];
     [self sizeToFit];
     [self scrollRangeToVisible:_selectionRange];
-    _stickyXLocation = MAX(0, _caret._rect.origin.x - 1);
+    _stickyXLocation = [self _columnOfLocation:_selectionRange.location];
 }
 
 // MARK: -
@@ -1799,8 +1799,7 @@ Sets the selection to a range of characters in response to user action.
     [self setSelectedRange:[self selectedRange] affinity:0 stillSelecting:NO];
     _mouseDownOldSelection = nil;
 
-    var point = [_layoutManager locationForGlyphAtIndex:[self _indexOfLaidOutCharacterAtLocation:[self selectedRange].location]];
-    _stickyXLocation = point.x;
+    _stickyXLocation = [self _columnOfLocation:[self selectedRange].location];
 
     if (_scrollingTimer)
     {
@@ -1834,6 +1833,34 @@ Sets the selection to a range of characters in response to user action.
     [_layoutManager ensureLayoutForTextContainer:_textContainer];
 
     return [_layoutManager firstUnlaidCharacterIndex];
+}
+
+/* @ignore
+    Returns the column of aLocation, which Up and Down keep: the distance of the insertion point from the left
+    edge of the text container.
+
+    2026-12-25: Problem: from the start of a line that was indented and centered or right-aligned, Up and Down
+    went to another column. From the end of the text they went one letter too far to the left, and from the empty
+    last line Up went to the end of the line above. After typing in a text view with a text container inset, they
+    went too far to the right. Cause: the column was the location of a character, which is relative to its line
+    for some characters and to the text container for others, or it was taken from the insertion point, which
+    includes the inset. At the end of the text the insertion point stands after the character that was used.
+*/
+- (float)_columnOfLocation:(int)aLocation
+{
+    if (![_layoutManager numberOfCharacters])
+        return 0.0;
+
+    // This lays the text out, which reading the rectangle of the empty line does not do.
+    var textEnd = [self _endOfLaidOutText];
+
+    if ([self _isOnEmptyLastLineAtLocation:aLocation])
+        return CGRectGetMinX([_layoutManager extraLineFragmentRect]);
+
+    var range = CPMakeRange([self _indexOfLaidOutCharacterAtLocation:aLocation], 1),
+        rect = [_layoutManager boundingRectForGlyphRange:range inTextContainer:_textContainer];
+
+    return aLocation >= textEnd ? CGRectGetMaxX(rect) : CGRectGetMinX(rect);
 }
 
 /* @ignore
@@ -1982,7 +2009,7 @@ Sets the selection to a range of characters in response to user action.
     var fixedEnd = [self _fixedSelectionEndForDirection:1],
         movingEnd = [self _movingSelectionEndForDirection:1];
 
-    _stickyXLocation = [_layoutManager locationForGlyphAtIndex:[self _indexOfLaidOutCharacterAtLocation:movingEnd]].x;
+    _stickyXLocation = [self _columnOfLocation:movingEnd];
 
     var location = [self _locationBelowLocation:movingEnd];
 
@@ -2025,7 +2052,7 @@ Sets the selection to a range of characters in response to user action.
     var fixedEnd = [self _fixedSelectionEndForDirection:-1],
         movingEnd = [self _movingSelectionEndForDirection:-1];
 
-    _stickyXLocation = [_layoutManager locationForGlyphAtIndex:[self _indexOfLaidOutCharacterAtLocation:movingEnd]].x;
+    _stickyXLocation = [self _columnOfLocation:movingEnd];
 
     var location = [self _locationAboveLocation:movingEnd];
 
@@ -2044,10 +2071,7 @@ Sets the selection to a range of characters in response to user action.
         aSel = CPMakeRange([_layoutManager numberOfCharacters], 0);
 
     [self setSelectedRange:aSel];
-
-    var point = [_layoutManager locationForGlyphAtIndex:[self _indexOfLaidOutCharacterAtLocation:aSel.location]];
-
-    _stickyXLocation = point.x;
+    _stickyXLocation = [self _columnOfLocation:aSel.location];
 }
 
 /* @ignore
@@ -2555,7 +2579,7 @@ Sets the selection to a range of characters in response to user action.
     [self didChangeText];
     [self sizeToFit];
     [self scrollRangeToVisible:CPMakeRange(changedRange.location, 0)];
-    _stickyXLocation = _caret._rect.origin.x;
+    _stickyXLocation = [self _columnOfLocation:_selectionRange.location];
 }
 
 - (void)cancelOperation:(id)sender

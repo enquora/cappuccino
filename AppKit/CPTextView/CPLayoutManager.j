@@ -1357,46 +1357,39 @@ _oncontextmenuhandler = function () { return false; };
     return CPMakeRangeCopy(lineFragment._truncatedRange);
 }
 
+/*!
+    Returns the location of a glyph in its line fragment: the place on the baseline where the glyph begins. It
+    is relative to the origin of the line fragment rectangle, see
+    \c -lineFragmentRectForGlyphAtIndex:effectiveRange:. Raised or lowered text has a baseline of its own.
+    @param index the index of the glyph
+*/
 - (CGPoint)locationForGlyphAtIndex:(unsigned)index
 {
+    /*
+        2026-12-25: Problem: only the first glyph of a line had its location in the line. For the others, this
+        method returned the upper left corner of their frame in the text container. Cause: the frames were
+        returned as they are stored. Every location is relative to the line fragment rectangle, see
+        locationForGlyphAtIndex: in Apple's NSLayoutManager.h.
+    */
     [self _ensureLayout];
-
-    if (_lineFragments.length > 0 && index >= [self numberOfGlyphs] - 1)
-    {
-        var lineFragment = _lineFragments[_lineFragments.length - 1],
-            glyphFrames = [lineFragment glyphFrames];
-
-        if (glyphFrames && glyphFrames.length > 0)
-        {
-            var frame = glyphFrames[glyphFrames.length - 1];
-
-            if (frame)
-                return CGPointCreateCopy(frame.origin);
-        }
-    }
 
     var lineFragment = _objectWithLocationInRange(_lineFragments, index);
 
-    if (lineFragment)
-    {
-        if (index == lineFragment._range.location)
-            return CGPointCreateCopy(lineFragment._location);
+    if (!lineFragment)
+        return CGPointMakeZero();
 
-        var glyphFrames = [lineFragment glyphFrames];
-        var relativeIndex = index - lineFragment._range.location;
+    var frame = [lineFragment glyphFrames][index - lineFragment._range.location],
+        run = _objectWithLocationInRange(lineFragment._runs, index),
+        location = CGPointCreateCopy(lineFragment._location);
 
-        if (glyphFrames && relativeIndex >= 0 && relativeIndex < glyphFrames.length)
-        {
-            var frame = glyphFrames[relativeIndex];
+    // A typesetter that sets no advancements leaves the glyphs without frames.
+    if (frame)
+        location.x = CGRectGetMinX(frame) - CGRectGetMinX(lineFragment._fragmentRect);
 
-            if (frame)
-                return CGPointCreateCopy(frame.origin);
-        }
+    if (run)
+        location.y -= run.baselineOffset;
 
-        return CGPointCreateCopy(lineFragment._location);
-    }
-
-    return CGPointMakeZero();
+    return location;
 }
 
 - (CPTextContainer)textContainerForGlyphAtIndex:(unsigned)index effectiveRange:(CPRangePointer)effectiveGlyphRange withoutAdditionalLayout:(BOOL)flag

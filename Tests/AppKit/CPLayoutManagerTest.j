@@ -557,6 +557,48 @@ var CPLayoutManagerTestDrawnLines = [];
     [self assertGlyph:17 fraction:1.0 atPoint:CGPointMake(0.0, 500.0) inTextContainer:secondContainer];
 }
 
+// MARK: - The location of a glyph
+
+- (void)assertLocations:(CPArray)someLocations
+{
+    for (var i = 0; i < someLocations.length; i++)
+    {
+        var location = [layoutManager locationForGlyphAtIndex:i];
+
+        [self assert:someLocations[i] equals:[location.x, location.y] message:@"index " + i];
+    }
+}
+
+/*
+    The lines are centered in the 250 points between the indent and the margin. The first is 30 points wide, and
+    the second 20. The baseline is 8 points down in each.
+*/
+- (void)testTheLocationOfAGlyphIsRelativeToItsLineFragment
+{
+    var text = [self attributedStringWithString:@"abc\nde" lineSpacing:0.0],
+        style = [[CPParagraphStyle defaultParagraphStyle] mutableCopy];
+
+    [style setFirstLineHeadIndent:40.0];
+    [style setAlignment:CPCenterTextAlignment];
+    [text addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(0, 6)];
+    [self layOutAttributedString:text];
+
+    [self assertLocations:[[110.0, 8.0], [120.0, 8.0], [130.0, 8.0], [140.0, 8.0], [115.0, 8.0], [125.0, 8.0]]];
+}
+
+/*
+    The raised letter makes the line higher, so the baseline of the others is 11 points down.
+*/
+- (void)testTheLocationOfARaisedGlyphIsHigher
+{
+    var text = [self attributedStringWithString:@"abc" lineSpacing:0.0];
+
+    [text addAttribute:CPBaselineOffsetAttributeName value:3.0 range:CPMakeRange(1, 1)];
+    [self layOutAttributedString:text];
+
+    [self assertLocations:[[0.0, 11.0], [10.0, 8.0], [20.0, 11.0]]];
+}
+
 // MARK: - The text view
 
 /*
