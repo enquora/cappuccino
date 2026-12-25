@@ -86,7 +86,8 @@ CPNaturalTextAlignment          = 4;
 
 /*
     An underline style is a line, combined with a pattern and with by-word by a bitwise OR, for example
-    CPUnderlineStyleDouble | CPUnderlineStylePatternDot. A pattern without a line draws nothing.
+    CPUnderlineStyleDouble | CPUnderlineStylePatternDot. A pattern without a line draws nothing. A strikethrough
+    has the same styles.
 
     2026-12-25: Problem: a line style could not be combined with a pattern. Cause: the styles were numbered from 0
     to 9, so a combination was the number of another style.
@@ -125,6 +126,9 @@ CPForegroundColorAttributeName = @"CPForegroundColorAttributeName";
 CPBackgroundColorAttributeName = @"CPBackgroundColorAttributeName";
 CPShadowAttributeName = @"CPShadowAttributeName";
 CPUnderlineStyleAttributeName = @"CPUnderlineStyleAttributeName";
+CPUnderlineColorAttributeName = @"CPUnderlineColorAttributeName";                   // default: the color of the text
+CPStrikethroughStyleAttributeName = @"CPStrikethroughStyleAttributeName";           // a CPUnderlineStyle
+CPStrikethroughColorAttributeName = @"CPStrikethroughColorAttributeName";           // default: the color of the text
 CPSuperscriptAttributeName = @"CPSuperscriptAttributeName";
 CPBaselineOffsetAttributeName = @"CPBaselineOffsetAttributeName";
 CPAttachmentAttributeName = @"CPAttachmentAttributeName";

@@ -1845,6 +1845,9 @@ var _objectsInRange = function(aList, aRange)
         bgcolor: [attributes objectForKey:CPBackgroundColorAttributeName],
         paragraphStyle: [attributes objectForKey:CPParagraphStyleAttributeName] || [CPParagraphStyle defaultParagraphStyle],
         underline: [attributes objectForKey:CPUnderlineStyleAttributeName] || CPUnderlineStyleNone,
+        underlineColor: [attributes objectForKey:CPUnderlineColorAttributeName],
+        strikethrough: [attributes objectForKey:CPStrikethroughStyleAttributeName] || CPUnderlineStyleNone,
+        strikethroughColor: [attributes objectForKey:CPStrikethroughColorAttributeName],
         baselineOffset: baselineOffset,
         wordSpacing: 0.0
     };
@@ -1972,21 +1975,21 @@ var _objectsInRange = function(aList, aRange)
 }
 
 /* @ignore
-    Returns the parts of the text of a run that have a line below them, as ranges in the string of the run.
+    Returns the parts of the text of a run that an underline or a strikethrough with this style covers, as ranges
+    in the string of the run.
 
-    White space at the start and at the end of a line has no underline. If the underline is by word, no white
-    space has one.
+    White space at the start and at the end of a line has neither. If the style is by word, no white space has.
 */
-- (CPArray)_underlinedRangesOfRun:(JSObject)aRun
+- (CPArray)_rangesOfRun:(JSObject)aRun withLineStyle:(CPUnderlineStyle)aStyle
 {
     var string = aRun.string,
         ranges = [];
 
     // A pattern or by-word alone is not a line.
-    if (!string || !(aRun.underline & _CPUnderlineLineMask))
+    if (!string || !(aStyle & _CPUnderlineLineMask))
         return ranges;
 
-    if (aRun.underline & CPUnderlineStyleByWord)
+    if (aStyle & CPUnderlineStyleByWord)
     {
         var words = /\S+/g,
             word;
@@ -2010,25 +2013,29 @@ var _objectsInRange = function(aList, aRange)
 }
 
 /* @ignore
-    Returns the CSS properties that draw a line below text with this font. The line has the color of the text.
+    Returns the CSS properties that draw a line below or through text with this font.
 
-    The browser draws the lines that CSS has a style for, and leaves a gap where a letter reaches down through the
-    line. CSS has no dashes with dots, and no double line with a pattern. These are drawn as a background, which
-    has no such gaps.
+    The browser draws the lines that CSS has a style for, and leaves a gap where a letter reaches down through an
+    underline. CSS has no dashes with dots, and no double line with a pattern. These are drawn as a background,
+    which has no such gaps and is behind the letters.
+    @param aLine the CSS name of the line: "underline" or "line-through"
+    @param aColor the color of the line. If it is \c nil, the line has the color of the text.
 */
-- (JSObject)_CSSPropertiesOfUnderlineStyle:(CPUnderlineStyle)aStyle font:(CPFont)aFont
+- (JSObject)_CSSPropertiesOfLine:(CPString)aLine style:(CPUnderlineStyle)aStyle font:(CPFont)aFont color:(CPColor)aColor
 {
     var isThick = !!(aStyle & CPUnderlineStyleThick),
         isDouble = (aStyle & CPUnderlineStyleDouble) === CPUnderlineStyleDouble,
         pattern = aStyle & _CPUnderlinePatternMask,
         lineStyle = isDouble ? (pattern ? nil : "double") : _CPUnderlineCSSStyles[pattern],
-        thickness = MAX(1.0, ROUND([aFont size] / 16.0)) * (isThick ? 2.0 : 1.0);
+        thickness = MAX(1.0, ROUND([aFont size] / 16.0)) * (isThick ? 2.0 : 1.0),
+        color = aColor ? [aColor cssString] : "currentColor";
 
     if (lineStyle)
         return {
-            textDecorationLine: "underline",
+            textDecorationLine: aLine,
             textDecorationStyle: lineStyle,
-            textDecorationThickness: isThick ? thickness + "px" : "auto"
+            textDecorationThickness: isThick ? thickness + "px" : "auto",
+            textDecorationColor: color
         };
 
     var lengths = _CPUnderlinePatternLengths[pattern] || [1.0],
@@ -2040,12 +2047,14 @@ var _objectsInRange = function(aList, aRange)
     {
         var end = x + lengths[i] * thickness;
 
-        stops.push((i % 2 ? "transparent " : "currentColor ") + x + "px " + end + "px");
+        stops.push((i % 2 ? "transparent " : color + " ") + x + "px " + end + "px");
         x = end;
     }
 
+    // An underline begins just below the baseline. The middle of a strikethrough is a third of the ascender above it.
     var image = "repeating-linear-gradient(90deg, " + stops.join(", ") + ")",
-        top = ROUND([aFont ascender]) + CEIL(thickness / 2.0);
+        height = isDouble ? 3.0 * thickness : thickness,
+        top = aLine === "underline" ? ROUND([aFont ascender]) + CEIL(thickness / 2.0) : ROUND([aFont ascender] * 2.0 / 3.0 - height / 2.0);
 
     // The padding makes room for a line that is lower than the letters. It does not change the height of the text.
     return {
@@ -2058,33 +2067,78 @@ var _objectsInRange = function(aList, aRange)
 }
 
 /* @ignore
-    Underlines the text in the element of a run. Each underlined part gets an element of its own in it.
+    Returns the underline and the strikethrough of a run, as far as it has them. Each is an object with the ranges
+    of the text that it covers and the CSS properties that draw it.
 */
-- (void)_underlineRun:(JSObject)aRun
+- (CPArray)_linesOfRun:(JSObject)aRun
 {
-    var ranges = [self _underlinedRangesOfRun:aRun];
+    var lines = [],
+        underlinedRanges = [self _rangesOfRun:aRun withLineStyle:aRun.underline],
+        struckRanges = [self _rangesOfRun:aRun withLineStyle:aRun.strikethrough];
 
-    if (!ranges.length)
+    if (underlinedRanges.length)
+        lines.push({
+            ranges: underlinedRanges,
+            properties: [self _CSSPropertiesOfLine:"underline" style:aRun.underline font:aRun.font color:aRun.underlineColor]
+        });
+
+    if (struckRanges.length)
+        lines.push({
+            ranges: struckRanges,
+            properties: [self _CSSPropertiesOfLine:"line-through" style:aRun.strikethrough font:aRun.font color:aRun.strikethroughColor]
+        });
+
+    return lines;
+}
+
+/* @ignore
+    Draws the underline and the strikethrough of a run in its element. Lines that are there already are replaced.
+*/
+- (void)_drawLinesOfRun:(JSObject)aRun
+{
+    var lines = [self _linesOfRun:aRun];
+
+    if (!lines.length)
         return;
 
-    var element = aRun.elem,
-        string = aRun.string,
-        properties = [self _CSSPropertiesOfUnderlineStyle:aRun.underline font:aRun.font],
-        end = 0;
+    aRun.elem.textContent = "";
+    [self _appendText:aRun.string inRange:CPMakeRange(0, aRun.string.length) withLines:lines toElement:aRun.elem];
+}
 
-    element.textContent = "";
+/* @ignore
+    Appends the characters of a string in aRange to an element. Each part that the first line covers gets an
+    element of its own. The other lines are drawn inside these elements and between them.
+*/
+- (void)_appendText:(CPString)aString inRange:(CPRange)aRange withLines:(CPArray)someLines toElement:(DOMElement)anElement
+{
+    if (!someLines.length)
+    {
+        anElement.append(aString.substr(aRange.location, aRange.length));
+        return;
+    }
+
+    var ranges = someLines[0].ranges,
+        otherLines = someLines.slice(1),
+        location = aRange.location;
 
     for (var i = 0; i < ranges.length; i++)
     {
+        var coveredRange = CPIntersectionRange(ranges[i], aRange);
+
+        if (!coveredRange.length)
+            continue;
+
+        [self _appendText:aString inRange:CPMakeRange(location, coveredRange.location - location) withLines:otherLines toElement:anElement];
+
         var part = document.createElement("span");
 
-        part.textContent = string.substr(ranges[i].location, ranges[i].length);
-        Object.assign(part.style, properties);
-        element.append(string.substring(end, ranges[i].location), part);
-        end = CPMaxRange(ranges[i]);
+        Object.assign(part.style, someLines[0].properties);
+        [self _appendText:aString inRange:coveredRange withLines:otherLines toElement:part];
+        anElement.append(part);
+        location = CPMaxRange(coveredRange);
     }
 
-    element.append(string.substring(end));
+    [self _appendText:aString inRange:CPMakeRange(location, CPMaxRange(aRange) - location) withLines:otherLines toElement:anElement];
 }
 
 - (void)invalidate
@@ -2144,6 +2198,10 @@ var _objectsInRange = function(aList, aRange)
 
     if (aRun.bgcolor)
         aRun.elem.style.backgroundColor = [aRun.bgcolor cssString];
+
+    // A line without a color of its own has that of the text, and follows it.
+    if (aRun.underlineColor || aRun.strikethroughColor)
+        [self _drawLinesOfRun:aRun];
 }
 
 - (void)drawInContext:(CGContext)context atPoint:(CGPoint)aPoint forRange:(CPRange)aRange
@@ -2170,7 +2228,7 @@ var _objectsInRange = function(aList, aRange)
                 if (run.wordSpacing)
                     run.elem.style.wordSpacing = run.wordSpacing + "px";
 
-                [self _underlineRun:run];
+                [self _drawLinesOfRun:run];
             }
         }
 

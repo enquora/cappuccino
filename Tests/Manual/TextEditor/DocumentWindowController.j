@@ -307,9 +307,9 @@ function compareZoomLevels(aLevel, anotherLevel)
 }
 
 /*!
-    Inserts a line of text for each underline style, from UnderlineExample,
-    at the text view's selection, replacing any selected text. Edit > Insert >
-    Underlines sends this action.
+    Inserts lines of text with underlines and strikethrough, from
+    UnderlineExample, at the text view's selection, replacing any selected
+    text. Edit > Insert > Underlines and Strikethrough sends this action.
 
     Format > Font > Underline knows only the single line. An application can
     use every style, because the style is an attribute of the text.

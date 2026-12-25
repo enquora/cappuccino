@@ -27,54 +27,114 @@
 @import <AppKit/AppKit.j>
 
 
-/*
-    The underline styles, each with a text that names it.
-
-    A style is a line, which can be combined with a pattern and with
-    CPUnderlineStyleByWord. A pattern without a line draws nothing, so each
-    style here starts with one.
-*/
-var UnderlineExamples = [
-        {text: @"A single line", style: CPUnderlineStyleSingle},
-        {text: @"A thick line", style: CPUnderlineStyleThick},
-        {text: @"A double line", style: CPUnderlineStyleDouble},
-        {text: @"A line of dots", style: CPUnderlineStyleSingle | CPUnderlineStylePatternDot},
-        {text: @"A line of dashes", style: CPUnderlineStyleSingle | CPUnderlineStylePatternDash},
-        {text: @"A line of dashes and dots", style: CPUnderlineStyleSingle | CPUnderlineStylePatternDashDot},
-        {text: @"A line of dashes and two dots", style: CPUnderlineStyleSingle | CPUnderlineStylePatternDashDotDot},
-        {text: @"A thick line of dashes and dots", style: CPUnderlineStyleThick | CPUnderlineStylePatternDashDot},
-        {text: @"A double line of dashes", style: CPUnderlineStyleDouble | CPUnderlineStylePatternDash},
-        {text: @"A single line below the words only", style: CPUnderlineStyleSingle | CPUnderlineStyleByWord}
-    ];
-
-
 /*!
-    Supplies a line of text for each of the underline styles.
+    Supplies lines of text with underlines and strikethrough.
 
-    An underline is an attribute of the text, like its font and its colour.
-    The value of CPUnderlineStyleAttributeName says how the line looks. The
-    line takes the colour of the text.
+    Both are attributes of the text, like its font and its colour, and both
+    have the same styles. A style is a line, which can be combined with a
+    pattern and with CPUnderlineStyleByWord. A pattern without a line draws
+    nothing, so each style here starts with one.
+
+    A line takes the colour of the text, unless the text has an attribute for
+    the colour of the line as well.
 */
 @implementation UnderlineExample : CPObject
 
 /*!
-    Returns the lines as an attributed string that ends with a newline, ready
+    Returns the samples. Each has a text and the attributes that the text
+    describes.
+*/
++ (CPArray)examples
+{
+    var red = [CPColor systemRedColor];
+
+    return [
+        {
+            text: @"A single line",
+            attributes: @{CPUnderlineStyleAttributeName: CPUnderlineStyleSingle}
+        },
+        {
+            text: @"A thick line",
+            attributes: @{CPUnderlineStyleAttributeName: CPUnderlineStyleThick}
+        },
+        {
+            text: @"A double line",
+            attributes: @{CPUnderlineStyleAttributeName: CPUnderlineStyleDouble}
+        },
+        {
+            text: @"A line of dots",
+            attributes: @{CPUnderlineStyleAttributeName: CPUnderlineStyleSingle | CPUnderlineStylePatternDot}
+        },
+        {
+            text: @"A line of dashes",
+            attributes: @{CPUnderlineStyleAttributeName: CPUnderlineStyleSingle | CPUnderlineStylePatternDash}
+        },
+        {
+            text: @"A line of dashes and dots",
+            attributes: @{CPUnderlineStyleAttributeName: CPUnderlineStyleSingle | CPUnderlineStylePatternDashDot}
+        },
+        {
+            text: @"A line of dashes and two dots",
+            attributes: @{CPUnderlineStyleAttributeName: CPUnderlineStyleSingle | CPUnderlineStylePatternDashDotDot}
+        },
+        {
+            text: @"A thick line of dashes and dots",
+            attributes: @{CPUnderlineStyleAttributeName: CPUnderlineStyleThick | CPUnderlineStylePatternDashDot}
+        },
+        {
+            text: @"A double line of dashes",
+            attributes: @{CPUnderlineStyleAttributeName: CPUnderlineStyleDouble | CPUnderlineStylePatternDash}
+        },
+        {
+            text: @"A single line below the words only",
+            attributes: @{CPUnderlineStyleAttributeName: CPUnderlineStyleSingle | CPUnderlineStyleByWord}
+        },
+        {
+            text: @"A red line below black or white text",
+            attributes: @{CPUnderlineStyleAttributeName: CPUnderlineStyleSingle, CPUnderlineColorAttributeName: red}
+        },
+        {
+            text: @"A line through the text",
+            attributes: @{CPStrikethroughStyleAttributeName: CPUnderlineStyleSingle}
+        },
+        {
+            text: @"A double line through the text",
+            attributes: @{CPStrikethroughStyleAttributeName: CPUnderlineStyleDouble}
+        },
+        {
+            text: @"A line of dashes and dots through the text",
+            attributes: @{CPStrikethroughStyleAttributeName: CPUnderlineStyleSingle | CPUnderlineStylePatternDashDot}
+        },
+        {
+            text: @"A thick red line through each word, and a single line below them all",
+            attributes: @{
+                CPUnderlineStyleAttributeName: CPUnderlineStyleSingle,
+                CPStrikethroughStyleAttributeName: CPUnderlineStyleThick | CPUnderlineStyleByWord,
+                CPStrikethroughColorAttributeName: red
+            }
+        }
+    ];
+}
+
+/*!
+    Returns the samples as an attributed string that ends with a newline, ready
     to insert into a rich text view. The text takes aFont and aColor.
 
-    The newlines are not underlined. Text that is typed after the sample takes
-    the attributes of the last character, so it is not underlined either.
+    The newlines have no lines. Text that is typed after the sample takes the
+    attributes of the last character, so it has none either.
 */
 + (CPAttributedString)attributedStringWithFont:(CPFont)aFont color:(CPColor)aColor
 {
     var result = [[CPMutableAttributedString alloc] initWithString:@""],
-        attributes = [CPDictionary dictionaryWithObjectsAndKeys:aFont, CPFontAttributeName, aColor, CPForegroundColorAttributeName];
+        attributes = [CPDictionary dictionaryWithObjectsAndKeys:aFont, CPFontAttributeName, aColor, CPForegroundColorAttributeName],
+        examples = [self examples];
 
-    for (var i = 0; i < UnderlineExamples.length; i++)
+    for (var i = 0; i < examples.length; i++)
     {
-        var example = UnderlineExamples[i],
+        var example = examples[i],
             line = [[CPMutableAttributedString alloc] initWithString:example.text + "\n" attributes:attributes];
 
-        [line addAttribute:CPUnderlineStyleAttributeName value:example.style range:CPMakeRange(0, example.text.length)];
+        [line addAttributes:example.attributes range:CPMakeRange(0, example.text.length)];
         [result appendAttributedString:line];
     }
 

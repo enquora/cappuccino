@@ -23,6 +23,23 @@ var CPLayoutManagerTestDrawnLines = [];
 @end
 
 /*
+    The colors of the underlines that were drawn.
+*/
+var CPLayoutManagerTestLineColors = [];
+
+/*
+    Notes the color of the underline that it would draw. Without a browser there is no element to draw it in.
+*/
+@implementation _CPLayoutManagerTestColoredLineFragment : _CPLineFragment
+
+- (void)_drawLinesOfRun:(JSObject)aRun
+{
+    CPLayoutManagerTestLineColors.push([self _linesOfRun:aRun][0].properties.textDecorationColor);
+}
+
+@end
+
+/*
     Raises an exception after two lines, as long as it is told to fail.
 */
 @implementation _CPLayoutManagerTestTypesetter : CPSimpleTypesetter
@@ -817,7 +834,7 @@ var CPLayoutManagerTestDrawnLines = [];
     for (var i = 0; i < fragment._runs.length; i++)
     {
         var run = fragment._runs[i],
-            ranges = [fragment _underlinedRangesOfRun:run];
+            ranges = [fragment _rangesOfRun:run withLineStyle:run.underline];
 
         for (var j = 0; j < ranges.length; j++)
             parts.push(run.string.substr(ranges[j].location, ranges[j].length));
@@ -830,7 +847,7 @@ var CPLayoutManagerTestDrawnLines = [];
 {
     [self layOutFourLines];
 
-    return [layoutManager._lineFragments[0] _CSSPropertiesOfUnderlineStyle:aStyle font:font];
+    return [layoutManager._lineFragments[0] _CSSPropertiesOfLine:"underline" style:aStyle font:font color:nil];
 }
 
 /*
@@ -918,6 +935,99 @@ var CPLayoutManagerTestDrawnLines = [];
 
     [self assert:[dots + @", " + dots, @"0px 9px, 0px 11px", @"100% 1px"]
           equals:[properties.backgroundImage, properties.backgroundPosition, properties.backgroundSize]];
+}
+
+// MARK: - Strikethrough
+
+/*
+    The strikethrough comes second. Its element is inside the one of the underline.
+*/
+- (void)testTextCanHaveAnUnderlineAndAStrikethrough
+{
+    var text = [self attributedStringWithString:@"one two " lineSpacing:0.0],
+        range = CPMakeRange(0, 8);
+
+    [text addAttribute:CPUnderlineStyleAttributeName value:CPUnderlineStyleDouble range:range];
+    [text addAttribute:CPStrikethroughStyleAttributeName value:CPUnderlineStyleThick | CPUnderlineStyleByWord range:range];
+    [text addAttribute:CPStrikethroughColorAttributeName value:[CPColor redColor] range:range];
+    [self layOutAttributedString:text];
+
+    var fragment = layoutManager._lineFragments[0],
+        lines = [fragment _linesOfRun:fragment._runs[0]],
+        expectedLines = [[@"underline", @"double", @"auto", @"currentColor"],
+                         [@"line-through", @"solid", @"2px", [[CPColor redColor] cssString]]],
+        expectedRanges = [@"{0, 7}", @"{0, 3} {4, 3}"];
+
+    [self assert:2 equals:lines.length];
+
+    for (var i = 0; i < lines.length; i++)
+    {
+        var properties = lines[i].properties;
+
+        [self assert:expectedLines[i]
+              equals:[properties.textDecorationLine, properties.textDecorationStyle, properties.textDecorationThickness, properties.textDecorationColor]];
+        [self assert:expectedRanges[i] equals:lines[i].ranges.map(CPStringFromRange).join(" ")];
+    }
+}
+
+- (void)testTextWithoutALineStyleHasNoLines
+{
+    var text = [self attributedStringWithString:@"one" lineSpacing:0.0];
+
+    [text addAttribute:CPUnderlineColorAttributeName value:[CPColor redColor] range:CPMakeRange(0, 3)];
+    [text addAttribute:CPStrikethroughStyleAttributeName value:CPUnderlineStylePatternDot range:CPMakeRange(0, 3)];
+    [self layOutAttributedString:text];
+
+    var fragment = layoutManager._lineFragments[0];
+
+    [self assert:0 equals:[fragment _linesOfRun:fragment._runs[0]].length];
+}
+
+/*
+    The middle of the line is two thirds of the ascender down, which is 5.3 points here. A single line of 1 point
+    begins 5 points down, and a double line of 3 points begins 4 points down.
+*/
+- (void)testAStrikethroughThatCSSDoesNotHaveIsDrawnThroughTheLetters
+{
+    [self layOutFourLines];
+
+    var fragment = layoutManager._lineFragments[0],
+        singleLine = [fragment _CSSPropertiesOfLine:"line-through" style:CPUnderlineStyleSingle | CPUnderlineStylePatternDashDot font:font color:nil],
+        doubleLine = [fragment _CSSPropertiesOfLine:"line-through" style:CPUnderlineStyleDouble | CPUnderlineStylePatternDot font:font color:[CPColor redColor]];
+
+    [self assert:@"0px 5px" equals:singleLine.backgroundPosition];
+    [self assert:@"0px 4px, 0px 6px" equals:doubleLine.backgroundPosition];
+    [self assertTrue:doubleLine.backgroundImage.indexOf([[CPColor redColor] cssString]) !== -1];
+}
+
+/*
+    A line with the color of the text follows it. One with a color of its own is drawn again.
+*/
+- (void)testALineWithAColorOfItsOwnIsDrawnAgainInAnotherAppearance
+{
+    var theme = [[CPTheme alloc] initWithName:@"CPLayoutManagerTest"],
+        text = [self attributedStringWithString:@"abc" lineSpacing:0.0],
+        color = [[_CPLayoutManagerTestColor alloc] _initDynamicColor],
+        range = CPMakeRange(0, 3);
+
+    [text addAttribute:CPUnderlineStyleAttributeName value:CPUnderlineStyleSingle range:range];
+    [text addAttribute:CPUnderlineColorAttributeName value:color range:range];
+
+    CPLayoutManagerTestLineColors = [];
+    [self layOutAttributedString:text];
+    [layoutManager setLineFragmentFactory:[_CPLayoutManagerTestColoredLineFragment class]];
+    [layoutManager textContainerChangedGeometry:firstContainer];
+
+    var run = layoutManager._lineFragments[0]._runs[0];
+
+    run.elem = {style: {}};
+    run.DOMactive = YES;
+
+    [self colorsAfterDrawingInAppearanceNamed:CPAppearanceNameAqua theme:theme];
+    [self colorsAfterDrawingInAppearanceNamed:CPAppearanceNameDarkAqua theme:theme];
+    [self colorsAfterDrawingInAppearanceNamed:CPAppearanceNameDarkAqua theme:theme];
+
+    [self assert:[[[CPColor blackColor] cssString], [[CPColor whiteColor] cssString]] equals:CPLayoutManagerTestLineColors];
 }
 
 // MARK: - The text view

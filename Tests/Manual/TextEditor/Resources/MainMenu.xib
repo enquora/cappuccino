@@ -165,7 +165,7 @@
                                                 <action selector="insertListExample:" target="-1" id="xL9-sT-a8c"/>
                                             </connections>
                                         </menuItem>
-                                        <menuItem title="Underlines" id="uL1-nE-i6m">
+                                        <menuItem title="Underlines and Strikethrough" id="uL1-nE-i6m">
                                             <modifierMask key="keyEquivalentModifierMask"/>
                                             <connections>
                                                 <action selector="insertUnderlineExample:" target="-1" id="uL1-nE-a7c"/>
