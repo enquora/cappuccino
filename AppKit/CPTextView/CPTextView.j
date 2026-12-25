@@ -1449,7 +1449,8 @@ Sets the selection to a range of characters in response to user action.
 
     if (!selecting && [self _delegateRespondsToWillChangeSelectionFromCharacterRangeToCharacterRange])
     {
-        newSelectionRange = [self _sendDelegateWillChangeSelectionFromCharacterRange:_selectionRange toCharacterRange:range];
+        newSelectionRange = [self _sendDelegateWillChangeSelectionFromCharacterRange:_selectionRange
+                                                                    toCharacterRange:[self _rangeOfWholeCharactersInRange:range]];
     }
     else
     {
@@ -1587,10 +1588,11 @@ Sets the selection to a range of characters in response to user action.
     if (index === CPNotFound)
         index = [_layoutManager numberOfCharacters];
     else if (fraction[0] > 0.5)
-        index++;
+        index = [self _locationAfterCharacterAtLocation:index];
 
     return index;
 }
+
 - (int)_characterIndexFromEvent:(CPEvent)event
 {
     return [self _characterIndexFromRawPoint:[event locationInWindow]];
@@ -1852,6 +1854,68 @@ Sets the selection to a range of characters in response to user action.
 }
 
 /* @ignore
+    Returns the location after the character at aLocation, or aLocation at the end of the text.
+
+    2026-12-25: Problem: an emoji, or a letter with a separate accent, needed several presses of an arrow key to
+    pass, and Delete left a broken character. Cause: each place in the text counted as a character, but such a
+    character takes up several. This method and those below keep it whole.
+*/
+- (int)_locationAfterCharacterAtLocation:(int)aLocation
+{
+    if (aLocation >= [_layoutManager numberOfCharacters])
+        return aLocation;
+
+    return CPMaxRange([[_textStorage string] rangeOfComposedCharacterSequenceAtIndex:aLocation]);
+}
+
+/* @ignore
+    Returns the location before the character that ends at aLocation, or 0 at the start of the text.
+*/
+- (int)_locationBeforeCharacterEndingAtLocation:(int)aLocation
+{
+    if (aLocation < 1)
+        return 0;
+
+    return [[_textStorage string] rangeOfComposedCharacterSequenceAtIndex:aLocation - 1].location;
+}
+
+/* @ignore
+    Returns where the Delete key begins to delete from aLocation. That is the start of the character before it.
+    In the scripts from Armenian to Limbu, among them Hebrew, Arabic, Hindi and Thai, a character is typed mark
+    by mark, and Delete removes only the last mark. Korean letters are in this range, but make up one syllable.
+    Apple has these rules in CFString.c, under kCFStringBackwardDeletionCluster, and WebKit uses them.
+*/
+- (int)_startOfDeletionBeforeLocation:(int)aLocation
+{
+    var string = [_textStorage string],
+        characterStart = [self _locationBeforeCharacterEndingAtLocation:aLocation];
+
+    for (var location = aLocation - 1; location > characterStart; location--)
+    {
+        var code = string.charCodeAt(location);
+
+        if (code >= 0x0530 && code < 0x1950 && !(code >= 0x1100 && code < 0x1200))
+            return location;
+    }
+
+    return characterStart;
+}
+
+/* @ignore
+    Returns aRange extended to whole characters. An insertion point inside a character moves to its start.
+*/
+- (CPRange)_rangeOfWholeCharactersInRange:(CPRange)aRange
+{
+    // At the end of the text, or without a text, there is no character to look at.
+    if (aRange.location >= [_layoutManager numberOfCharacters])
+        return CPMakeRange(aRange.location, 0);
+
+    var range = [[_textStorage string] rangeOfComposedCharacterSequencesForRange:aRange];
+
+    return aRange.length ? range : CPMakeRange(range.location, 0);
+}
+
+/* @ignore
     Returns the location on the line below aLocation that is nearest to _stickyXLocation, or the
     end of the text that is laid out if there is no line below.
 */
@@ -1875,10 +1939,7 @@ Sets the selection to a range of characters in response to user action.
 
     var dindex = point.y >= CGRectGetMaxY(rectEnd) ? textEnd : [_layoutManager glyphIndexForPoint:point inTextContainer:_textContainer fractionOfDistanceThroughGlyph:fraction];
 
-    if (fraction[0] > 0.5)
-        dindex++;
-
-    return dindex;
+    return fraction[0] > 0.5 ? [self _locationAfterCharacterAtLocation:dindex] : dindex;
 }
 
 - (void)moveDown:(id)sender
@@ -1933,10 +1994,7 @@ Sets the selection to a range of characters in response to user action.
     rectSource = [_layoutManager boundingRectForGlyphRange:CPMakeRange(dindex - 1, 1) inTextContainer:_textContainer];
     dindex = [_layoutManager glyphIndexForPoint:CGPointMake(_stickyXLocation, rectSource.origin.y + 1) inTextContainer:_textContainer fractionOfDistanceThroughGlyph:fraction];
 
-    if (fraction[0] > 0.5)
-        dindex++;
-
-    return dindex;
+    return fraction[0] > 0.5 ? [self _locationAfterCharacterAtLocation:dindex] : dindex;
 }
 
 - (void)moveUp:(id)sender
@@ -2152,9 +2210,11 @@ Sets the selection to a range of characters in response to user action.
 {
     var fixedEnd = [self _fixedSelectionEndForDirection:move],
         movingEnd = [self _movingSelectionEndForDirection:move],
-        newEnd = movingEnd + move;
+        newEnd;
 
-    if (granularity !== CPSelectByCharacter)
+    if (granularity === CPSelectByCharacter)
+        newEnd = move > 0 ? [self _locationAfterCharacterAtLocation:movingEnd] : [self _locationBeforeCharacterEndingAtLocation:movingEnd];
+    else
     {
         newEnd = [self _calculateMoveSelectionFromRange:CPMakeRange(movingEnd, 0) intoDirection:move granularity:granularity];
 
@@ -2195,7 +2255,9 @@ Sets the selection to a range of characters in response to user action.
 {
     if ([self isSelectable])
     {
-        [self _performSelectionFixupForRange:CPMakeRange(_selectionRange.location - (_selectionRange.length ? 0 : 1), 0)];
+        var location = _selectionRange.length ? _selectionRange.location : [self _locationBeforeCharacterEndingAtLocation:_selectionRange.location];
+
+        [self _performSelectionFixupForRange:CPMakeRange(location, 0)];
         [self scrollRangeToVisible:_selectionRange];
     }
 }
@@ -2334,7 +2396,7 @@ Sets the selection to a range of characters in response to user action.
         return;
     }
 
-    var range = _MakeRangeFromAbs(_selectionRange.location, aLocation);
+    var range = [self _rangeOfWholeCharactersInRange:_MakeRangeFromAbs(_selectionRange.location, aLocation)];
 
     // Undo selects the text that it brings back.
     [self _deleteForRange:range selectionRangeAfterUndo:range];
@@ -2448,7 +2510,9 @@ Sets the selection to a range of characters in response to user action.
 {
     if ([self isSelectable])
     {
-        [self _performSelectionFixupForRange:CPMakeRange(CPMaxRange(_selectionRange) + (_selectionRange.length ? 0 : 1), 0)];
+        var location = _selectionRange.length ? CPMaxRange(_selectionRange) : [self _locationAfterCharacterAtLocation:_selectionRange.location];
+
+        [self _performSelectionFixupForRange:CPMakeRange(location, 0)];
         [self scrollRangeToVisible:_selectionRange];
     }
 }
@@ -2500,7 +2564,7 @@ Sets the selection to a range of characters in response to user action.
     var changedRange;
 
     if (CPEmptyRange(_selectionRange) && _selectionRange.location > 0)
-        changedRange = CPMakeRange(_selectionRange.location - 1, 1);
+        changedRange = _MakeRangeFromAbs([self _startOfDeletionBeforeLocation:_selectionRange.location], _selectionRange.location);
     else
         changedRange = _selectionRange;
 
@@ -2526,7 +2590,7 @@ Sets the selection to a range of characters in response to user action.
     var changedRange;
 
     if (CPEmptyRange(_selectionRange) && _selectionRange.location < [_layoutManager numberOfCharacters])
-         changedRange = CPMakeRange(_selectionRange.location, 1);
+        changedRange = _MakeRangeFromAbs(_selectionRange.location, [self _locationAfterCharacterAtLocation:_selectionRange.location]);
     else
         changedRange = _selectionRange;
 
@@ -3455,7 +3519,7 @@ Sets the selection to a range of characters in response to user action.
 
             break;
         default:
-            return proposedRange;
+            return [self _rangeOfWholeCharactersInRange:proposedRange];
     }
 
     var granularRange = [self _characterRangeForIndex:lloc

@@ -2084,6 +2084,228 @@
     [self assert:@"{28, 0}" equals:[self selectionAfterPressingAt:[29] modifierFlags:0]];
 }
 
+// MARK: - Characters that take up several places in the text
+
+/*
+    Selects aRange in aString, sends the commands one after the other, and returns the selection after each of
+    them.
+*/
+- (CPArray)selectionsInString:(CPString)aString from:(CPRange)aRange afterCommands:(CPArray)someCommands
+{
+    var selections = [];
+
+    [textView setString:aString];
+    [textView setSelectedRange:aRange];
+
+    for (var i = 0; i < someCommands.length; i++)
+    {
+        [textView performSelector:someCommands[i] withObject:nil];
+        selections.push(CPStringFromRange([textView selectedRange]));
+    }
+
+    return selections;
+}
+
+/*
+    "e" with a separate accent takes up 1 and 2, and the thumb with a skin tone 3 to 6. The line break is at 8.
+*/
+- (CPString)stringWithAnAccentAndAnEmoji
+{
+    return @"ae\u0301\uD83D\uDC4D\uD83C\uDFFDb\nc";
+}
+
+- (void)testArrowKeysPassAWholeCharacter
+{
+    var left = @selector(moveLeft:),
+        right = @selector(moveRight:),
+        string = [self stringWithAnAccentAndAnEmoji];
+
+    [self assert:[@"{1, 0}", @"{3, 0}", @"{7, 0}", @"{8, 0}", @"{9, 0}", @"{10, 0}", @"{10, 0}"]
+          equals:[self selectionsInString:string from:CPMakeRange(0, 0) afterCommands:[right, right, right, right, right, right, right]]];
+    [self assert:[@"{9, 0}", @"{8, 0}", @"{7, 0}", @"{3, 0}", @"{1, 0}", @"{0, 0}", @"{0, 0}"]
+          equals:[self selectionsInString:string from:CPMakeRange(10, 0) afterCommands:[left, left, left, left, left, left, left]]];
+}
+
+- (void)testShiftCommandsExtendTheSelectionByAWholeCharacter
+{
+    var left = @selector(moveLeftAndModifySelection:),
+        right = @selector(moveRightAndModifySelection:),
+        string = [self stringWithAnAccentAndAnEmoji];
+
+    [self assert:[@"{1, 2}", @"{1, 6}", @"{1, 2}", @"{1, 0}"]
+          equals:[self selectionsInString:string from:CPMakeRange(1, 0) afterCommands:[right, right, left, left]]];
+    [self assert:[@"{3, 4}", @"{1, 6}", @"{3, 4}", @"{7, 0}"]
+          equals:[self selectionsInString:string from:CPMakeRange(7, 0) afterCommands:[left, left, right, right]]];
+}
+
+/*
+    Sends the command at aLocation in aString, and returns the text and the selection.
+*/
+- (CPString)textAfter:(SEL)aCommand inString:(CPString)aString atLocation:(int)aLocation
+{
+    [textView setString:aString];
+    [textView setSelectedRange:CPMakeRange(aLocation, 0)];
+    [textView performSelector:aCommand withObject:nil];
+
+    return [textView string] + " " + CPStringFromRange([textView selectedRange]);
+}
+
+- (void)testDeleteRemovesAWholeCharacter
+{
+    var string = [self stringWithAnAccentAndAnEmoji],
+        backward = @selector(deleteBackward:),
+        forward = @selector(deleteForward:),
+        withoutAccent = @"a\uD83D\uDC4D\uD83C\uDFFDb\nc",
+        withoutEmoji = @"ae\u0301b\nc";
+
+    [self assert:withoutAccent + @" {1, 0}" equals:[self textAfter:backward inString:string atLocation:3]];
+    [self assert:withoutEmoji + @" {3, 0}" equals:[self textAfter:backward inString:string atLocation:7]];
+    [self assert:withoutAccent + @" {1, 0}" equals:[self textAfter:forward inString:string atLocation:1]];
+    [self assert:withoutEmoji + @" {3, 0}" equals:[self textAfter:forward inString:string atLocation:3]];
+
+    // A family of three emoji, and an emoji at the end of the text.
+    [self assert:@"ab {1, 0}" equals:[self textAfter:backward inString:@"a\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67b" atLocation:9]];
+    [self assert:@"a {1, 0}" equals:[self textAfter:backward inString:@"a\uD83D\uDE00" atLocation:3]];
+}
+
+/*
+    In some scripts the Delete key removes the last mark of a character and leaves the rest, as on the Mac. Forward
+    delete removes the whole character there as well.
+*/
+- (void)testDeleteRemovesOneMarkInScriptsThatAreTypedMarkByMark
+{
+    var backward = @selector(deleteBackward:),
+        forward = @selector(deleteForward:);
+
+    // Hebrew: shin and a vowel point.
+    [self assert:@"\u05E9 {1, 0}" equals:[self textAfter:backward inString:@"\u05E9\u05B8" atLocation:2]];
+    [self assert:@" {0, 0}" equals:[self textAfter:forward inString:@"\u05E9\u05B8" atLocation:0]];
+
+    // Hindi: ka and a vowel sign.
+    [self assert:@"\u0915 {1, 0}" equals:[self textAfter:backward inString:@"\u0915\u093F" atLocation:2]];
+
+    // Thai: a consonant, a vowel and a tone mark.
+    [self assert:@"\u0E17\u0E35 {2, 0}" equals:[self textAfter:backward inString:@"\u0E17\u0E35\u0E48" atLocation:3]];
+
+    // Cyrillic with a separate accent, and a Korean syllable in separate letters, are deleted as a whole.
+    [self assert:@" {0, 0}" equals:[self textAfter:backward inString:@"\u0438\u0306" atLocation:2]];
+    [self assert:@" {0, 0}" equals:[self textAfter:backward inString:@"\u1112\u1161\u11AB" atLocation:3]];
+}
+
+/*
+    An insertion point inside a character moves to its beginning. A delegate is asked about the adjusted range.
+*/
+- (void)testASelectionHoldsWholeCharacters
+{
+    var ranges = [CPMakeRange(2, 0), CPMakeRange(5, 0), CPMakeRange(3, 0), CPMakeRange(10, 0), CPMakeRange(0, 2), CPMakeRange(4, 1), CPMakeRange(2, 2), CPMakeRange(7, 2)],
+        expected = [@"{1, 0}", @"{3, 0}", @"{3, 0}", @"{10, 0}", @"{0, 3}", @"{3, 4}", @"{1, 6}", @"{7, 2}"],
+        delegates = [self, nil];
+
+    [textView setString:[self stringWithAnAccentAndAnEmoji]];
+
+    for (var i = 0; i < delegates.length; i++)
+    {
+        [textView setDelegate:delegates[i]];
+
+        for (var j = 0; j < ranges.length; j++)
+        {
+            [textView setSelectedRange:ranges[j]];
+            [self assert:expected[j] equals:CPStringFromRange([textView selectedRange]) message:CPStringFromRange(ranges[j]) + (i ? " without" : " with") + " a delegate"];
+        }
+    }
+
+    [self assert:@"{3, 4}" equals:CPStringFromRange([textView selectionRangeForProposedRange:CPMakeRange(4, 1) granularity:CPSelectByCharacter])];
+}
+
+/*
+    Shows aString in lines that are 12 points high. Each place in the text is 10 points wide, so the thumb with a
+    skin tone is 40 points wide.
+*/
+- (void)showString:(CPString)aString
+{
+    [self showFourLinesInWidth:300.0];
+    [textView setString:aString];
+    [textView setFont:[CPFont fontWithName:@"CPTextViewTest" size:10.0]];
+}
+
+/*
+    Presses at the first distance from the beginning of the first line, moves the pointer to the others in turn,
+    releases it, and returns the selection.
+*/
+- (CPString)selectionAfterPressingAtDistances:(CPArray)someDistances
+{
+    var origin = [textView textContainerOrigin],
+        padding = [[textView textContainer] lineFragmentPadding],
+        types = [CPLeftMouseDown, CPLeftMouseDragged, CPLeftMouseUp],
+        actions = [@selector(mouseDown:), @selector(mouseDragged:), @selector(mouseUp:)];
+
+    for (var i = 0; i <= someDistances.length; i++)
+    {
+        var phase = i === 0 ? 0 : (i < someDistances.length ? 1 : 2),
+            distance = someDistances[MIN(i, someDistances.length - 1)],
+            point = CGPointMake(origin.x + padding + distance, origin.y + 6.0);
+
+        [textView performSelector:actions[phase]
+                       withObject:[CPEvent mouseEventWithType:types[phase]
+                                                     location:[textView convertPoint:point toView:nil]
+                                                modifierFlags:0
+                                                    timestamp:0
+                                                 windowNumber:[theWindow windowNumber]
+                                                      context:nil
+                                                  eventNumber:0
+                                                   clickCount:1
+                                                     pressure:0]];
+    }
+
+    return CPStringFromRange([textView selectedRange]);
+}
+
+/*
+    The emoji begins 10 points from the beginning of the line and is 40 points wide.
+*/
+- (void)testAPressOnAnEmojiGoesToItsNearerSide
+{
+    var distances = [2, 12, 28, 32, 48, 52],
+        expected = [@"{0, 0}", @"{1, 0}", @"{1, 0}", @"{5, 0}", @"{5, 0}", @"{5, 0}"];
+
+    [self showString:@"a\uD83D\uDC4D\uD83C\uDFFDb"];
+
+    for (var i = 0; i < distances.length; i++)
+        [self assert:expected[i] equals:[self selectionAfterPressingAtDistances:[distances[i]]] message:"at " + distances[i]];
+
+    [self assert:@"{0, 1}" equals:[self selectionAfterPressingAtDistances:[2, 28]] message:@"dragged to the first half"];
+
+    // A press on selected text would drag the text.
+    [textView setSelectedRange:CPMakeRange(6, 0)];
+    [self assert:@"{0, 5}" equals:[self selectionAfterPressingAtDistances:[2, 32]] message:@"dragged to the second half"];
+}
+
+/*
+    The emoji on the other line is as wide as four letters. The insertion point goes to its nearer side.
+*/
+- (void)testUpAndDownGoToTheNearerSideOfAnEmoji
+{
+    var right = @selector(moveRight:),
+        up = @selector(moveUp:),
+        down = @selector(moveDown:),
+        emoji = @"\uD83D\uDC4D\uD83C\uDFFD";
+
+    [self showString:@"abcdef\n" + emoji];
+
+    [self assert:[@"{1, 0}", @"{7, 0}"] equals:[self selectionsInShownStringFrom:CPMakeRange(0, 0) afterCommands:[right, down]]];
+    [self assert:[@"{3, 0}", @"{11, 0}"] equals:[self selectionsInShownStringFrom:CPMakeRange(2, 0) afterCommands:[right, down]]];
+
+    [self showString:emoji + @"\nabcdef"];
+
+    [self assert:[@"{6, 0}", @"{0, 0}"] equals:[self selectionsInShownStringFrom:CPMakeRange(5, 0) afterCommands:[right, up]]];
+    [self assert:[@"{8, 0}", @"{4, 0}"] equals:[self selectionsInShownStringFrom:CPMakeRange(7, 0) afterCommands:[right, up]]];
+}
+
+- (CPArray)selectionsInShownStringFrom:(CPRange)aRange afterCommands:(CPArray)someCommands
+{
+    return [self selectionsInString:[textView string] from:aRange afterCommands:someCommands];
+}
+
 @end
 
 @implementation CPTextViewTest (CPTextViewTestDelegate)

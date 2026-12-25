@@ -863,6 +863,10 @@ _oncontextmenuhandler = function () { return false; };
 
                 if (glyphRange.location != CPNotFound)
                 {
+                    // Only the first place of an emoji has a width. The lines can be older than the text.
+                    if (CPMaxRange(glyphRange) <= [_textStorage length])
+                        glyphRange = [[_textStorage string] rangeOfComposedCharacterSequencesForRange:glyphRange];
+
                     if (!range)
                         range = CPMakeRangeCopy(glyphRange);
                     else

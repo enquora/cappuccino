@@ -986,6 +986,56 @@ var CPTypesetterTestMaximumLineCount = 20;
 }
 
 /*
+    Lays out aString in lines that are 12 points high, with letters that are 10 points wide.
+*/
+- (void)layOutStringTwelvePointsHigh:(CPString)aString
+{
+    // Fonts are shared, so this one has a name of its own. The typesetter adds a fifth between the lines.
+    var font = [CPFont fontWithName:@"CPTypesetterTest" size:10.0];
+
+    font._ascender = 8.0;
+    font._descender = -2.0;
+    font._lineHeight = 12.0;
+
+    [self makeLettersTenPointsWide];
+    [self layOutString:aString lineBreakMode:CPLineBreakByWordWrapping];
+    [textStorage addAttribute:CPFontAttributeName value:font range:CPMakeRange(0, [aString length])];
+}
+
+/*
+    The thumb with a skin tone takes up four places in the text, each 10 points wide.
+*/
+- (void)testTheWidthOfAnEmojiBelongsToItsFirstPlaceInTheText
+{
+    [self layOutStringTwelvePointsHigh:@"a\uD83D\uDC4D\uD83C\uDFFDb"];
+
+    var expected = [[5.0, 10.0], [15.0, 40.0], [55.0, 0.0], [55.0, 0.0], [55.0, 0.0], [55.0, 10.0]];
+
+    for (var i = 0; i < expected.length; i++)
+        [self assert:expected[i] equals:[self extentOfCharacterAtIndex:i] message:@"index " + i];
+
+    var points = [16.0, 25.0, 54.0],
+        expectedFractions = [0.025, 0.25, 0.975];
+
+    for (var i = 0; i < points.length; i++)
+    {
+        var fraction = [];
+
+        [self assert:1
+              equals:[layoutManager glyphIndexForPoint:CGPointMake(points[i], 5.0) inTextContainer:container fractionOfDistanceThroughGlyph:fraction]
+             message:@"at " + points[i]];
+        [self assert:expectedFractions[i] equals:fraction[0] message:@"fraction at " + points[i]];
+    }
+}
+
+- (void)testTheRangeOfALinePartlyInViewIncludesTheWholeEmojiAtItsEnd
+{
+    [self layOutStringTwelvePointsHigh:@"a\uD83D\uDC4D\uD83C\uDFFD"];
+
+    [self assert:@"{0, 5}" equals:CPStringFromRange([layoutManager glyphRangeForBoundingRect:CGRectMake(0.0, 0.0, 300.0, 6.0) inTextContainer:container])];
+}
+
+/*
     The first line holds "aaaa " and the second a word of 26 letters. The typesetter measures the word on the
     first line, up to the first letter that does not fit, before it moves the word down.
 */

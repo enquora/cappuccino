@@ -185,6 +185,32 @@ var _CPTypesetterDecimalSeparator = function()
     return [[CPTextTab alloc] initWithType:CPLeftTextAlignment location:nextLocation];
 }
 
+/* @ignore
+    Gives the width of each character that takes up several places in the text, such as an emoji, to its first
+    place. The other places have no width, like the null glyphs of AppKit.
+
+    2026-12-25: Problem: a press on an emoji could put the insertion point inside it. Cause: each place had the
+    width that the text gained when the browser measured it with this place. A part of an emoji is a character
+    of its own to the browser, and can even be wider than the whole.
+*/
+- (void)_joinAdvancements:(CPArray)advancements ofCharactersInRange:(CPRange)aRange
+{
+    var string = [[_textStorage string] substringWithRange:aRange],
+        count = MIN(advancements.length, string.length),
+        sequence;
+
+    for (var i = 0; i < count; i = CPMaxRange(sequence))
+    {
+        sequence = [string rangeOfComposedCharacterSequenceAtIndex:i];
+
+        for (var j = i + 1; j < MIN(count, CPMaxRange(sequence)); j++)
+        {
+            advancements[i].width += advancements[j].width;
+            advancements[j].width = 0.0;
+        }
+    }
+}
+
 - (BOOL)_flushRange:(CPRange)lineRange
          lineOrigin:(CGPoint)lineOrigin
    currentContainer:(CPTextContainer)aContainer
@@ -194,6 +220,8 @@ var _CPTypesetterDecimalSeparator = function()
         wordWrapped:(BOOL)wordWrapped
         rightMargin:(float)rightMargin
 {
+    [self _joinAdvancements:advancements ofCharactersInRange:lineRange];
+
     // Line positions are computed inside the line fragment padding. The padding is added here, where
     // the line fragment rectangle is stored, and alignment uses the width inside the padding.
     var padding = [aContainer lineFragmentPadding],
