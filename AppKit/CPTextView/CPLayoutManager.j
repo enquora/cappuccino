@@ -2016,11 +2016,25 @@ var _objectsInRange = function(aList, aRange)
         (aRun.elem || aRun.view._DOMElement).style.clipPath = aClipPath;
 }
 
+/* @ignore
+    Gives the element of a run the colors that the text has in the current drawing appearance and theme.
+*/
+- (void)_writeColorsOfRun:(JSObject)aRun
+{
+    if (aRun.color)
+        aRun.elem.style.color = [aRun.color cssString];
+
+    if (aRun.bgcolor)
+        aRun.elem.style.backgroundColor = [aRun.bgcolor cssString];
+}
+
 - (void)drawInContext:(CGContext)context atPoint:(CGPoint)aPoint forRange:(CPRange)aRange
 {
     var runs = _objectsInRange(_runs, aRange),
         c = runs.length,
-        orig = CGPointMake(_fragmentRect.origin.x, _fragmentRect.origin.y);
+        orig = CGPointMake(_fragmentRect.origin.x, _fragmentRect.origin.y),
+        appearance = [CPAppearance currentDrawingAppearance],
+        theme = _CPThemeCurrentDrawing();
 
     if (_runs.length === 0)
         return;
@@ -2036,6 +2050,18 @@ var _objectsInRange = function(aList, aRange)
             if (run.elem && run.wordSpacing)
                 run.elem.style.wordSpacing = run.wordSpacing + "px";
         }
+
+        /*
+            2026-12-25: Problem: after a change between light and dark, text that was already on the screen kept
+            its old color, although a system color such as +[CPColor textColor] has another value now. Cause: the
+            colors were written once, when the element was made. A dynamic color depends on the appearance and the
+            theme that the view draws with, so the colors are written again when one of them is another one.
+        */
+        else if (run.elem && (run.appearance !== appearance || run.theme !== theme))
+            [self _writeColorsOfRun:run];
+
+        run.appearance = appearance;
+        run.theme = theme;
 
         if (run.DOMactive && !run.DOMpatched)
             continue;

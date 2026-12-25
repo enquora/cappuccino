@@ -49,6 +49,33 @@ var CPLayoutManagerTestDrawnLines = [];
 @end
 
 /*
+    A dynamic color. It has another value in the Dark Aqua appearance, and another one in a dark theme.
+*/
+@implementation _CPLayoutManagerTestColor : _CPDynamicColor
+{
+    CPTheme _darkTheme @accessors(property=darkTheme);
+}
+
+- (CPColor)_valueInAppearance:(CPAppearance)anAppearance
+{
+    if (_CPThemeCurrentDrawing() === _darkTheme)
+        return [CPColor greenColor];
+
+    return [anAppearance name] === CPAppearanceNameDarkAqua ? [CPColor whiteColor] : [CPColor blackColor];
+}
+
+- (_CPDynamicColor)_dynamicCopy
+{
+    var color = [[_CPLayoutManagerTestColor alloc] _initDynamicColor];
+
+    [color setDarkTheme:_darkTheme];
+
+    return color;
+}
+
+@end
+
+/*
     A change of the text lays the text out at once. These tests are about the layout at any other time: after
     it was invalidated, and after an exception.
 
@@ -649,6 +676,84 @@ var CPLayoutManagerTestDrawnLines = [];
     [self layOutAttributedString:text];
 
     [self assertLocations:[[5.0, 11.0], [15.0, 8.0], [25.0, 11.0]]];
+}
+
+// MARK: - Colors
+
+/*
+    Lays out three letters with a dynamic color and a translucent background of the same color. Without a browser
+    a run has no element, so it gets a plain object with a style. The element is already in the text view.
+*/
+- (void)layOutTextWithDynamicColorsInDarkTheme:(CPTheme)aTheme
+{
+    var text = [self attributedStringWithString:@"abc" lineSpacing:0.0],
+        color = [[_CPLayoutManagerTestColor alloc] _initDynamicColor],
+        range = CPMakeRange(0, 3);
+
+    [color setDarkTheme:aTheme];
+    [text addAttribute:CPForegroundColorAttributeName value:color range:range];
+    [text addAttribute:CPBackgroundColorAttributeName value:[color colorWithAlphaComponent:0.5] range:range];
+    [self layOutAttributedString:text];
+
+    var run = layoutManager._lineFragments[0]._runs[0];
+
+    run.elem = {style: {}};
+    run.DOMactive = YES;
+}
+
+/*
+    Draws the text as a text view with this appearance and this theme does, and returns the CSS colors of its
+    element: the text and the background.
+*/
+- (CPArray)colorsAfterDrawingInAppearanceNamed:(CPString)aName theme:(CPTheme)aTheme
+{
+    var previousAppearance = _CPAppearanceBeginDrawing([CPAppearance appearanceNamed:aName]),
+        previousTheme = _CPThemeBeginDrawing(aTheme);
+
+    try
+    {
+        [layoutManager drawGlyphsForGlyphRange:CPMakeRange(0, 3) atPoint:CGPointMakeZero()];
+    }
+    finally
+    {
+        _CPThemeEndDrawing(previousTheme);
+        _CPAppearanceEndDrawing(previousAppearance);
+    }
+
+    var style = layoutManager._lineFragments[0]._runs[0].elem.style;
+
+    return [style.color, style.backgroundColor];
+}
+
+- (void)testDrawnTextTakesTheColorsOfAnotherAppearanceOrTheme
+{
+    var theme = [[CPTheme alloc] initWithName:@"CPLayoutManagerTest"],
+        darkTheme = [[CPTheme alloc] initWithName:@"CPLayoutManagerTestDark"],
+        names = [CPAppearanceNameAqua, CPAppearanceNameDarkAqua, CPAppearanceNameDarkAqua, CPAppearanceNameAqua],
+        themes = [theme, theme, darkTheme, theme],
+        expectedColors = [[CPColor blackColor], [CPColor whiteColor], [CPColor greenColor], [CPColor blackColor]];
+
+    [self layOutTextWithDynamicColorsInDarkTheme:darkTheme];
+
+    for (var i = 0; i < names.length; i++)
+        [self assert:[[expectedColors[i] cssString], [[expectedColors[i] colorWithAlphaComponent:0.5] cssString]]
+              equals:[self colorsAfterDrawingInAppearanceNamed:names[i] theme:themes[i]]
+             message:names[i] + @", " + [themes[i] name]];
+}
+
+/*
+    Text is drawn often, for example each time the insertion point blinks.
+*/
+- (void)testTheColorsAreWrittenOnlyWhenTheAppearanceOrTheThemeChanges
+{
+    var theme = [[CPTheme alloc] initWithName:@"CPLayoutManagerTest"];
+
+    [self layOutTextWithDynamicColorsInDarkTheme:nil];
+    [self colorsAfterDrawingInAppearanceNamed:CPAppearanceNameAqua theme:theme];
+
+    layoutManager._lineFragments[0]._runs[0].elem.style = {color: @"unchanged", backgroundColor: @"unchanged"};
+
+    [self assert:[@"unchanged", @"unchanged"] equals:[self colorsAfterDrawingInAppearanceNamed:CPAppearanceNameAqua theme:theme]];
 }
 
 // MARK: - The text view
