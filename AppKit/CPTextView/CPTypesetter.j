@@ -447,7 +447,18 @@ var _CPTypesetterDecimalSeparator = function()
                              attributes:[_textStorage attributesAtIndex:anIndex effectiveRange:nil]
                             textStorage:_textStorage];
 
-    return {run: run, width: [CPTypesetterEllipsis sizeWithFont:run.font inWidth:NULL].width};
+    return {run: run, width: [self _widthOfString:CPTypesetterEllipsis font:run.font spacing:run.spacing]};
+}
+
+/* @ignore
+    Returns the width of a string on one line, with the kerning and the ligatures that the line fragment draws.
+*/
+- (float)_widthOfString:(CPString)aString font:(CPFont)aFont spacing:(JSObject)aSpacing
+{
+    if (aSpacing)
+        return [aString _sizeWithFont:aFont inWidth:NULL spacing:aSpacing].width;
+
+    return [aString sizeWithFont:aFont inWidth:NULL].width;
 }
 
 - (void)layoutGlyphsInLayoutManager:(CPLayoutManager)layoutManager
@@ -507,6 +518,8 @@ var _CPTypesetterDecimalSeparator = function()
         currentFont,
         currentFontLineHeight,
         previousFont,
+        currentSpacing = nil,   // kerning and ligatures, nil if they are those of the font
+        previousSpacing = nil,
         currentParagraphMinimumLineHeight,
         currentParagraphMaximumLineHeight,
         currentParagraphLineSpacing,
@@ -611,11 +624,14 @@ var _CPTypesetterDecimalSeparator = function()
 
             currentFontLineHeight = ascent - descent + leading;
 
-            if (previousFont !== currentFont)
+            currentSpacing = [_CPLineFragment _spacingForAttributes:_currentAttributes];
+
+            if (previousFont !== currentFont || previousSpacing !== currentSpacing)
             {
                 measuringRange = CPMakeRange(glyphIndex, 0);
                 currentAnchor = prevRangeWidth;
                 previousFont = currentFont;
+                previousSpacing = currentSpacing;
             }
 
         }
@@ -665,7 +681,7 @@ var _CPTypesetterDecimalSeparator = function()
         // Text past the end of a clipped line takes no room, so it is not measured. It can be very long.
         var clipsLine = _lineBreakMode === CPLineBreakByClipping,
             truncatesLine = [self _truncatesLine],
-            rangeWidth = clipsLine && _isLineTooLong ? prevRangeWidth : [theString.substr(measuringRange.location, measuringRange.length) sizeWithFont:currentFont inWidth:NULL].width + currentAnchor;
+            rangeWidth = clipsLine && _isLineTooLong ? prevRangeWidth : [self _widthOfString:theString.substr(measuringRange.location, measuringRange.length) font:currentFont spacing:currentSpacing] + currentAnchor;
 
         switch (currentCharCode)
         {
@@ -773,7 +789,7 @@ var _CPTypesetterDecimalSeparator = function()
                     }
 
                     if (segmentString.length > 0)
-                        nextSegmentWidth = [segmentString sizeWithFont:currentFont inWidth:NULL].width;
+                        nextSegmentWidth = [self _widthOfString:segmentString font:currentFont spacing:currentSpacing];
 
                     var tabLocation = [nextTab location],
                         tabAlignment = [nextTab alignment];
@@ -784,7 +800,7 @@ var _CPTypesetterDecimalSeparator = function()
                         // As in Cocoa, the first decimal separator of the user's locale starts at the stop.
                         // A segment without one ends at the stop, like a right tab.
                         var separatorIndex = segmentString.indexOf(_CPTypesetterDecimalSeparator()),
-                            widthBeforeSeparator = separatorIndex === -1 ? nextSegmentWidth : [segmentString.substring(0, separatorIndex) sizeWithFont:currentFont inWidth:NULL].width;
+                            widthBeforeSeparator = separatorIndex === -1 ? nextSegmentWidth : [self _widthOfString:segmentString.substring(0, separatorIndex) font:currentFont spacing:currentSpacing];
 
                         rangeWidth = (tabLocation - widthBeforeSeparator) - lineOrigin.x;
                     }

@@ -171,6 +171,12 @@
                                                 <action selector="insertUnderlineExample:" target="-1" id="uL1-nE-a7c"/>
                                             </connections>
                                         </menuItem>
+                                        <menuItem title="Kerning and Ligatures" id="kL2-gA-i8m">
+                                            <modifierMask key="keyEquivalentModifierMask"/>
+                                            <connections>
+                                                <action selector="insertKerningExample:" target="-1" id="kL2-gA-a9c"/>
+                                            </connections>
+                                        </menuItem>
                                         <menuItem title="Table" id="z4w-XM-UpE">
                                             <modifierMask key="keyEquivalentModifierMask"/>
                                             <connections>

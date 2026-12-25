@@ -1045,14 +1045,14 @@ var CPLayoutManagerTestLineColors = [];
 // MARK: - Shadows
 
 /*
-    Lays out three letters with this shadow in a text view, which has not drawn them yet. The text counts as being
-    in the text view already, because without a browser nothing can be added to it.
+    Lays out three letters with this attribute in a text view, which has not drawn them yet. The text counts as
+    being in the text view already, because without a browser nothing can be added to it.
 */
-- (void)layOutTextWithShadow:(CPShadow)aShadow
+- (void)layOutTextWithAttribute:(CPString)aName value:(id)aValue
 {
     var text = [self attributedStringWithString:@"abc" lineSpacing:0.0];
 
-    [text addAttribute:CPShadowAttributeName value:aShadow range:CPMakeRange(0, 3)];
+    [text addAttribute:aName value:aValue range:CPMakeRange(0, 3)];
     [self layOutAttributedString:text];
 
     [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 20.0) textContainer:firstContainer];
@@ -1082,7 +1082,7 @@ var CPLayoutManagerTestLineColors = [];
         geometry = @" 1px 2.5px 3px";
 
     [color setDarkTheme:[[CPTheme alloc] initWithName:@"CPLayoutManagerTest"]];
-    [self layOutTextWithShadow:[CPShadow shadowWithOffset:CGSizeMake(1.0, 2.5) blurRadius:3.0 color:color]];
+    [self layOutTextWithAttribute:CPShadowAttributeName value:[CPShadow shadowWithOffset:CGSizeMake(1.0, 2.5) blurRadius:3.0 color:color]];
 
     [self assert:[[CPColor blackColor] cssString] + geometry equals:[self shadowAfterDrawingInAppearanceNamed:CPAppearanceNameAqua]];
     [self assert:[[CPColor whiteColor] cssString] + geometry equals:[self shadowAfterDrawingInAppearanceNamed:CPAppearanceNameDarkAqua]];
@@ -1096,9 +1096,78 @@ var CPLayoutManagerTestLineColors = [];
     var shadow = [[CPShadow alloc] init];
 
     [shadow setShadowColor:nil];
-    [self layOutTextWithShadow:shadow];
+    [self layOutTextWithAttribute:CPShadowAttributeName value:shadow];
 
     [self assert:@"none" equals:[self shadowAfterDrawingInAppearanceNamed:CPAppearanceNameAqua]];
+}
+
+// MARK: - Kerning and ligatures
+
+/*
+    Returns the CSS properties for the letter spacing, the kerning and the ligatures of a text, or nil if the text
+    is spaced as its font says.
+*/
+- (CPArray)spacingWithKerning:(id)aKerning ligatures:(id)aLigatureStyle
+{
+    var attributes = @{};
+
+    if (aKerning !== nil)
+        [attributes setObject:aKerning forKey:CPKernAttributeName];
+
+    if (aLigatureStyle !== nil)
+        [attributes setObject:aLigatureStyle forKey:CPLigatureAttributeName];
+
+    var spacing = [_CPLineFragment _spacingForAttributes:attributes];
+
+    return spacing && [spacing.letterSpacing, spacing.fontKerning, spacing.fontVariantLigatures];
+}
+
+/*
+    Without the attribute, text has the kerning of its font. Another value than 0 is added to that kerning, and 0
+    turns it off.
+*/
+- (void)testAKerningOfZeroTurnsTheKerningOfTheFontOff
+{
+    [self assertNull:[self spacingWithKerning:nil ligatures:nil]];
+    [self assert:[@"0px", @"none", @"normal"] equals:[self spacingWithKerning:0 ligatures:nil]];
+    [self assert:[@"2.5px", @"auto", @"normal"] equals:[self spacingWithKerning:2.5 ligatures:nil]];
+    [self assert:[@"-1px", @"auto", @"normal"] equals:[self spacingWithKerning:-1.0 ligatures:nil]];
+}
+
+/*
+    Some versions of Safari draw text that has only the CSS property font-kerning like the same text with kerning.
+    The font feature has to be off as well.
+*/
+- (void)testAKerningOfZeroTurnsTheFontFeatureOff
+{
+    var off = [_CPLineFragment _spacingForAttributes:@{CPKernAttributeName: 0}],
+        wider = [_CPLineFragment _spacingForAttributes:@{CPKernAttributeName: 2.5}],
+        withoutLigatures = [_CPLineFragment _spacingForAttributes:@{CPLigatureAttributeName: 0}];
+
+    [self assert:@"\"kern\" 0" equals:off.fontFeatureSettings];
+    [self assert:@"normal" equals:wider.fontFeatureSettings];
+    [self assert:@"normal" equals:withoutLigatures.fontFeatureSettings];
+}
+
+/*
+    0 is for no ligatures, 1 for the usual ones, which is the default, and 2 for all of them.
+*/
+- (void)testTheValueOfTheLigatureAttributeSelectsTheLigatures
+{
+    var all = @"common-ligatures discretionary-ligatures historical-ligatures";
+
+    [self assert:[@"normal", @"auto", @"no-common-ligatures"] equals:[self spacingWithKerning:nil ligatures:0]];
+    [self assertNull:[self spacingWithKerning:nil ligatures:1]];
+    [self assert:[@"normal", @"auto", all] equals:[self spacingWithKerning:nil ligatures:2]];
+    [self assert:[@"3px", @"auto", all] equals:[self spacingWithKerning:3.0 ligatures:2]];
+}
+
+- (void)testTextIsDrawnWithItsKerning
+{
+    [self layOutTextWithAttribute:CPKernAttributeName value:3.0];
+    [self colorsAfterDrawingInAppearanceNamed:CPAppearanceNameAqua theme:nil];
+
+    [self assert:@"3px" equals:layoutManager._lineFragments[0]._runs[0].elem.style.letterSpacing];
 }
 
 // MARK: - The text view

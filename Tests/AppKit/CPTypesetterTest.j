@@ -41,6 +41,7 @@ var CPTypesetterTestMaximumLineCount = 20;
     CPLayoutManager layoutManager;
     CPTextStorage   textStorage;
     JSObject        measuringMethod;
+    JSObject        spacedMeasuringMethod;
 }
 
 - (void)setUp
@@ -61,6 +62,9 @@ var CPTypesetterTestMaximumLineCount = 20;
 {
     if (measuringMethod)
         class_replaceMethod([CPString class], @selector(sizeWithFont:inWidth:), measuringMethod);
+
+    if (spacedMeasuringMethod)
+        class_replaceMethod([CPString class], @selector(_sizeWithFont:inWidth:spacing:), spacedMeasuringMethod);
 }
 
 // MARK: Helpers
@@ -1382,6 +1386,77 @@ var CPTypesetterTestMaximumLineCount = 20;
 
     [self assert:@"\t1.\t" + _CPAttachmentCharacterAsString equals:[textView string]];
     [self assert:lineWidth - 36.0 equals:[self displayedWidthOfAttachment:attachment]];
+}
+
+// MARK: Kerning
+
+/*
+    Lays out a text whose first characters have a kerning of 5 points. They are 15 points wide, and the others 10.
+*/
+- (void)layOutString:(CPString)aString kernedLength:(unsigned)aLength style:(CPParagraphStyle)aStyle
+{
+    if (!spacedMeasuringMethod)
+    {
+        [self makeLettersTenPointsWide];
+
+        spacedMeasuringMethod = class_replaceMethod([CPString class], @selector(_sizeWithFont:inWidth:spacing:), function(aReceiver, aSelector, aFont, aWidth, aSpacing)
+        {
+            return CGSizeMake((10.0 + parseFloat(aSpacing.letterSpacing)) * aReceiver.replace(/\n/g, "").length, 0.0);
+        });
+    }
+
+    var text = [[CPAttributedString alloc] initWithString:aString attributes:@{CPParagraphStyleAttributeName: aStyle}];
+
+    if (aLength)
+        [text addAttribute:CPKernAttributeName value:5.0 range:CPMakeRange(0, aLength)];
+
+    [textStorage replaceCharactersInRange:CPMakeRange(0, [textStorage length]) withAttributedString:text];
+}
+
+/*
+    A line has room for 29 letters, or for 19 kerned ones.
+*/
+- (void)testKernedTextIsMeasuredWithItsKerning
+{
+    var style = [self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0];
+
+    [self layOutString:@"aaaaa" kernedLength:3 style:style];
+    [self assert:[[5.0, 15.0], [35.0, 15.0], [50.0, 10.0], [60.0, 10.0]]
+          equals:[[self extentOfCharacterAtIndex:0], [self extentOfCharacterAtIndex:2], [self extentOfCharacterAtIndex:3], [self extentOfCharacterAtIndex:4]]];
+
+    [self layOutString:[self lettersWithCount:25] kernedLength:0 style:style];
+    [self assert:[@"{0, 25}"] equals:[self rangesOfLineFragments]];
+
+    [self layOutString:[self lettersWithCount:25] kernedLength:25 style:style];
+    [self assert:[@"{0, 19}", @"{19, 6}"] equals:[self rangesOfLineFragments]];
+}
+
+/*
+    Three kerned letters are 45 points wide, so they begin 45 points before a right tab stop at 200.
+*/
+- (void)testKernedTextEndsAtARightTabStop
+{
+    var style = [self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0];
+
+    [style setTabStops:[[[CPTextTab alloc] initWithTextAlignment:CPRightTextAlignment location:200.0 options:nil]]];
+    [self layOutString:@"\taaa" kernedLength:4 style:style];
+
+    [self assert:[160.0, 15.0] equals:[self extentOfCharacterAtIndex:1]];
+}
+
+/*
+    The ellipsis takes the attributes of the character that it replaces, so it is 15 points wide here. That leaves
+    room for 18 letters.
+*/
+- (void)testTheEllipsisOfKernedTextIsKerned
+{
+    var style = [self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0];
+
+    [style setLineBreakMode:CPLineBreakByTruncatingTail];
+    [self layOutString:[self lettersWithCount:30] kernedLength:30 style:style];
+
+    [self assert:@"{18, 12}" equals:[self missingRangeAtIndex:0]];
+    [self assert:[275.0, 15.0] equals:[self extentOfCharacterAtIndex:18]];
 }
 
 // MARK: Text after an attachment

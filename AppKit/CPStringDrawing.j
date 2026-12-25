@@ -78,6 +78,16 @@ CPCanvasStringSizingIsFunctional = NO;
 
 - (CGSize)sizeWithFont:(CPFont)aFont inWidth:(float)aWidth
 {
+    return [self _sizeWithFont:aFont inWidth:aWidth spacing:nil];
+}
+
+/* @ignore
+    Returns the size of the string with this kerning and these ligatures.
+    @param aSpacing the CSS properties, see +[_CPLineFragment _spacingForAttributes:]. If it is \c nil, the string
+    is spaced as its font says.
+*/
+- (CGSize)_sizeWithFont:(CPFont)aFont inWidth:(float)aWidth spacing:(JSObject)aSpacing
+{
     var size;
 
     if (CPDOMAvailable)
@@ -90,13 +100,16 @@ CPCanvasStringSizingIsFunctional = NO;
         var cssString = [aFont cssString],
             cacheKey = cssString + '_' + (aWidth ? aWidth : '0');
 
+        if (aSpacing)
+            cacheKey += '_' + Object.values(aSpacing).join('_');
+
         size = sizeCacheForFont[cacheKey];
 
         if (size !== undefined && sizeCacheForFont.hasOwnProperty(cacheKey))
             return CGSizeMakeCopy(size);
 
-        if (!CPCanvasStringSizingIsFunctional || aWidth)
-            size = [CPPlatformString sizeOfString:self withFont:aFont forWidth:aWidth];
+        if (!CPCanvasStringSizingIsFunctional || aWidth || aSpacing)
+            size = [CPPlatformString _sizeOfString:self withFont:aFont forWidth:aWidth spacing:aSpacing];
         else
         {
             if (CPPlatformHasBug(CPTextSizingAlwaysNeedsSetFontBug) || CPStringSizeMeasuringContext.font !== cssString)

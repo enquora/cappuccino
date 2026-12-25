@@ -77,6 +77,14 @@ _CPUnderlinePatternLengths[CPUnderlineStylePatternDash]       = [3.0, 3.0];
 _CPUnderlinePatternLengths[CPUnderlineStylePatternDashDot]    = [4.0, 2.0, 1.0, 2.0];
 _CPUnderlinePatternLengths[CPUnderlineStylePatternDashDotDot] = [4.0, 2.0, 1.0, 2.0, 1.0, 2.0];
 
+/*
+    The CSS values for the values of CPLigatureAttributeName other than 1, the default.
+*/
+var _CPLigatureCSSValues = {
+        0: "no-common-ligatures",
+        2: "common-ligatures discretionary-ligatures historical-ligatures"
+    };
+
 
 /*!
     @ingroup appkit
@@ -1803,6 +1811,41 @@ var _objectsInRange = function(aList, aRange)
 }
 
 /* @ignore
+    Returns the CSS properties for the kerning and the ligatures of text with these attributes, or \c nil if both
+    are those of the font. The typesetter measures the text with the same properties.
+
+    The value of CPKernAttributeName is added to the kerning of the font, in points. 0 turns that kerning off, which
+    is why text without the attribute is not the same. The value of CPLigatureAttributeName is 0 for no ligatures, 1
+    for the usual ones, which is the default, and 2 for all of them.
+
+    With another letter spacing than 0, browsers show the usual ligatures as separate letters.
+
+    2026-12-25
+    Problem: Safari 27.3.1 measured text with a kerning of 0 correctly, but drew it with the kerning of the font, if
+    the same text with kerning was drawn before.
+    Cause: WebKit keeps the widths and the shapes of texts for each font. Until its change of 2026-10-18 it did not
+    take font-kerning into account there, so both texts shared them (https://bugs.webkit.org/show_bug.cgi?id=327981).
+    It does take the font features into account, so the kerning is turned off there as well.
+*/
++ (JSObject)_spacingForAttributes:(CPDictionary)someAttributes
+{
+    var kerning = [someAttributes objectForKey:CPKernAttributeName],
+        ligatureStyle = [someAttributes objectForKey:CPLigatureAttributeName],
+        hasKerning = typeof kerning === "number",
+        ligatures = _CPLigatureCSSValues[ligatureStyle];
+
+    if (!hasKerning && !ligatures)
+        return nil;
+
+    return {
+        letterSpacing: hasKerning ? kerning + "px" : "normal",
+        fontKerning: kerning === 0 ? "none" : "auto",
+        fontFeatureSettings: kerning === 0 ? "\"kern\" 0" : "normal",
+        fontVariantLigatures: ligatures || "normal"
+    };
+}
+
+/* @ignore
     Returns a run that shows aString in place of the characters in aRange, which have these attributes.
 */
 - (JSObject)_runWithString:(CPString)aString range:(CPRange)aRange attributes:(CPDictionary)attributes textStorage:(CPTextStorage)textStorage
@@ -1849,6 +1892,7 @@ var _objectsInRange = function(aList, aRange)
         strikethrough: [attributes objectForKey:CPStrikethroughStyleAttributeName] || CPUnderlineStyleNone,
         strikethroughColor: [attributes objectForKey:CPStrikethroughColorAttributeName],
         shadow: [attributes objectForKey:CPShadowAttributeName],
+        spacing: [_CPLineFragment _spacingForAttributes:attributes],
         baselineOffset: baselineOffset,
         wordSpacing: 0.0
     };
@@ -2231,6 +2275,9 @@ var _objectsInRange = function(aList, aRange)
             {
                 if (run.wordSpacing)
                     run.elem.style.wordSpacing = run.wordSpacing + "px";
+
+                if (run.spacing)
+                    Object.assign(run.elem.style, run.spacing);
 
                 // The lines that the browser draws are inside this element, so they have the shadow too.
                 if (run.shadow)

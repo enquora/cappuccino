@@ -185,6 +185,16 @@ var DOMFixedWidthSpanElement    = nil,
 
 + (CGSize)sizeOfString:(CPString)aString withFont:(CPFont)aFont forWidth:(float)aWidth
 {
+    return [self _sizeOfString:aString withFont:aFont forWidth:aWidth spacing:nil];
+}
+
+/* @ignore
+    Returns the size of a string with this kerning and these ligatures.
+    @param aSpacing the CSS properties, see +[_CPLineFragment _spacingForAttributes:]. If it is \c nil, the string
+    is spaced as its font says.
+*/
++ (CGSize)_sizeOfString:(CPString)aString withFont:(CPFont)aFont forWidth:(float)aWidth spacing:(JSObject)aSpacing
+{
     if (!CPDOMAvailable) return CGSizeMakeZero();
 
     if (!DOMFixedWidthSpanElement)
@@ -204,12 +214,22 @@ var DOMFixedWidthSpanElement    = nil,
     if (span.style.font !== effectiveFontCSSString)
         span.style.font = effectiveFontCSSString;
 
+    if (aSpacing)
+        Object.assign(span.style, aSpacing);
+
     if (CPFeatureIsCompatible(CPJavaScriptInnerTextFeature))
         span.innerText = aString;
     else if (CPFeatureIsCompatible(CPJavaScriptTextContentFeature))
         span.textContent = aString;
 
-    return CGSizeMake(span.clientWidth, span.clientHeight);
+    var size = CGSizeMake(span.clientWidth, span.clientHeight);
+
+    // The element measures every string, so the next one has to find it without the spacing.
+    if (aSpacing)
+        for (var property in aSpacing)
+            span.style[property] = "";
+
+    return size;
 }
 
 + (CPDictionary)metricsOfFont:(CPFont)aFont

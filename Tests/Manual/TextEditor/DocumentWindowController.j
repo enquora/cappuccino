@@ -27,6 +27,7 @@
 @import <AppKit/AppKit.j>
 
 @import "HelpViewController.j"
+@import "KerningExample.j"
 @import "ListExample.j"
 @import "LoremIpsum.j"
 @import "TableExample.j"
@@ -324,6 +325,24 @@ function compareZoomLevels(aLevel, anotherLevel)
         color = [typingAttributes objectForKey:CPForegroundColorAttributeName] || [textView textColor];
 
     [textView insertText:[UnderlineExample attributedStringWithFont:font color:color]];
+}
+
+/*!
+    Inserts lines of text with different kerning and ligatures, from
+    KerningExample, at the text view's selection, replacing any selected
+    text. Edit > Insert > Kerning and Ligatures sends this action.
+
+    As in insertListExample:, the text takes the font and the colour that
+    typing at the selection would use. Only the samples have a font of their
+    own.
+*/
+- (@action)insertKerningExample:(id)aSender
+{
+    var typingAttributes = [textView typingAttributes],
+        font = [typingAttributes objectForKey:CPFontAttributeName] || [textView font],
+        color = [typingAttributes objectForKey:CPForegroundColorAttributeName] || [textView textColor];
+
+    [textView insertText:[KerningExample attributedStringWithFont:font color:color]];
 }
 
 /*!
@@ -839,8 +858,8 @@ function compareZoomLevels(aLevel, anotherLevel)
     }
 
     if (action === @selector(insertLoremIpsum:) || action === @selector(insertListExample:) ||
-        action === @selector(insertUnderlineExample:) || action === @selector(insertTableExample:) ||
-        action === @selector(appendLogEntry:))
+        action === @selector(insertUnderlineExample:) || action === @selector(insertKerningExample:) ||
+        action === @selector(insertTableExample:) || action === @selector(appendLogEntry:))
         return [textView isEditable];
 
     /*
