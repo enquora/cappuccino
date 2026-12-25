@@ -112,9 +112,8 @@
             var charRange = [self _findCharacterRangeInLayoutManager:layoutManager];
             if (charRange && charRange.location !== CPNotFound)
             {
-                [layoutManager invalidateLayoutForCharacterRange:charRange isSoft:NO actualCharacterRange:nil];
+                [layoutManager invalidateLayoutForCharacterRange:charRange actualCharacterRange:nil];
                 [layoutManager invalidateDisplayForGlyphRange:charRange];
-                [layoutManager _validateLayoutAndGlyphs];
                 [textView sizeToFit];
             }
         }

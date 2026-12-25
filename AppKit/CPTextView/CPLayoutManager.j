@@ -71,6 +71,7 @@ _oncontextmenuhandler = function () { return false; };
     CPMutableArray  _temporaryAttributes;
 
     BOOL            _isValidatingLayoutAndGlyphs;
+    BOOL            _hasInvalidLayout;      // since the layout was invalidated, until the text is laid out again
     CPRange         _removeInvalidLineFragmentsRange;
     CPRange         _lastEditedRange;
 }
@@ -92,6 +93,7 @@ _oncontextmenuhandler = function () { return false; };
 - (void)_init
 {
     _isValidatingLayoutAndGlyphs    = NO;
+    _hasInvalidLayout               = NO;
     _lineFragmentFactory            = [_CPLineFragment class];
     _lineFragments                  = [[CPMutableArray alloc] init];
     _textContainers                 = [[CPMutableArray alloc] init];
@@ -240,7 +242,8 @@ _oncontextmenuhandler = function () { return false; };
 
 /* @ignore
     Removes all lines, also from the text views. The next layout then begins with the first character,
-    and keeps no line of the old layout.
+    and keeps no line of the old layout. The sender lays the text out again once the text objects are
+    connected, so nothing is laid out on demand until then.
 */
 - (void)_removeAllLineFragments
 {
@@ -250,10 +253,11 @@ _oncontextmenuhandler = function () { return false; };
     _lineFragmentsForRescue = nil;
     _extraLineFragment = nil;
     _lastEditedRange = nil;
+    _hasInvalidLayout = NO;
 }
 
 /* @ignore
-    Lays the text out after -_removeAllLineFragments, and fits the text views to it.
+    Lays out all text that is not laid out, and fits the text views to it.
 */
 - (void)_layOutAllText
 {
@@ -266,6 +270,91 @@ _oncontextmenuhandler = function () { return false; };
         [textView sizeToFit];
         [textView setNeedsDisplay:YES];
     }
+}
+
+
+// MARK: -
+// MARK: Layout on demand
+
+/*!
+    Lays out the text of a range, if its layout is invalid. The other methods whose names begin with
+    \c ensureLayout do the same for a range of glyphs, a text container and an area.
+
+    Each of them lays out all text whose layout is invalid. The methods that return a position or a range do
+    this on their own, unless their documentation says otherwise.
+
+    Nothing is laid out between \c -beginEditing and \c -endEditing of the text storage. Until then, the
+    layout is that of the text before the changes.
+    @param aRange the range of the characters
+*/
+- (void)ensureLayoutForCharacterRange:(CPRange)aRange
+{
+    [self _ensureLayout];
+}
+
+/*!
+    Lays out the text of a range of glyphs, if its layout is invalid. See \c -ensureLayoutForCharacterRange:.
+    @param aRange the range of the glyphs
+*/
+- (void)ensureLayoutForGlyphRange:(CPRange)aRange
+{
+    [self _ensureLayout];
+}
+
+/*!
+    Lays out the text in a text container, if its layout is invalid. See \c -ensureLayoutForCharacterRange:.
+    @param aContainer the text container
+*/
+- (void)ensureLayoutForTextContainer:(CPTextContainer)aContainer
+{
+    [self _ensureLayout];
+}
+
+/*!
+    Lays out the text in an area of a text container, if its layout is invalid. See
+    \c -ensureLayoutForCharacterRange:.
+    @param aRect the area, in the coordinate system of the text container
+    @param aContainer the text container
+*/
+- (void)ensureLayoutForBoundingRect:(CGRect)aRect inTextContainer:(CPTextContainer)aContainer
+{
+    [self _ensureLayout];
+}
+
+/* @ignore
+    Lays the text out if its layout has been invalidated. A method that needs the lines sends this message
+    first. The typesetter uses the same methods, and gets the lines as they are during its layout.
+
+    After an exception, nothing is laid out here until the next change or invalidation. The text view asks for
+    positions whenever it is drawn, and an exception that is raised again each time would stop the drawing of
+    all windows.
+*/
+- (void)_ensureLayout
+{
+    if (!_hasInvalidLayout || _isValidatingLayoutAndGlyphs || ![_textContainers count])
+        return;
+
+    if (_textStorage && _textStorage._editCount > 0)
+        return;
+
+    [self _layOutAllText];
+}
+
+/* @ignore
+    Returns how many line fragments are laid out. Those whose layout is invalid stay in place until the next
+    layout, at the end of the list, and do not count.
+*/
+- (unsigned)_numberOfLaidOutLineFragments
+{
+    var count = _lineFragments.length;
+
+    if (_hasInvalidLayout)
+    {
+        while (count > 0 && _lineFragments[count - 1]._isInvalid)
+            count--;
+    }
+
+    return count;
 }
 
 // <!> fixme
@@ -306,6 +395,8 @@ _oncontextmenuhandler = function () { return false; };
 
 - (CGRect)boundingRectForGlyphRange:(CGRange)aRange inTextContainer:(CPTextContainer)container
 {
+    [self _ensureLayout];
+
     if (![self numberOfGlyphs])
         return CGRectMake(0, 0, 1, 12);    // crude hack to give a cursor in an empty doc.
 
@@ -343,6 +434,8 @@ _oncontextmenuhandler = function () { return false; };
 
 - (CPRange)glyphRangeForTextContainer:(CPTextContainer)aTextContainer
 {
+    [self _ensureLayout];
+
     var range = nil,
         c = [_lineFragments count];
 
@@ -364,13 +457,14 @@ _oncontextmenuhandler = function () { return false; };
 
 /*!
     Returns the index of the first character that is not laid out, or the number of characters if all of them
-    are. Text is not laid out if it comes after the maximum number of lines of the last text container.
+    are. Text is not laid out if it comes after the maximum number of lines of the last text container, or if
+    its layout has been invalidated. This method does not lay it out.
 */
 - (unsigned)firstUnlaidCharacterIndex
 {
-    var lastFragment = [_lineFragments lastObject];
+    var count = [self _numberOfLaidOutLineFragments];
 
-    return lastFragment ? MIN(CPMaxRange(lastFragment._range), [self numberOfCharacters]) : 0;
+    return count ? MIN(CPMaxRange(_lineFragments[count - 1]._range), [self numberOfCharacters]) : 0;
 }
 
 /* @ignore
@@ -378,6 +472,8 @@ _oncontextmenuhandler = function () { return false; };
 */
 - (unsigned)_numberOfLinesInTextContainer:(CPTextContainer)aTextContainer
 {
+    [self _ensureLayout];
+
     var numberOfLines = 0,
         count = _lineFragments.length;
 
@@ -421,8 +517,6 @@ _oncontextmenuhandler = function () { return false; };
     if (_isValidatingLayoutAndGlyphs || ![_textContainers count])
         return;
 
-    _isValidatingLayoutAndGlyphs = YES;
-
     var startIndex = CPNotFound,
         removeRange = CPMakeRange(0, 0),
         l = _lineFragments.length;
@@ -455,7 +549,7 @@ _oncontextmenuhandler = function () { return false; };
     /* nothing to validate and layout */
     if (startIndex == CPNotFound)
     {
-        _isValidatingLayoutAndGlyphs = NO;
+        _hasInvalidLayout = NO;
         return;
     }
 
@@ -468,14 +562,36 @@ _oncontextmenuhandler = function () { return false; };
     if (![_textStorage length])
         [self setExtraLineFragmentRect:CGRectMakeZero() usedRect:CGRectMakeZero() textContainer:nil];
 
-    [_typesetter layoutGlyphsInLayoutManager:self startingAtGlyphIndex:startIndex maxNumberOfLineFragments:-1 nextGlyphIndex:nil];
+    /*
+        2026-12-25: Problem: after an exception during a layout, for example in a typesetter of the
+        application, the text was never laid out again. Cause: the layout manager went on taking that layout
+        for one still under way. Its lines are now removed, because some of them can be incomplete, and the
+        next change lays out the whole text.
+    */
+    var isComplete = NO;
 
-    if (CPDOMAvailable)
+    _isValidatingLayoutAndGlyphs = YES;
+
+    try
     {
-        [self _cleanUpDOM];
-    }
+        [_typesetter layoutGlyphsInLayoutManager:self startingAtGlyphIndex:startIndex maxNumberOfLineFragments:-1 nextGlyphIndex:nil];
 
-    _isValidatingLayoutAndGlyphs = NO;
+        if (CPDOMAvailable)
+            [self _cleanUpDOM];
+
+        isComplete = YES;
+    }
+    finally
+    {
+        _isValidatingLayoutAndGlyphs = NO;
+        _hasInvalidLayout = NO;
+
+        if (!isComplete)
+        {
+            [_lineFragmentsForRescue makeObjectsPerformSelector:@selector(_removeFromDOM)];
+            [self _removeAllLineFragments];
+        }
+    }
 }
 
 - (BOOL)_rescuingInvalidFragmentsWasPossibleForGlyphRange:(CPRange)aRange
@@ -594,8 +710,37 @@ _oncontextmenuhandler = function () { return false; };
         [[lineFragments[i]._textContainer textView] setNeedsDisplayInRect:lineFragments[i]._fragmentRect];
 }
 
+/*!
+    Does the same as \c -invalidateLayoutForCharacterRange:actualCharacterRange:, whatever \c flag is.
+    Deprecated in Cocoa.
+*/
 - (void)invalidateLayoutForCharacterRange:(CPRange)aRange isSoft:(BOOL)flag actualCharacterRange:(CPRangePointer)actualCharRange
 {
+    [self invalidateLayoutForCharacterRange:aRange actualCharacterRange:actualCharRange];
+}
+
+/*!
+    Marks the layout of a range of characters as invalid. This is needed after a change that the text storage
+    does not know of, such as a new size of a view in the text.
+
+    The text is not laid out here. That happens when a method needs the layout, and at the latest before the
+    text views are drawn.
+    @param aRange the range of the characters
+    @param actualCharRange returns the range that has become invalid. It goes on to the end of the text. May be
+    \c nil.
+*/
+- (void)invalidateLayoutForCharacterRange:(CPRange)aRange actualCharacterRange:(CPRangePointer)actualCharRange
+{
+    /*
+        A layout ends at the first line that looks as it did before, and the lines below it are moved. That is
+        not enough inside an invalid range, where a line further down can have changed as well.
+    */
+    _lastEditedRange = _hasInvalidLayout && _lastEditedRange ? CPUnionRange(_lastEditedRange, aRange) : CPMakeRangeCopy(aRange);
+    _hasInvalidLayout = YES;
+
+    for (var i = 0, count = [_textContainers count]; i < count; i++)
+        [[_textContainers[i] textView] setNeedsLayout:YES];
+
     var firstFragmentIndex = _lineFragments.length ? [_lineFragments _indexOfObject: aRange.location sortedByFunction:_sortRange context:nil] : CPNotFound;
 
     if (firstFragmentIndex == CPNotFound)
@@ -646,11 +791,14 @@ _oncontextmenuhandler = function () { return false; };
 {
     var actualRange = CPMakeRange(CPNotFound,0);
 
+    // Lines whose layout was already invalid are laid out as well. Their characters can have other indexes now,
+    // so the whole text is taken.
+    if (_hasInvalidLayout)
+        invalidatedRange = CPMakeRange(0, [_textStorage length]);
+
     // Lines after this range are moved and not laid out again. The characters whose attributes were
     // fixed are only in the second range.
-    _lastEditedRange = CPMakeRangeCopy(invalidatedRange);
-
-    [self invalidateLayoutForCharacterRange:invalidatedRange isSoft:NO actualCharacterRange:actualRange];
+    [self invalidateLayoutForCharacterRange:invalidatedRange actualCharacterRange:actualRange];
     [self invalidateDisplayForGlyphRange:actualRange];
     [self _validateLayoutAndGlyphs];
     [[self firstTextView] sizeToFit];
@@ -664,6 +812,17 @@ _oncontextmenuhandler = function () { return false; };
 }
 
 - (CPRange)glyphRangeForBoundingRect:(CGRect)aRect inTextContainer:(CPTextContainer)container
+{
+    [self _ensureLayout];
+
+    return [self glyphRangeForBoundingRectWithoutAdditionalLayout:aRect inTextContainer:container];
+}
+
+/*!
+    Returns the same range as \c -glyphRangeForBoundingRect:inTextContainer:, but does not lay the text out. If
+    its layout is invalid, the range is that of the last layout.
+*/
+- (CPRange)glyphRangeForBoundingRectWithoutAdditionalLayout:(CGRect)aRect inTextContainer:(CPTextContainer)container
 {
     var c = [_lineFragments count],
         range;
@@ -723,6 +882,8 @@ _oncontextmenuhandler = function () { return false; };
 
 - (void)drawGlyphsForGlyphRange:(CPRange)aRange atPoint:(CGPoint)aPoint
 {
+    [self _ensureLayout];
+
     var lineFragments = _objectsInRange(_lineFragments, aRange);
 
     if (!lineFragments.length)
@@ -742,6 +903,8 @@ _oncontextmenuhandler = function () { return false; };
 
 - (unsigned)glyphIndexForPoint:(CGPoint)point inTextContainer:(CPTextContainer)container fractionOfDistanceThroughGlyph:(FloatArray)partialFraction
 {
+    [self _ensureLayout];
+
     var c = [_lineFragments count];
 
     for (var i = 0; i < c; i++)
@@ -1031,6 +1194,10 @@ _oncontextmenuhandler = function () { return false; };
         lineFragment._location = CGPointCreateCopy(aPoint);
 }
 
+/*!
+    Returns the rectangle of the empty line after a text that ends with a line end. This method does not lay
+    the text out, nor do \c -extraLineFragmentUsedRect and \c -extraLineFragmentTextContainer.
+*/
 - (CGRect)extraLineFragmentRect
 {
     if (_extraLineFragment)
@@ -1070,10 +1237,16 @@ _oncontextmenuhandler = function () { return false; };
     }
 }
 
+/*!
+    Returns the rectangle around all lines that are laid out in a text container. This method does not lay the
+    text out. To measure text whose layout has been invalidated, send \c -ensureLayoutForTextContainer: first.
+    @param textContainer the text container
+    @return the rectangle, in the coordinate system of the text container
+*/
 - (CGRect)usedRectForTextContainer:(CPTextContainer)textContainer
 {
     var rect,
-        l = _lineFragments.length;
+        l = [self _numberOfLaidOutLineFragments];
 
     for (var i = 0; i < l; i++)
     {
@@ -1091,6 +1264,21 @@ _oncontextmenuhandler = function () { return false; };
 
 - (CGRect)lineFragmentRectForGlyphAtIndex:(unsigned)glyphIndex effectiveRange:(CPRangePointer)effectiveGlyphRange
 {
+    return [self lineFragmentRectForGlyphAtIndex:glyphIndex effectiveRange:effectiveGlyphRange withoutAdditionalLayout:NO];
+}
+
+/*!
+    Returns the rectangle of the line fragment with a glyph.
+    @param glyphIndex the index of the glyph
+    @param effectiveGlyphRange returns the range of the line fragment. May be \c nil.
+    @param flag if \c YES, the text is not laid out. If its layout is invalid, the rectangle and the range are
+    those of the last layout.
+*/
+- (CGRect)lineFragmentRectForGlyphAtIndex:(unsigned)glyphIndex effectiveRange:(CPRangePointer)effectiveGlyphRange withoutAdditionalLayout:(BOOL)flag
+{
+    if (!flag)
+        [self _ensureLayout];
+
     var lineFragment = _objectWithLocationInRange(_lineFragments, glyphIndex);
 
     if (!lineFragment)
@@ -1107,6 +1295,18 @@ _oncontextmenuhandler = function () { return false; };
 
 - (CGRect)lineFragmentUsedRectForGlyphAtIndex:(unsigned)glyphIndex effectiveRange:(CPRangePointer)effectiveGlyphRange
 {
+    return [self lineFragmentUsedRectForGlyphAtIndex:glyphIndex effectiveRange:effectiveGlyphRange withoutAdditionalLayout:NO];
+}
+
+/*!
+    Returns the part of the rectangle of a line fragment that its text takes up. See
+    \c -lineFragmentRectForGlyphAtIndex:effectiveRange:withoutAdditionalLayout:.
+*/
+- (CGRect)lineFragmentUsedRectForGlyphAtIndex:(unsigned)glyphIndex effectiveRange:(CPRangePointer)effectiveGlyphRange withoutAdditionalLayout:(BOOL)flag
+{
+    if (!flag)
+        [self _ensureLayout];
+
     var lineFragment = _objectWithLocationInRange(_lineFragments, glyphIndex);
 
     if (!lineFragment)
@@ -1132,6 +1332,8 @@ _oncontextmenuhandler = function () { return false; };
 */
 - (CPRange)truncatedGlyphRangeInLineFragmentForGlyphAtIndex:(unsigned)glyphIndex
 {
+    [self _ensureLayout];
+
     var lineFragment = _objectWithLocationInRange(_lineFragments, glyphIndex);
 
     if (!lineFragment || !lineFragment._truncatedRange)
@@ -1142,6 +1344,8 @@ _oncontextmenuhandler = function () { return false; };
 
 - (CGPoint)locationForGlyphAtIndex:(unsigned)index
 {
+    [self _ensureLayout];
+
     if (_lineFragments.length > 0 && index >= [self numberOfGlyphs] - 1)
     {
         var lineFragment = _lineFragments[_lineFragments.length - 1],
@@ -1182,6 +1386,9 @@ _oncontextmenuhandler = function () { return false; };
 
 - (CPTextContainer)textContainerForGlyphAtIndex:(unsigned)index effectiveRange:(CPRangePointer)effectiveGlyphRange withoutAdditionalLayout:(BOOL)flag
 {
+    if (!flag)
+        [self _ensureLayout];
+
     var lineFragment = _objectWithLocationInRange(_lineFragments, index);
 
     if (lineFragment)
@@ -1220,6 +1427,8 @@ _oncontextmenuhandler = function () { return false; };
                       inTextContainer:(CPTextContainer)container
                             rectCount:(CGRectPointer)rectCount
 {
+    [self _ensureLayout];
+
     var rectArray = [],
         lineFragments = _objectsInRange(_lineFragments, selectedCharRange);
 

@@ -1035,7 +1035,6 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
         [self setSelectedRange:CPMakeRange([_layoutManager numberOfCharacters], 0)];
 
     [self didChangeText];
-    [_layoutManager _validateLayoutAndGlyphs];
     [self sizeToFit];
     [self setNeedsDisplay:YES];
 }
@@ -1169,7 +1168,6 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
     var previousSelectionRange = CPMakeRangeCopy(_selectionRange);
 
     [self setSelectedRange:aRange];
-    [_layoutManager _validateLayoutAndGlyphs];
     [self sizeToFit];
     [self scrollRangeToVisible:_selectionRange];
     [self setNeedsDisplay:YES];
@@ -1291,7 +1289,6 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
     [self _setSelectedRange:CPMakeRange(aLocation, 0) affinity:0 stillSelecting:NO overwriteTypingAttributes:NO];
     [self _updateTextListMarkersAroundRange:CPMakeRange(aRange.location, [aString length])];
     [self didChangeText];
-    [_layoutManager _validateLayoutAndGlyphs];
     [self sizeToFit];
     [self scrollRangeToVisible:_selectionRange];
     _stickyXLocation = MAX(0, _caret._rect.origin.x - 1);
@@ -1299,6 +1296,18 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
 
 // MARK: -
 // MARK: Drawing methods
+
+/* @ignore
+    Views are laid out before any view is drawn. Text whose layout has been invalidated gets its new layout
+    here at the latest. It can change the height of the text view, and marks all of the text view for drawing.
+    Both would come too late in -drawRect:.
+*/
+- (void)layoutSubviews
+{
+    [super layoutSubviews];
+
+    [_layoutManager ensureLayoutForTextContainer:_textContainer];
+}
 
 - (void)drawInsertionPointInRect:(CGRect)aRect color:(CPColor)aColor turnedOn:(BOOL)flag
 {
@@ -1648,7 +1657,7 @@ Sets the selection to a range of characters in response to user action.
         not laid out is selected.
     */
     if (!extendsSelection && [self selectionGranularity] == CPSelectByCharacter && CPLocationInRange(pressedLocation, _selectionRange) &&
-        pressedLocation < [_layoutManager firstUnlaidCharacterIndex])
+        pressedLocation < [self _endOfLaidOutText])
     {
         var visibleRange = [_layoutManager glyphRangeForBoundingRect:[self exposedRect] inTextContainer:_textContainer],
             firstFragment = [_layoutManager _firstLineFragmentForLineFromLocation:_selectionRange.location],
@@ -1810,7 +1819,19 @@ Sets the selection to a range of characters in response to user action.
 */
 - (int)_indexOfLaidOutCharacterAtLocation:(int)aLocation
 {
-    return MAX(0, MIN(aLocation, [_layoutManager firstUnlaidCharacterIndex] - 1));
+    return MAX(0, MIN(aLocation, [self _endOfLaidOutText] - 1));
+}
+
+/* @ignore
+    Returns the location after the last character that has a line. Text without a line comes after the maximum
+    number of lines of the last text container. Text whose layout is invalid is laid out first, which the
+    method of the layout manager does not do.
+*/
+- (int)_endOfLaidOutText
+{
+    [_layoutManager ensureLayoutForTextContainer:_textContainer];
+
+    return [_layoutManager firstUnlaidCharacterIndex];
 }
 
 /* @ignore
@@ -1836,7 +1857,7 @@ Sets the selection to a range of characters in response to user action.
 */
 - (int)_locationBelowLocation:(int)aLocation
 {
-    var textEnd = [_layoutManager firstUnlaidCharacterIndex];
+    var textEnd = [self _endOfLaidOutText];
 
     if (aLocation >= textEnd)
         return aLocation;
@@ -2041,7 +2062,7 @@ Sets the selection to a range of characters in response to user action.
 */
 - (int)_endOfLineAtLocation:(int)aLocation
 {
-    if (aLocation >= [_layoutManager firstUnlaidCharacterIndex])
+    if (aLocation >= [self _endOfLaidOutText])
         return MIN(aLocation, [_layoutManager numberOfCharacters]);
 
     var fragment = [_layoutManager _lastLineFragmentForLineFromLocation:aLocation],
@@ -2464,7 +2485,6 @@ Sets the selection to a range of characters in response to user action.
     [self setSelectedRange:CPMakeRange(changedRange.location, 0)];
     [self _updateTextListMarkersAroundRange:CPMakeRange(changedRange.location, 0)];
     [self didChangeText];
-    [_layoutManager _validateLayoutAndGlyphs];
     [self sizeToFit];
     [self scrollRangeToVisible:CPMakeRange(changedRange.location, 0)];
     _stickyXLocation = _caret._rect.origin.x;
@@ -2689,7 +2709,6 @@ Sets the selection to a range of characters in response to user action.
                                                         range:CPMakeRangeCopy(range)];
 
     [_textStorage addAttribute:CPFontAttributeName value:font range:CPMakeRangeCopy(range)];
-    [_layoutManager _validateLayoutAndGlyphs];
 }
 
 - (void)changeFont:(id)sender
@@ -2740,7 +2759,6 @@ Sets the selection to a range of characters in response to user action.
 
     [undoManager endUndoGrouping];
 
-    [_layoutManager _validateLayoutAndGlyphs];
     [self sizeToFit];
     [self setNeedsDisplay:YES];
     [self scrollRangeToVisible:scrollRange];
@@ -3087,7 +3105,6 @@ Sets the selection to a range of characters in response to user action.
 - (void)_endCharacterAttributeChangeInRange:(CPRange)aRange
 {
     [_layoutManager textStorage:_textStorage edited:0 range:CPMakeRangeCopy(aRange) changeInLength:0 invalidatedRange:CPMakeRangeCopy(aRange)];
-    [_layoutManager _validateLayoutAndGlyphs];
     [self sizeToFit];
     [self setNeedsDisplay:YES];
     [self didChangeText];
@@ -3247,7 +3264,7 @@ Sets the selection to a range of characters in response to user action.
         // Text after the maximum number of lines has no place in the text view.
         var minSize = [self minSize],
             maxSize = [self maxSize],
-            textEnd = [_layoutManager firstUnlaidCharacterIndex],
+            textEnd = [self _endOfLaidOutText],
             rect = CGRectUnion([_layoutManager boundingRectForGlyphRange:CPMakeRange(0, 1) inTextContainer:_textContainer],
                            [_layoutManager boundingRectForGlyphRange:CPMakeRange(MAX(0, textEnd - 2), 1) inTextContainer:_textContainer]);
 
@@ -3311,7 +3328,7 @@ Sets the selection to a range of characters in response to user action.
 - (void)scrollRangeToVisible:(CPRange)aRange
 {
     var rect,
-        textEnd = [_layoutManager firstUnlaidCharacterIndex];
+        textEnd = [self _endOfLaidOutText];
 
     // Text that is not laid out has no place of its own. The end of the last line is shown for it.
     if (CPEmptyRange(aRange) || aRange.location >= textEnd)
@@ -3481,7 +3498,12 @@ Sets the selection to a range of characters in response to user action.
 
     // cursor is at a newline character -> jump to next line
     if ([self _isOnEmptyLastLineAtLocation:_selectionRange.location])
+    {
+        // Reading the rectangle of the empty line does not lay the text out.
+        [_layoutManager ensureLayoutForTextContainer:_textContainer];
+
         return CGRectCreateCopy([_layoutManager extraLineFragmentRect]);
+    }
 
     var loc = [self _indexOfLaidOutCharacterAtLocation:_selectionRange.location],
         caretRect = [_layoutManager boundingRectForGlyphRange:CPMakeRange(loc, 1) inTextContainer:_textContainer],
@@ -3497,7 +3519,7 @@ Sets the selection to a range of characters in response to user action.
     caretRect.size.height = [font size];
 
     // After the last character that is laid out, the insertion point stands at the right side of that character.
-    if (_selectionRange.location >= [_layoutManager firstUnlaidCharacterIndex])
+    if (_selectionRange.location >= [self _endOfLaidOutText])
         caretRect.origin.x += caretRect.size.width;
 
     caretRect.origin.x += _textContainerOrigin.x;
@@ -4209,7 +4231,6 @@ var _CPTextViewRulerImageNameForTab = function(aTab)
     [_typingAttributes setObject:aParagraphStyle forKey:CPParagraphStyleAttributeName];
     [[CPNotificationCenter defaultCenter] postNotificationName:CPTextViewDidChangeTypingAttributesNotification object:self];
 
-    [_layoutManager _validateLayoutAndGlyphs];
     [self sizeToFit];
     [self setNeedsDisplay:YES];
     [self updateRuler];
@@ -4274,9 +4295,6 @@ var _CPTextViewRulerImageNameForTab = function(aTab)
         end = CPMaxRange(targetRange),
         tabCountInLine = 0,
         lineStart = targetRange.location;
-
-    if (targetRange.length > 0)
-        [_layoutManager _validateLayoutAndGlyphs];
 
     for (var i = targetRange.location; i < end; i++)
     {
@@ -4904,7 +4922,6 @@ var CPTextViewTextListStyles = {
     [_textStorage endEditing];
 
     [self _setSelectedRange:CPMakeRange(selectionStart, selectionEnd - selectionStart) affinity:0 stillSelecting:NO overwriteTypingAttributes:NO];
-    [_layoutManager _validateLayoutAndGlyphs];
     [self sizeToFit];
     [self setNeedsDisplay:YES];
 }
@@ -5236,8 +5253,7 @@ var CPTextViewTextListStyles = {
     if (index === CPNotFound)
         return;
 
-    [_layoutManager invalidateLayoutForCharacterRange:CPMakeRange(index, 1) isSoft:NO actualCharacterRange:nil];
-    [_layoutManager _validateLayoutAndGlyphs];
+    [_layoutManager invalidateLayoutForCharacterRange:CPMakeRange(index, 1) actualCharacterRange:nil];
     [self sizeToFit];
     [self setNeedsDisplay:YES];
 }
@@ -5577,7 +5593,7 @@ var CPTextViewAllowsUndoKey = @"CPTextViewAllowsUndoKey",
         index = [_textView _indexOfLaidOutCharacterAtLocation:aLoc],
         rect = [layoutManager boundingRectForGlyphRange:CPMakeRange(index, 1) inTextContainer:_textView._textContainer];
 
-    if (aLoc >= [layoutManager firstUnlaidCharacterIndex])
+    if (aLoc >= [_textView _endOfLaidOutText])
         rect.origin.x = CGRectGetMaxX(rect);
 
     [self setRect:rect];
