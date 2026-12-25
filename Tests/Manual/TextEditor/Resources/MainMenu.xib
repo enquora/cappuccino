@@ -691,6 +691,12 @@
                                     <action selector="toggleRoundsHighlights:" target="-1" id="rH3-iG-a4s"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Wavy Underlines" id="wU4-dL-i8k">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="toggleWavyUnderlines:" target="-1" id="wU4-dL-a2m"/>
+                                </connections>
+                            </menuItem>
                         </items>
                     </menu>
                 </menuItem>

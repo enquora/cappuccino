@@ -1370,7 +1370,11 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
             [_layoutManager drawBackgroundForGlyphRange:backgroundRange atPoint:_textContainerOrigin];
 
         if (glyphRange.length)
+        {
+            [_layoutManager _beginDrawingLinesInGlyphRange:glyphRange];
             [_layoutManager drawGlyphsForGlyphRange:glyphRange atPoint:_textContainerOrigin];
+            [_layoutManager _endDrawingLinesInGlyphRange:glyphRange];
+        }
     }
 
     // The boxes that are left over from the last pass.

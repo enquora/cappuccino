@@ -86,6 +86,14 @@ var _CPLigatureCSSValues = {
         2: "common-ligatures discretionary-ligatures historical-ligatures"
     };
 
+/*
+    Returns the distance from the baseline up to the middle of a strikethrough.
+*/
+var _CPStrikethroughOffsetForFont = function(aFont)
+{
+    return [aFont ascender] / 3.0;
+};
+
 
 /*!
     @ingroup appkit
@@ -972,7 +980,11 @@ var _CPLigatureCSSValues = {
 
     return [@selector(drawBackgroundForGlyphRange:atPoint:),
             @selector(drawGlyphsForGlyphRange:atPoint:),
-            @selector(fillBackgroundRectArray:count:forCharacterRange:color:)].some(function(aSelector)
+            @selector(fillBackgroundRectArray:count:forCharacterRange:color:),
+            @selector(underlineGlyphRange:underlineType:lineFragmentRect:lineFragmentGlyphRange:containerOrigin:),
+            @selector(drawUnderlineForGlyphRange:underlineType:baselineOffset:lineFragmentRect:lineFragmentGlyphRange:containerOrigin:),
+            @selector(strikethroughGlyphRange:strikethroughType:lineFragmentRect:lineFragmentGlyphRange:containerOrigin:),
+            @selector(drawStrikethroughForGlyphRange:strikethroughType:baselineOffset:lineFragmentRect:lineFragmentGlyphRange:containerOrigin:)].some(function(aSelector)
             {
                 return [theClass instanceMethodForSelector:aSelector] !== [CPLayoutManager instanceMethodForSelector:aSelector];
             });
@@ -1110,6 +1122,269 @@ var _CPLigatureCSSValues = {
         var currentFragment = lineFragments[lineFragmentIndex];
         [currentFragment drawInContext:ctx atPoint:aPoint forRange:paintedRange];
     }
+
+    [self _lineFragmentsInViewWithGlyphRange:aRange].forEach(function(aFragment)
+    {
+        [self _drawLinesOfLineFragment:aFragment inGlyphRange:aRange atPoint:aPoint];
+    });
+}
+
+/* @ignore
+    Sends the messages that draw the underlines and the strikethrough of the glyphs of a line fragment that are in
+    aRange, one message for each range of glyphs with the same attributes.
+*/
+- (void)_drawLinesOfLineFragment:(_CPLineFragment)aFragment inGlyphRange:(CPRange)aRange atPoint:(CGPoint)aPoint
+{
+    var lineRange = aFragment._range,
+        drawnRange = CPIntersectionRange(CPIntersectionRange(aRange, lineRange), CPMakeRange(0, [_textStorage length])),
+        location = drawnRange.location;
+
+    while (location < CPMaxRange(drawnRange))
+    {
+        var effectiveRange = CPMakeRange(0, 0),
+            attributes = [_textStorage attributesAtIndex:location effectiveRange:effectiveRange],
+            glyphRange = CPIntersectionRange(effectiveRange, drawnRange),
+            underlineStyle = [attributes objectForKey:CPUnderlineStyleAttributeName],
+            strikethroughStyle = [attributes objectForKey:CPStrikethroughStyleAttributeName];
+
+        if (underlineStyle)
+            [self underlineGlyphRange:glyphRange
+                        underlineType:underlineStyle
+                     lineFragmentRect:CGRectMakeCopy(aFragment._fragmentRect)
+               lineFragmentGlyphRange:CPMakeRangeCopy(lineRange)
+                      containerOrigin:aPoint];
+
+        if (strikethroughStyle)
+            [self strikethroughGlyphRange:glyphRange
+                        strikethroughType:strikethroughStyle
+                         lineFragmentRect:CGRectMakeCopy(aFragment._fragmentRect)
+                   lineFragmentGlyphRange:CPMakeRangeCopy(lineRange)
+                          containerOrigin:aPoint];
+
+        location = CPMaxRange(glyphRange);
+    }
+}
+
+/*!
+    Underlines glyphs. \c -drawGlyphsForGlyphRange:atPoint: sends this message for each range of glyphs with the same
+    attributes, if they have the attribute \c CPUnderlineStyleAttributeName.
+
+    This method finds out which of the glyphs have a line below them, and sends
+    \c -drawUnderlineForGlyphRange:underlineType:baselineOffset:lineFragmentRect:lineFragmentGlyphRange:containerOrigin:
+    for each range of them. White space at the start and at the end of a line has no underline. If the style is by
+    word, no white space has.
+
+    A subclass can override this method to underline other glyphs. To change how the line looks, override the method
+    that draws it.
+    @param glyphRange the range of the glyphs, all of them on one line
+    @param underlineVal the style. A subclass can define styles of its own.
+    @param lineRect the line fragment rectangle, see \c -lineFragmentRectForGlyphAtIndex:effectiveRange:
+    @param lineGlyphRange the range of all glyphs on the line
+    @param containerOrigin the origin of the text container in the coordinate system of the view
+
+    2026-12-25: Problem: a subclass could not change the underlines or the strikethrough, nor define a style of its
+    own. Cause: the four methods that draw them were missing. The lines were part of the element of the text.
+*/
+- (void)underlineGlyphRange:(CPRange)glyphRange underlineType:(CPUnderlineStyle)underlineVal lineFragmentRect:(CGRect)lineRect lineFragmentGlyphRange:(CPRange)lineGlyphRange containerOrigin:(CGPoint)containerOrigin
+{
+    var ranges = [self _rangesInGlyphRange:glyphRange withLineStyle:underlineVal lineFragmentGlyphRange:lineGlyphRange];
+
+    for (var i = 0; i < ranges.length; i++)
+        [self drawUnderlineForGlyphRange:ranges[i]
+                           underlineType:underlineVal & ~CPUnderlineStyleByWord
+                          baselineOffset:[self _depthOfGlyphsInRange:ranges[i]]
+                        lineFragmentRect:lineRect
+                  lineFragmentGlyphRange:lineGlyphRange
+                         containerOrigin:containerOrigin];
+}
+
+/*!
+    Draws the line below glyphs. The line has the color of the attribute \c CPUnderlineColorAttributeName, or that of
+    the text if there is none.
+
+    \c -underlineGlyphRange:underlineType:lineFragmentRect:lineFragmentGlyphRange:containerOrigin: sends this message.
+    You rarely send it yourself. A subclass can override it to draw another line into the current graphics context,
+    which has the coordinate system of the text view. What it draws there is behind the letters. The baseline is at
+    the location of the first glyph, see \c -locationForGlyphAtIndex:.
+    @param glyphRange the range of the glyphs, all of them on one line
+    @param underlineVal the style, without \c CPUnderlineStyleByWord. For a style that is not one of the text system,
+    this method draws nothing.
+    @param baselineOffset the distance from the bottom of the bounding box of the glyphs to their baseline
+    @param lineRect the line fragment rectangle, see \c -lineFragmentRectForGlyphAtIndex:effectiveRange:
+    @param lineGlyphRange the range of all glyphs on the line
+    @param containerOrigin the origin of the text container in the coordinate system of the view
+*/
+- (void)drawUnderlineForGlyphRange:(CPRange)glyphRange underlineType:(CPUnderlineStyle)underlineVal baselineOffset:(float)baselineOffset lineFragmentRect:(CGRect)lineRect lineFragmentGlyphRange:(CPRange)lineGlyphRange containerOrigin:(CGPoint)containerOrigin
+{
+    // The browser places the line below the letters.
+    [self _addLine:"underline" style:underlineVal colorAttribute:CPUnderlineColorAttributeName offset:nil toGlyphRange:glyphRange];
+}
+
+/*!
+    Strikes glyphs through, if they have the attribute \c CPStrikethroughStyleAttributeName. This method works like
+    \c -underlineGlyphRange:underlineType:lineFragmentRect:lineFragmentGlyphRange:containerOrigin:, and sends
+    \c -drawStrikethroughForGlyphRange:strikethroughType:baselineOffset:lineFragmentRect:lineFragmentGlyphRange:containerOrigin:.
+    @param glyphRange the range of the glyphs, all of them on one line
+    @param strikethroughVal the style. A subclass can define styles of its own.
+    @param lineRect the line fragment rectangle, see \c -lineFragmentRectForGlyphAtIndex:effectiveRange:
+    @param lineGlyphRange the range of all glyphs on the line
+    @param containerOrigin the origin of the text container in the coordinate system of the view
+*/
+- (void)strikethroughGlyphRange:(CPRange)glyphRange strikethroughType:(CPUnderlineStyle)strikethroughVal lineFragmentRect:(CGRect)lineRect lineFragmentGlyphRange:(CPRange)lineGlyphRange containerOrigin:(CGPoint)containerOrigin
+{
+    var ranges = [self _rangesInGlyphRange:glyphRange withLineStyle:strikethroughVal lineFragmentGlyphRange:lineGlyphRange];
+
+    for (var i = 0; i < ranges.length; i++)
+        [self drawStrikethroughForGlyphRange:ranges[i]
+                           strikethroughType:strikethroughVal & ~CPUnderlineStyleByWord
+                              baselineOffset:[self _strikethroughOffsetOfGlyphsInRange:ranges[i]]
+                            lineFragmentRect:lineRect
+                      lineFragmentGlyphRange:lineGlyphRange
+                             containerOrigin:containerOrigin];
+}
+
+/*!
+    Draws the line through glyphs. The line has the color of the attribute \c CPStrikethroughColorAttributeName, or
+    that of the text if there is none.
+
+    A subclass can override this method like
+    \c -drawUnderlineForGlyphRange:underlineType:baselineOffset:lineFragmentRect:lineFragmentGlyphRange:containerOrigin:.
+    @param glyphRange the range of the glyphs, all of them on one line
+    @param strikethroughVal the style, without \c CPUnderlineStyleByWord. For a style that is not one of the text
+    system, this method draws nothing.
+    @param baselineOffset the distance from the baseline up to the line
+    @param lineRect the line fragment rectangle, see \c -lineFragmentRectForGlyphAtIndex:effectiveRange:
+    @param lineGlyphRange the range of all glyphs on the line
+    @param containerOrigin the origin of the text container in the coordinate system of the view
+*/
+- (void)drawStrikethroughForGlyphRange:(CPRange)glyphRange strikethroughType:(CPUnderlineStyle)strikethroughVal baselineOffset:(float)baselineOffset lineFragmentRect:(CGRect)lineRect lineFragmentGlyphRange:(CPRange)lineGlyphRange containerOrigin:(CGPoint)containerOrigin
+{
+    [self _addLine:"line-through" style:strikethroughVal colorAttribute:CPStrikethroughColorAttributeName offset:baselineOffset toGlyphRange:glyphRange];
+}
+
+/* @ignore
+    Returns the ranges in aRange that an underline or a strikethrough with this style covers.
+*/
+- (CPArray)_rangesInGlyphRange:(CPRange)aRange withLineStyle:(CPUnderlineStyle)aStyle lineFragmentGlyphRange:(CPRange)lineRange
+{
+    var string = [_textStorage string],
+        text = [string substringWithRange:aRange],
+        ranges = [];
+
+    if (aStyle & CPUnderlineStyleByWord)
+    {
+        var words = /\S+/g,
+            word;
+
+        while ((word = words.exec(text)))
+            ranges.push(CPMakeRange(aRange.location + word.index, word[0].length));
+
+        return ranges;
+    }
+
+    // The white space at an end of the range is at the end of the line if there is nothing else between the two.
+    var startsLine = !/\S/.test(string.substring(lineRange.location, aRange.location)),
+        endsLine = !/\S/.test(string.substring(CPMaxRange(aRange), CPMaxRange(lineRange))),
+        start = startsLine ? text.length - text.trimStart().length : 0,
+        end = endsLine ? text.trimEnd().length : text.length;
+
+    if (start < end)
+        ranges.push(CPMakeRange(aRange.location + start, end - start));
+
+    return ranges;
+}
+
+/* @ignore
+    Returns the distance from the baseline of the first glyph in aRange down to the bottom of the lowest one.
+*/
+- (float)_depthOfGlyphsInRange:(CPRange)aRange
+{
+    var lineFragment = _objectWithLocationInRange(_lineFragments, aRange.location),
+        runs = lineFragment ? _objectsInRange(lineFragment._runs, aRange) : [],
+        firstRun = lineFragment ? _objectWithLocationInRange(lineFragment._runs, aRange.location) : nil,
+        bottom = [self _descentAtLocation:aRange.location];
+
+    // The glyphs of one run have the same font and the same baseline.
+    for (var i = 0; i < runs.length; i++)
+    {
+        var range = CPIntersectionRange(runs[i]._range, aRange);
+
+        if (range.length)
+            bottom = MIN(bottom, [self _descentAtLocation:range.location]);
+    }
+
+    return (firstRun ? firstRun.baselineOffset : 0.0) - bottom;
+}
+
+/* @ignore
+    Returns the distance from the baseline up to a strikethrough of the glyphs in aRange. Tabs and attachments have
+    no font, so the first text decides.
+*/
+- (float)_strikethroughOffsetOfGlyphsInRange:(CPRange)aRange
+{
+    var lineFragment = _objectWithLocationInRange(_lineFragments, aRange.location),
+        run = lineFragment ? _objectsInRange(lineFragment._runs, aRange).find(function(aRun) { return aRun.font; }) : nil;
+
+    return run ? _CPStrikethroughOffsetForFont(run.font) : 0.0;
+}
+
+/* @ignore
+    Adds an underline or a strikethrough to the glyphs in aRange, which are on one line. It has the color that the
+    first glyph has for this line.
+*/
+- (void)_addLine:(CPString)aLine style:(CPUnderlineStyle)aStyle colorAttribute:(CPString)aName offset:(float)anOffset toGlyphRange:(CPRange)aRange
+{
+    // A pattern alone is not a line, nor is a style of a subclass.
+    if (!(aStyle & _CPUnderlineLineMask))
+        return;
+
+    var lineFragment = _objectWithLocationInRange(_lineFragments, aRange.location);
+
+    if (lineFragment)
+        [lineFragment _addLine:aLine
+                         style:aStyle
+                         color:[_textStorage attribute:aName atIndex:aRange.location effectiveRange:nil]
+                        offset:anOffset
+                  toGlyphRange:aRange];
+}
+
+/* @ignore
+    The text view sends this message before it has whole lines of text drawn, and
+    \c -_endDrawingLinesInGlyphRange: afterwards. Every time, the messages for the underlines and the strikethrough
+    say anew which lines there are. A line that is not drawn again disappears.
+*/
+- (void)_beginDrawingLinesInGlyphRange:(CPRange)aRange
+{
+    [self _lineFragmentsInViewWithGlyphRange:aRange].forEach(function(aFragment)
+    {
+        aFragment._runs.forEach(function(aRun) { aRun.lines = []; });
+    });
+}
+
+/* @ignore
+    Shows the lines that were drawn since \c -_beginDrawingLinesInGlyphRange:.
+*/
+- (void)_endDrawingLinesInGlyphRange:(CPRange)aRange
+{
+    [self _lineFragmentsInViewWithGlyphRange:aRange].forEach(function(aFragment)
+    {
+        aFragment._runs.forEach(function(aRun) { [aFragment _updateLinesOfRun:aRun]; });
+    });
+}
+
+/* @ignore
+    Returns the line fragments with glyphs in aRange that are in view. Only these have elements, see
+    \c -[_CPLineFragment drawInContext:atPoint:forRange:]. When a text view is scrolled, it is drawn again.
+*/
+- (CPArray)_lineFragmentsInViewWithGlyphRange:(CPRange)aRange
+{
+    return _objectsInRange(_lineFragments, aRange).filter(function(aFragment)
+    {
+        var textView = [aFragment._textContainer textView];
+
+        return CPIntersectionRange(aFragment._range, aRange).length > 0 &&
+               (!textView || CGRectIntersectsRect([textView exposedRect], aFragment._fragmentRect));
+    });
 }
 
 /*!
@@ -1897,7 +2172,6 @@ var _objectsInRange = function(aList, aRange)
             effectiveRange = attributes ? CPIntersectionRange(aRange, effectiveRange) : aRange;
 
             var string = [[textStorage string] substringWithRange:effectiveRange],
-                underline = [attributes objectForKey:CPUnderlineStyleAttributeName] || CPUnderlineStyleNone,
                 paragraphStyle = [attributes objectForKey:CPParagraphStyleAttributeName] || [CPParagraphStyle defaultParagraphStyle],
                 currentLoc = effectiveRange.location,
                 strLen = string.length,
@@ -1932,7 +2206,6 @@ var _objectsInRange = function(aList, aRange)
                     string: nil,
                     view: isAttachment ? [attributes objectForKey:_CPAttachmentView] : nil,
                     paragraphStyle: paragraphStyle,
-                    underline: underline,
                     baselineOffset: 0.0,
                     wordSpacing: 0.0
                 });
@@ -2028,10 +2301,7 @@ var _objectsInRange = function(aList, aRange)
         elem: nil,
         string: aString,
         paragraphStyle: [attributes objectForKey:CPParagraphStyleAttributeName] || [CPParagraphStyle defaultParagraphStyle],
-        underline: [attributes objectForKey:CPUnderlineStyleAttributeName] || CPUnderlineStyleNone,
-        underlineColor: [attributes objectForKey:CPUnderlineColorAttributeName],
-        strikethrough: [attributes objectForKey:CPStrikethroughStyleAttributeName] || CPUnderlineStyleNone,
-        strikethroughColor: [attributes objectForKey:CPStrikethroughColorAttributeName],
+        lines: [],
         shadow: [attributes objectForKey:CPShadowAttributeName],
         spacing: [_CPLineFragment _spacingForAttributes:attributes],
         baselineOffset: baselineOffset,
@@ -2161,62 +2431,61 @@ var _objectsInRange = function(aList, aRange)
 }
 
 /* @ignore
-    Returns the parts of the text of a run that an underline or a strikethrough with this style covers, as ranges
-    in the string of the run.
-
-    White space at the start and at the end of a line has neither. If the style is by word, no white space has.
+    Adds an underline or a strikethrough to the glyphs in aRange, as far as they are text. Tabs and attachments have
+    no line.
+    @param aLine the CSS name of the line: "underline" or "line-through"
+    @param aColor the color of the line. If it is \c nil, the line has the color of the text.
+    @param anOffset the distance from the baseline up to a strikethrough, or \c nil for an underline
 */
-- (CPArray)_rangesOfRun:(JSObject)aRun withLineStyle:(CPUnderlineStyle)aStyle
+- (void)_addLine:(CPString)aLine style:(CPUnderlineStyle)aStyle color:(CPColor)aColor offset:(float)anOffset toGlyphRange:(CPRange)aRange
 {
-    var string = aRun.string,
-        ranges = [];
-
-    // A pattern or by-word alone is not a line.
-    if (!string || !(aStyle & _CPUnderlineLineMask))
-        return ranges;
-
-    if (aStyle & CPUnderlineStyleByWord)
+    _objectsInRange(_runs, aRange).forEach(function(aRun)
     {
-        var words = /\S+/g,
-            word;
+        var range = CPIntersectionRange(aRun._range, aRange);
 
-        while ((word = words.exec(string)))
-            ranges.push(CPMakeRange(word.index, word[0].length));
+        if (!aRun.string || !range.length)
+            return;
 
-        return ranges;
-    }
+        var lastLine = aRun.lines[aRun.lines.length - 1];
 
-    // The space at the end of a run is at the end of the line if the runs after it have no text, only white space.
-    var index = _runs.indexOf(aRun),
-        isBlank = function(run) { return !run.view && !/\S/.test(run.string || ""); },
-        start = _runs.slice(0, index).every(isBlank) ? string.length - string.trimStart().length : 0,
-        end = _runs.slice(index + 1).every(isBlank) ? string.trimEnd().length : string.length;
+        // The ranges of a line are ranges in the string of its run. An ellipsis stands for several characters.
+        if (aRun.string.length === aRun._range.length)
+            range.location -= aRun._range.location;
+        else
+            range = CPMakeRange(0, aRun.string.length);
 
-    if (start < end)
-        ranges.push(CPMakeRange(start, end - start));
-
-    return ranges;
+        // A line by word has a message for each word.
+        if (lastLine && lastLine.name === aLine && lastLine.style === aStyle && lastLine.color === aColor && lastLine.offset === anOffset &&
+            range.location >= CPMaxRange(lastLine.ranges[lastLine.ranges.length - 1]))
+            lastLine.ranges.push(range);
+        else
+            aRun.lines.push({name: aLine, style: aStyle, color: aColor, offset: anOffset, ranges: [range]});
+    });
 }
 
 /* @ignore
     Returns the CSS properties that draw a line below or through text with this font.
 
     The browser draws the lines that CSS has a style for, and leaves a gap where a letter reaches down through an
-    underline. CSS has no dashes with dots, and no double line with a pattern. These are drawn as a background,
-    which has no such gaps and is behind the letters.
+    underline. CSS has no dashes with dots, no double line with a pattern, and no place for a strikethrough other than
+    the usual one. These lines are drawn as a background, which has no such gaps and is behind the letters.
     @param aLine the CSS name of the line: "underline" or "line-through"
     @param aColor the color of the line. If it is \c nil, the line has the color of the text.
+    @param anOffset the distance from the baseline up to the middle of a strikethrough. If it is \c nil, the line is
+    at the usual place.
 */
-- (JSObject)_CSSPropertiesOfLine:(CPString)aLine style:(CPUnderlineStyle)aStyle font:(CPFont)aFont color:(CPColor)aColor
+- (JSObject)_CSSPropertiesOfLine:(CPString)aLine style:(CPUnderlineStyle)aStyle font:(CPFont)aFont color:(CPColor)aColor offset:(float)anOffset
 {
     var isThick = !!(aStyle & CPUnderlineStyleThick),
         isDouble = (aStyle & CPUnderlineStyleDouble) === CPUnderlineStyleDouble,
         pattern = aStyle & _CPUnderlinePatternMask,
         lineStyle = isDouble ? (pattern ? nil : "double") : _CPUnderlineCSSStyles[pattern],
         thickness = MAX(1.0, ROUND([aFont size] / 16.0)) * (isThick ? 2.0 : 1.0),
-        color = aColor ? [aColor cssString] : "currentColor";
+        color = aColor ? [aColor cssString] : "currentColor",
+        usualOffset = _CPStrikethroughOffsetForFont(aFont),
+        offset = anOffset === nil ? usualOffset : anOffset;
 
-    if (lineStyle)
+    if (lineStyle && offset === usualOffset)
         return {
             textDecorationLine: aLine,
             textDecorationStyle: lineStyle,
@@ -2237,10 +2506,10 @@ var _objectsInRange = function(aList, aRange)
         x = end;
     }
 
-    // An underline begins just below the baseline. The middle of a strikethrough is a third of the ascender above it.
+    // An underline begins just below the baseline. The offset of a strikethrough is that of its middle.
     var image = "repeating-linear-gradient(90deg, " + stops.join(", ") + ")",
         height = isDouble ? 3.0 * thickness : thickness,
-        top = aLine === "underline" ? ROUND([aFont ascender]) + CEIL(thickness / 2.0) : ROUND([aFont ascender] * 2.0 / 3.0 - height / 2.0);
+        top = aLine === "underline" ? ROUND([aFont ascender]) + CEIL(thickness / 2.0) : ROUND([aFont ascender] - offset - height / 2.0);
 
     // The padding makes room for a line that is lower than the letters. It does not change the height of the text.
     return {
@@ -2253,42 +2522,45 @@ var _objectsInRange = function(aList, aRange)
 }
 
 /* @ignore
-    Returns the underline and the strikethrough of a run, as far as it has them. Each is an object with the ranges
-    of the text that it covers and the CSS properties that draw it.
+    Returns the underlines and the strikethrough that were added to a run. Each is an object with the ranges of the
+    text that it covers and the CSS properties that draw it. The colors are those of the current drawing appearance.
 */
 - (CPArray)_linesOfRun:(JSObject)aRun
 {
-    var lines = [],
-        underlinedRanges = [self _rangesOfRun:aRun withLineStyle:aRun.underline],
-        struckRanges = [self _rangesOfRun:aRun withLineStyle:aRun.strikethrough];
-
-    if (underlinedRanges.length)
-        lines.push({
-            ranges: underlinedRanges,
-            properties: [self _CSSPropertiesOfLine:"underline" style:aRun.underline font:aRun.font color:aRun.underlineColor]
-        });
-
-    if (struckRanges.length)
-        lines.push({
-            ranges: struckRanges,
-            properties: [self _CSSPropertiesOfLine:"line-through" style:aRun.strikethrough font:aRun.font color:aRun.strikethroughColor]
-        });
-
-    return lines;
+    return aRun.lines.map(function(aLine)
+    {
+        return {
+            ranges: aLine.ranges,
+            properties: [self _CSSPropertiesOfLine:aLine.name style:aLine.style font:aRun.font color:aLine.color offset:aLine.offset]
+        };
+    });
 }
 
 /* @ignore
-    Draws the underline and the strikethrough of a run in its element. Lines that are there already are replaced.
+    Writes the lines of a run in its element, if they are not the ones that it shows. This is also the case if the
+    color of a line has another value in the current drawing appearance.
+*/
+- (void)_updateLinesOfRun:(JSObject)aRun
+{
+    if (!aRun.elem)
+        return;
+
+    var shownLines = aRun.lines.length ? JSON.stringify([self _linesOfRun:aRun]) : "";
+
+    if (shownLines === (aRun.shownLines || ""))
+        return;
+
+    aRun.shownLines = shownLines;
+    [self _drawLinesOfRun:aRun];
+}
+
+/* @ignore
+    Draws the underlines and the strikethrough of a run in its element. They replace those that are there.
 */
 - (void)_drawLinesOfRun:(JSObject)aRun
 {
-    var lines = [self _linesOfRun:aRun];
-
-    if (!lines.length)
-        return;
-
     aRun.elem.textContent = "";
-    [self _appendText:aRun.string inRange:CPMakeRange(0, aRun.string.length) withLines:lines toElement:aRun.elem];
+    [self _appendText:aRun.string inRange:CPMakeRange(0, aRun.string.length) withLines:[self _linesOfRun:aRun] toElement:aRun.elem];
 }
 
 /* @ignore
@@ -2384,10 +2656,6 @@ var _objectsInRange = function(aList, aRange)
 
     if (aRun.shadow)
         aRun.elem.style.textShadow = [aRun.shadow cssString];
-
-    // A line without a color of its own has that of the text, and follows it.
-    if (aRun.underlineColor || aRun.strikethroughColor)
-        [self _drawLinesOfRun:aRun];
 }
 
 - (void)drawInContext:(CGContext)context atPoint:(CGPoint)aPoint forRange:(CPRange)aRange
@@ -2421,7 +2689,8 @@ var _objectsInRange = function(aList, aRange)
                 if (run.shadow)
                     run.elem.style.textShadow = [run.shadow cssString];
 
-                [self _drawLinesOfRun:run];
+                // A new element has no lines yet, see -_updateLinesOfRun:.
+                run.shownLines = "";
             }
         }
 

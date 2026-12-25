@@ -23,18 +23,106 @@ var CPLayoutManagerTestDrawnLines = [];
 @end
 
 /*
-    The colors of the underlines that were drawn.
+    The colors of the lines that were written, with an empty string for each time that text lost its lines.
 */
 var CPLayoutManagerTestLineColors = [];
 
 /*
-    Notes the color of the underline that it would draw. Without a browser there is no element to draw it in.
+    Notes the colors of the lines that it would write. Without a browser there is no element to write them in.
 */
 @implementation _CPLayoutManagerTestColoredLineFragment : _CPLineFragment
 
 - (void)_drawLinesOfRun:(JSObject)aRun
 {
-    CPLayoutManagerTestLineColors.push([self _linesOfRun:aRun][0].properties.textDecorationColor);
+    CPLayoutManagerTestLineColors.push([self _linesOfRun:aRun].map(function(aLine) { return aLine.properties.textDecorationColor; }).join(" "));
+}
+
+@end
+
+/*
+    The messages for lines that a layout manager got, with the arguments of each.
+*/
+var CPLayoutManagerTestLineMessages = [];
+
+/*
+    Notes the lines that it is told to draw. It never draws an underline, and a strikethrough only if it is not told
+    to leave it out.
+*/
+@implementation _CPLayoutManagerTestLinesLayoutManager : CPLayoutManager
+{
+    BOOL _omitsStrikethrough @accessors(property=omitsStrikethrough);
+}
+
+- (void)drawUnderlineForGlyphRange:(CPRange)glyphRange underlineType:(CPUnderlineStyle)underlineVal baselineOffset:(float)baselineOffset lineFragmentRect:(CGRect)lineRect lineFragmentGlyphRange:(CPRange)lineGlyphRange containerOrigin:(CGPoint)containerOrigin
+{
+    CPLayoutManagerTestLineMessages.push({
+        line: @"underline",
+        range: CPStringFromRange(glyphRange),
+        style: underlineVal,
+        baselineOffset: baselineOffset,
+        lineRect: CPStringFromRect(lineRect),
+        lineRange: CPStringFromRange(lineGlyphRange),
+        origin: CPStringFromPoint(containerOrigin)
+    });
+}
+
+- (void)drawStrikethroughForGlyphRange:(CPRange)glyphRange strikethroughType:(CPUnderlineStyle)strikethroughVal baselineOffset:(float)baselineOffset lineFragmentRect:(CGRect)lineRect lineFragmentGlyphRange:(CPRange)lineGlyphRange containerOrigin:(CGPoint)containerOrigin
+{
+    CPLayoutManagerTestLineMessages.push({
+        line: @"strikethrough",
+        range: CPStringFromRange(glyphRange),
+        style: strikethroughVal,
+        baselineOffset: baselineOffset,
+        lineRect: CPStringFromRect(lineRect),
+        lineRange: CPStringFromRange(lineGlyphRange),
+        origin: CPStringFromPoint(containerOrigin)
+    });
+
+    if (!_omitsStrikethrough)
+        [super drawStrikethroughForGlyphRange:glyphRange
+                            strikethroughType:strikethroughVal
+                               baselineOffset:baselineOffset
+                             lineFragmentRect:lineRect
+                       lineFragmentGlyphRange:lineGlyphRange
+                              containerOrigin:containerOrigin];
+}
+
+@end
+
+/*
+    Notes the glyphs that have a line, before the white space at the ends of the line is left out. It draws no lines.
+*/
+@implementation _CPLayoutManagerTestLineRangesLayoutManager : CPLayoutManager
+
+- (void)underlineGlyphRange:(CPRange)glyphRange underlineType:(CPUnderlineStyle)underlineVal lineFragmentRect:(CGRect)lineRect lineFragmentGlyphRange:(CPRange)lineGlyphRange containerOrigin:(CGPoint)containerOrigin
+{
+    CPLayoutManagerTestLineMessages.push(@"underline " + CPStringFromRange(glyphRange));
+}
+
+- (void)strikethroughGlyphRange:(CPRange)glyphRange strikethroughType:(CPUnderlineStyle)strikethroughVal lineFragmentRect:(CGRect)lineRect lineFragmentGlyphRange:(CPRange)lineGlyphRange containerOrigin:(CGPoint)containerOrigin
+{
+    CPLayoutManagerTestLineMessages.push(@"strikethrough " + CPStringFromRange(glyphRange));
+}
+
+@end
+
+/*
+    Underlines the glyphs of the first line after it has drawn them.
+*/
+@implementation _CPLayoutManagerTestMarkingLayoutManager : CPLayoutManager
+
+- (void)drawGlyphsForGlyphRange:(CPRange)aRange atPoint:(CGPoint)aPoint
+{
+    [super drawGlyphsForGlyphRange:aRange atPoint:aPoint];
+
+    var lineRange = CPMakeRange(0, 0),
+        lineRect = [self lineFragmentRectForGlyphAtIndex:0 effectiveRange:lineRange];
+
+    [self underlineGlyphRange:lineRange
+                underlineType:CPUnderlineStyleSingle
+             lineFragmentRect:lineRect
+       lineFragmentGlyphRange:lineRange
+              containerOrigin:aPoint];
 }
 
 @end
@@ -183,6 +271,8 @@ var CPLayoutManagerTestSteps = [];
     CPLayoutManagerTestDrawnLines = [];
     CPLayoutManagerTestFills = [];
     CPLayoutManagerTestSteps = [];
+    CPLayoutManagerTestLineColors = [];
+    CPLayoutManagerTestLineMessages = [];
 
     // Another test can have left its graphics context.
     [CPGraphicsContext setCurrentContext:nil];
@@ -887,7 +977,16 @@ var CPLayoutManagerTestSteps = [];
     var text = [self attributedStringWithString:@"abc\ndef" lineSpacing:0.0];
 
     [text addAttribute:CPBackgroundColorAttributeName value:aColor range:CPMakeRange(1, 5)];
-    [self layOutAttributedString:text];
+
+    return [self textViewWithAttributedString:text layoutManagerClass:aClass];
+}
+
+/*
+    Returns a text view that shows someText, laid out by a layout manager of this class. It has room for two lines.
+*/
+- (CPTextView)textViewWithAttributedString:(CPAttributedString)someText layoutManagerClass:(Class)aClass
+{
+    [self layOutAttributedString:someText];
 
     var textView = [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 24.0) textContainer:firstContainer];
 
@@ -1058,6 +1157,8 @@ var CPLayoutManagerTestSteps = [];
     [self assertFalse:[[[CPLayoutManager alloc] init] _hasCustomDrawing]];
     [self assertTrue:[[[_CPLayoutManagerTestFillingLayoutManager alloc] init] _hasCustomDrawing]];
     [self assertTrue:[[[_CPLayoutManagerTestStepsLayoutManager alloc] init] _hasCustomDrawing]];
+    [self assertTrue:[[[_CPLayoutManagerTestLinesLayoutManager alloc] init] _hasCustomDrawing]];
+    [self assertTrue:[[[_CPLayoutManagerTestLineRangesLayoutManager alloc] init] _hasCustomDrawing]];
 }
 
 /*
@@ -1079,36 +1180,55 @@ var CPLayoutManagerTestSteps = [];
 // MARK: - Underlines
 
 /*
-    Lays out a text and returns the parts of its first line that have a line below them. The characters in aRange
-    have the underline style.
+    Draws a text and returns the parts of its first line that have a line below them. The characters in aRange have
+    the underline style.
 */
 - (CPArray)underlinedPartsOfString:(CPString)aString range:(CPRange)aRange style:(CPUnderlineStyle)aStyle
 {
-    var text = [self attributedStringWithString:aString lineSpacing:0.0],
-        parts = [];
+    var text = [self attributedStringWithString:aString lineSpacing:0.0];
 
     [text addAttribute:CPUnderlineStyleAttributeName value:aStyle range:aRange];
-    [self layOutAttributedString:text];
 
-    var fragment = layoutManager._lineFragments[0];
+    return [self underlinedPartsOfAttributedString:text];
+}
+
+- (CPArray)underlinedPartsOfAttributedString:(CPAttributedString)someText
+{
+    [self drawAttributedString:someText layoutManagerClass:[CPLayoutManager class]];
+
+    var fragment = layoutManager._lineFragments[0],
+        parts = [];
 
     for (var i = 0; i < fragment._runs.length; i++)
     {
         var run = fragment._runs[i],
-            ranges = [fragment _rangesOfRun:run withLineStyle:run.underline];
+            lines = [fragment _linesOfRun:run];
 
-        for (var j = 0; j < ranges.length; j++)
-            parts.push(run.string.substr(ranges[j].location, ranges[j].length));
+        for (var j = 0; j < lines.length; j++)
+            for (var k = 0; k < lines[j].ranges.length; k++)
+                parts.push(run.string.substr(lines[j].ranges[k].location, lines[j].ranges[k].length));
     }
 
     return parts;
+}
+
+/*
+    Draws a text with a layout manager of this class, and returns the text view.
+*/
+- (CPTextView)drawAttributedString:(CPAttributedString)someText layoutManagerClass:(Class)aClass
+{
+    var textView = [self textViewWithAttributedString:someText layoutManagerClass:aClass];
+
+    [textView _drawTextInRect:[textView bounds]];
+
+    return textView;
 }
 
 - (JSObject)CSSPropertiesOfUnderlineStyle:(CPUnderlineStyle)aStyle
 {
     [self layOutFourLines];
 
-    return [layoutManager._lineFragments[0] _CSSPropertiesOfLine:"underline" style:aStyle font:font color:nil];
+    return [layoutManager._lineFragments[0] _CSSPropertiesOfLine:"underline" style:aStyle font:font color:nil offset:nil];
 }
 
 /*
@@ -1155,6 +1275,185 @@ var CPLayoutManagerTestSteps = [];
 
     for (var i = 0; i < styles.length; i++)
         [self assert:[] equals:[self underlinedPartsOfString:@"one" range:CPMakeRange(0, 3) style:styles[i]] message:@"style " + i];
+}
+
+/*
+    The line has room for 29 letters. An ellipsis stands for the last three of the 31, and has their attributes.
+*/
+- (void)testTheEllipsisOfUnderlinedTextIsUnderlined
+{
+    var letters = "a".repeat(31),
+        text = [self attributedStringWithString:letters lineSpacing:0.0],
+        style = [[CPParagraphStyle defaultParagraphStyle] mutableCopy];
+
+    [style setLineBreakMode:CPLineBreakByTruncatingTail];
+    [text addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(0, 31)];
+    [text addAttribute:CPUnderlineStyleAttributeName value:CPUnderlineStyleSingle range:CPMakeRange(0, 31)];
+
+    [self assert:[letters.substr(0, 28), @"…"] equals:[self underlinedPartsOfAttributedString:text]];
+}
+
+/*
+    One message is for glyphs of one line with the same attributes. White space at the ends of the line is left out,
+    or all of it if the style is by word. The style then says nothing about words any more. The bottom of the letters
+    is 2 points below the baseline.
+*/
+- (void)testASubclassIsToldWhichGlyphsToUnderline
+{
+    var text = [self attributedStringWithString:@"one two\nthree" lineSpacing:0.0],
+        doubleLine = CPUnderlineStyleDouble,
+        singleLine = CPUnderlineStyleSingle,
+        expectedMessages = [[@"{0, 3}", doubleLine, @"{0, 8}"],
+                            [@"{4, 3}", doubleLine, @"{0, 8}"],
+                            [@"{8, 2}", singleLine, @"{8, 5}"],
+                            [@"{10, 3}", singleLine, @"{8, 5}"]];
+
+    [text addAttribute:CPUnderlineStyleAttributeName value:doubleLine | CPUnderlineStyleByWord range:CPMakeRange(0, 8)];
+    [text addAttribute:CPUnderlineStyleAttributeName value:singleLine range:CPMakeRange(8, 5)];
+    [text addAttribute:CPForegroundColorAttributeName value:[CPColor redColor] range:CPMakeRange(10, 3)];
+
+    var textView = [self drawAttributedString:text layoutManagerClass:[_CPLayoutManagerTestLinesLayoutManager class]],
+        origin = CPStringFromPoint([textView textContainerOrigin]);
+
+    [self assert:expectedMessages.length equals:CPLayoutManagerTestLineMessages.length];
+
+    for (var i = 0; i < expectedMessages.length; i++)
+    {
+        var message = CPLayoutManagerTestLineMessages[i],
+            lineRect = [layoutManager lineFragmentRectForGlyphAtIndex:CPRangeFromString(message.range).location effectiveRange:nil];
+
+        [self assert:@"underline" equals:message.line message:@"message " + i];
+        [self assert:expectedMessages[i] equals:[message.range, message.style, message.lineRange] message:@"message " + i];
+        [self assert:[2.0, CPStringFromRect(lineRect), origin] equals:[message.baselineOffset, message.lineRect, message.origin] message:@"message " + i];
+    }
+}
+
+/*
+    The text is raised, and its lines with it. A strikethrough is a third of the ascender above the baseline, which is
+    8 points here.
+*/
+- (void)testTheBaselineOffsetOfALineIsRelativeToTheTextItBelongsTo
+{
+    var text = [self attributedStringWithString:@"one" lineSpacing:0.0],
+        range = CPMakeRange(0, 3);
+
+    [text addAttribute:CPBaselineOffsetAttributeName value:5.0 range:range];
+    [text addAttribute:CPUnderlineStyleAttributeName value:CPUnderlineStyleSingle range:range];
+    [text addAttribute:CPStrikethroughStyleAttributeName value:CPUnderlineStyleSingle range:range];
+    [self drawAttributedString:text layoutManagerClass:[_CPLayoutManagerTestLinesLayoutManager class]];
+
+    [self assert:[@"underline", 2.0, @"strikethrough", 8.0 / 3.0]
+          equals:[CPLayoutManagerTestLineMessages[0].line, CPLayoutManagerTestLineMessages[0].baselineOffset,
+                  CPLayoutManagerTestLineMessages[1].line, CPLayoutManagerTestLineMessages[1].baselineOffset]];
+}
+
+/*
+    The method that leaves out the white space gets all glyphs with the attribute, also a tab.
+*/
+- (void)testASubclassIsToldWhichGlyphsHaveALineStyle
+{
+    var text = [self attributedStringWithString:@"a\tb c \nd" lineSpacing:0.0];
+
+    [text addAttribute:CPUnderlineStyleAttributeName value:CPUnderlineStyleSingle range:CPMakeRange(0, 7)];
+    [text addAttribute:CPStrikethroughStyleAttributeName value:CPUnderlineStyleSingle range:CPMakeRange(4, 1)];
+    [self drawAttributedString:text layoutManagerClass:[_CPLayoutManagerTestLineRangesLayoutManager class]];
+
+    [self assert:[@"underline {0, 4}", @"underline {4, 1}", @"strikethrough {4, 1}", @"underline {5, 2}"]
+          equals:CPLayoutManagerTestLineMessages];
+}
+
+/*
+    A subclass can have styles of its own. The text system passes them on, and draws nothing for them.
+*/
+- (void)testAStyleOfASubclassIsPassedOn
+{
+    var style = 0x10,
+        text = [self attributedStringWithString:@"one" lineSpacing:0.0];
+
+    [text addAttribute:CPUnderlineStyleAttributeName value:style range:CPMakeRange(0, 3)];
+    [self drawAttributedString:text layoutManagerClass:[_CPLayoutManagerTestLinesLayoutManager class]];
+
+    [self assert:1 equals:CPLayoutManagerTestLineMessages.length];
+    [self assert:style equals:CPLayoutManagerTestLineMessages[0].style];
+    [self assert:[] equals:[self underlinedPartsOfAttributedString:text]];
+}
+
+/*
+    The subclass draws no underline, and leaves the strikethrough to its superclass.
+*/
+- (void)testASubclassCanReplaceTheUnderline
+{
+    var text = [self attributedStringWithString:@"one" lineSpacing:0.0],
+        range = CPMakeRange(0, 3);
+
+    [text addAttribute:CPUnderlineStyleAttributeName value:CPUnderlineStyleSingle range:range];
+    [text addAttribute:CPStrikethroughStyleAttributeName value:CPUnderlineStyleSingle range:range];
+    [self drawAttributedString:text layoutManagerClass:[_CPLayoutManagerTestLinesLayoutManager class]];
+
+    var fragment = layoutManager._lineFragments[0],
+        lines = [fragment _linesOfRun:fragment._runs[0]];
+
+    [self assert:[@"line-through"] equals:lines.map(function(aLine) { return aLine.properties.textDecorationLine; })];
+}
+
+/*
+    A subclass can add a line after it has sent -drawGlyphsForGlyphRange:atPoint: to super. Each time the text is
+    drawn, the lines are new ones.
+*/
+- (void)testASubclassCanAddALineAfterTheGlyphs
+{
+    var textView = [self drawAttributedString:[self attributedStringWithString:@"one two" lineSpacing:0.0]
+                                  layoutManagerClass:[_CPLayoutManagerTestMarkingLayoutManager class]];
+
+    [textView _drawTextInRect:[textView bounds]];
+
+    var fragment = layoutManager._lineFragments[0],
+        lines = [fragment _linesOfRun:fragment._runs[0]];
+
+    [self assert:1 equals:lines.length];
+    [self assert:[@"{0, 7}"] equals:lines[0].ranges.map(CPStringFromRange)];
+}
+
+/*
+    Text is drawn often, for example each time the insertion point blinks.
+*/
+- (void)testLinesAreWrittenOnlyWhenTheyHaveChanged
+{
+    var text = [self attributedStringWithString:@"one" lineSpacing:0.0],
+        red = [CPColor redColor];
+
+    [text addAttribute:CPStrikethroughStyleAttributeName value:CPUnderlineStyleSingle range:CPMakeRange(0, 3)];
+    [text addAttribute:CPStrikethroughColorAttributeName value:red range:CPMakeRange(0, 3)];
+
+    var textView = [self textViewWithAttributedString:text layoutManagerClass:[_CPLayoutManagerTestLinesLayoutManager class]];
+
+    [self useElementsThatNoteTheirLines];
+    [textView _drawTextInRect:[textView bounds]];
+    [textView _drawTextInRect:[textView bounds]];
+
+    [self assert:[[red cssString]] equals:CPLayoutManagerTestLineColors];
+
+    [layoutManager setOmitsStrikethrough:YES];
+    [textView _drawTextInRect:[textView bounds]];
+    [textView _drawTextInRect:[textView bounds]];
+
+    [self assert:[[red cssString], @""] equals:CPLayoutManagerTestLineColors];
+}
+
+/*
+    Lays the text out again with line fragments that note the lines they write. The first run gets a plain object with
+    a style as its element, which counts as being in the text view already.
+*/
+- (void)useElementsThatNoteTheirLines
+{
+    [layoutManager setLineFragmentFactory:[_CPLayoutManagerTestColoredLineFragment class]];
+    [layoutManager textContainerChangedGeometry:firstContainer];
+    [layoutManager ensureLayoutForTextContainer:firstContainer];
+
+    var run = layoutManager._lineFragments[0]._runs[0];
+
+    run.elem = {style: {}};
+    run.DOMactive = YES;
 }
 
 /*
@@ -1211,7 +1510,7 @@ var CPLayoutManagerTestSteps = [];
     [text addAttribute:CPUnderlineStyleAttributeName value:CPUnderlineStyleDouble range:range];
     [text addAttribute:CPStrikethroughStyleAttributeName value:CPUnderlineStyleThick | CPUnderlineStyleByWord range:range];
     [text addAttribute:CPStrikethroughColorAttributeName value:[CPColor redColor] range:range];
-    [self layOutAttributedString:text];
+    [self drawAttributedString:text layoutManagerClass:[CPLayoutManager class]];
 
     var fragment = layoutManager._lineFragments[0],
         lines = [fragment _linesOfRun:fragment._runs[0]],
@@ -1237,7 +1536,7 @@ var CPLayoutManagerTestSteps = [];
 
     [text addAttribute:CPUnderlineColorAttributeName value:[CPColor redColor] range:CPMakeRange(0, 3)];
     [text addAttribute:CPStrikethroughStyleAttributeName value:CPUnderlineStylePatternDot range:CPMakeRange(0, 3)];
-    [self layOutAttributedString:text];
+    [self drawAttributedString:text layoutManagerClass:[CPLayoutManager class]];
 
     var fragment = layoutManager._lineFragments[0];
 
@@ -1253,12 +1552,39 @@ var CPLayoutManagerTestSteps = [];
     [self layOutFourLines];
 
     var fragment = layoutManager._lineFragments[0],
-        singleLine = [fragment _CSSPropertiesOfLine:"line-through" style:CPUnderlineStyleSingle | CPUnderlineStylePatternDashDot font:font color:nil],
-        doubleLine = [fragment _CSSPropertiesOfLine:"line-through" style:CPUnderlineStyleDouble | CPUnderlineStylePatternDot font:font color:[CPColor redColor]];
+        singleLine = [fragment _CSSPropertiesOfLine:"line-through" style:CPUnderlineStyleSingle | CPUnderlineStylePatternDashDot font:font color:nil offset:nil],
+        doubleLine = [fragment _CSSPropertiesOfLine:"line-through" style:CPUnderlineStyleDouble | CPUnderlineStylePatternDot font:font color:[CPColor redColor] offset:nil];
 
     [self assert:@"0px 5px" equals:singleLine.backgroundPosition];
     [self assert:@"0px 4px, 0px 6px" equals:doubleLine.backgroundPosition];
     [self assertTrue:doubleLine.backgroundImage.indexOf([[CPColor redColor] cssString]) !== -1];
+}
+
+/*
+    A subclass can pass another baseline offset on, here 4 points. The baseline is 8 points down, so the middle of the
+    line is 4 points down, and its top is 3 points down. CSS has no place for a strikethrough, so it is a background.
+*/
+- (void)testAStrikethroughIsDrawnAtTheBaselineOffset
+{
+    var textView = [self drawAttributedString:[self attributedStringWithString:@"one" lineSpacing:0.0] layoutManagerClass:[CPLayoutManager class]],
+        fragment = layoutManager._lineFragments[0],
+        offsets = [8.0 / 3.0, 4.0],
+        expectedProperties = [[@"solid", undefined], [undefined, @"0px 3px"]];
+
+    for (var i = 0; i < offsets.length; i++)
+    {
+        [layoutManager _beginDrawingLinesInGlyphRange:CPMakeRange(0, 3)];
+        [layoutManager drawStrikethroughForGlyphRange:CPMakeRange(0, 3)
+                                    strikethroughType:CPUnderlineStyleThick
+                                       baselineOffset:offsets[i]
+                                     lineFragmentRect:[layoutManager lineFragmentRectForGlyphAtIndex:0 effectiveRange:nil]
+                               lineFragmentGlyphRange:CPMakeRange(0, 3)
+                                      containerOrigin:[textView textContainerOrigin]];
+
+        var properties = [fragment _linesOfRun:fragment._runs[0]][0].properties;
+
+        [self assert:expectedProperties[i] equals:[properties.textDecorationStyle, properties.backgroundPosition] message:@"offset " + offsets[i]];
+    }
 }
 
 /*
@@ -1274,19 +1600,26 @@ var CPLayoutManagerTestSteps = [];
     [text addAttribute:CPUnderlineStyleAttributeName value:CPUnderlineStyleSingle range:range];
     [text addAttribute:CPUnderlineColorAttributeName value:color range:range];
 
-    CPLayoutManagerTestLineColors = [];
-    [self layOutAttributedString:text];
-    [layoutManager setLineFragmentFactory:[_CPLayoutManagerTestColoredLineFragment class]];
-    [layoutManager textContainerChangedGeometry:firstContainer];
+    var textView = [self textViewWithAttributedString:text layoutManagerClass:[CPLayoutManager class]],
+        names = [CPAppearanceNameAqua, CPAppearanceNameDarkAqua, CPAppearanceNameDarkAqua];
 
-    var run = layoutManager._lineFragments[0]._runs[0];
+    [self useElementsThatNoteTheirLines];
 
-    run.elem = {style: {}};
-    run.DOMactive = YES;
+    for (var i = 0; i < names.length; i++)
+    {
+        var previousAppearance = _CPAppearanceBeginDrawing([CPAppearance appearanceNamed:names[i]]),
+            previousTheme = _CPThemeBeginDrawing(theme);
 
-    [self colorAfterDrawingInAppearanceNamed:CPAppearanceNameAqua theme:theme];
-    [self colorAfterDrawingInAppearanceNamed:CPAppearanceNameDarkAqua theme:theme];
-    [self colorAfterDrawingInAppearanceNamed:CPAppearanceNameDarkAqua theme:theme];
+        try
+        {
+            [textView _drawTextInRect:[textView bounds]];
+        }
+        finally
+        {
+            _CPThemeEndDrawing(previousTheme);
+            _CPAppearanceEndDrawing(previousAppearance);
+        }
+    }
 
     [self assert:[[[CPColor blackColor] cssString], [[CPColor whiteColor] cssString]] equals:CPLayoutManagerTestLineColors];
 }
