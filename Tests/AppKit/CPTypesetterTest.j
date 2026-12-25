@@ -522,6 +522,143 @@ var CPTypesetterTestMaximumLineCount = 20;
 }
 
 /*
+    An emoji, or a letter with a separate accent, moves to the next line as a whole if its last part does not fit.
+    The thumb with a skin tone takes up 4 indexes, and the family 8. Each index is 10 points wide.
+*/
+- (void)testALineBreakKeepsACharacterWhole
+{
+    var modes = [CPLineBreakByWordWrapping, CPLineBreakByCharWrapping],
+        thumb = @"\uD83D\uDC4D\uD83C\uDFFD",
+        family = @"\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67",
+        strings = [
+            [self lettersWithCount:27] + thumb + @"b",
+            [self lettersWithCount:25] + thumb + @"b",
+            [self lettersWithCount:22] + family,
+            [self lettersWithCount:28] + @"e\u0301b",
+            @"\t" + [self lettersWithCount:25] + @"e\u0301b",
+            [self lettersWithCount:20] + @" " + [self lettersWithCount:6] + thumb,
+            // A space with a separate accent is one character, and not a place to break the line.
+            [self lettersWithCount:28] + @" \u0301bb"
+        ],
+        expectedRanges = [
+            [@"{0, 27}", @"{27, 5}"],
+            [@"{0, 29}", @"{29, 1}"],
+            [@"{0, 22}", @"{22, 8}"],
+            [@"{0, 28}", @"{28, 3}"],
+            [@"{0, 1}", @"{1, 25}", @"{26, 3}"],
+            nil,
+            [@"{0, 28}", @"{28, 4}"]
+        ],
+        // A word moves down as a whole only when the line breaks between words.
+        expectedRangesOfWords = [[@"{0, 21}", @"{21, 10}"], [@"{0, 27}", @"{27, 4}"]];
+
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < modes.length; i++)
+    {
+        for (var j = 0; j < strings.length; j++)
+        {
+            [self layOutString:strings[j] lineBreakMode:modes[i]];
+
+            [self assert:expectedRanges[j] || expectedRangesOfWords[i]
+                  equals:[self rangesOfLineFragments]
+                 message:@"mode " + modes[i] + @", text " + j];
+        }
+    }
+}
+
+/*
+    Each line takes at least one whole character, even if the character is wider than the line.
+*/
+- (void)testAnEmojiWiderThanItsLineStaysWhole
+{
+    var modes = [CPLineBreakByWordWrapping, CPLineBreakByCharWrapping],
+        thumb = @"\uD83D\uDC4D\uD83C\uDFFD";
+
+    // The line has room for 3 of the 4 parts.
+    [container setSize:CGSizeMake(40.0, 1e7)];
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < modes.length; i++)
+    {
+        [self layOutString:thumb + thumb + @"b" lineBreakMode:modes[i]];
+
+        [self assert:[@"{0, 4}", @"{4, 4}", @"{8, 1}"] equals:[self rangesOfLineFragments] message:@"mode " + modes[i]];
+    }
+}
+
+/*
+    The typesetter looks for the end of a character in 32 indexes of the text, and in more if it is not there.
+    A letter can have any number of accents.
+*/
+- (void)testALetterWithManyAccentsStaysWhole
+{
+    var lengths = [30, 31, 32, 33, 64, 100];
+
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < lengths.length; i++)
+    {
+        var length = lengths[i],
+            letter = @"e" + new Array(length).join(@"\u0301");
+
+        // The letter is wider than the line, and the thumb with a skin tone goes to the next one.
+        [self layOutString:letter + @"\uD83D\uDC4D\uD83C\uDFFD" lineBreakMode:CPLineBreakByCharWrapping];
+
+        [self assert:[CPStringFromRange(CPMakeRange(0, length)), CPStringFromRange(CPMakeRange(length, 4))]
+              equals:[self rangesOfLineFragments]
+             message:length + @" indexes"];
+    }
+}
+
+/*
+    In a browser, the first parts of an emoji can be wider than the whole, because they show as emoji of their
+    own. Here the family is as wide as a letter, and its first parts are up to 7 times as wide.
+*/
+- (void)testAnEmojiIsMeasuredAsAWhole
+{
+    var modes = [CPLineBreakByWordWrapping, CPLineBreakByCharWrapping],
+        family = @"\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67";
+
+    measuringMethod = class_replaceMethod([CPString class], @selector(sizeWithFont:inWidth:), function(aReceiver, aSelector, aFont, aWidth)
+    {
+        return CGSizeMake(10.0 * aReceiver.replace(/\n/g, "").split(family).join("a").length, 0.0);
+    });
+
+    for (var i = 0; i < modes.length; i++)
+    {
+        [self layOutString:[self lettersWithCount:28] + family + @"b" lineBreakMode:modes[i]];
+
+        [self assert:[@"{0, 36}", @"{36, 1}"] equals:[self rangesOfLineFragments] message:@"mode " + modes[i]];
+    }
+
+    // The whole text fits, so nothing is clipped.
+    [self layOutString:[self lettersWithCount:27] + family + @"b" lineBreakMode:CPLineBreakByClipping];
+    [self assert:[275.0, 10.0] equals:[self extentOfCharacterAtIndex:27]];
+    [self assert:[285.0, 10.0] equals:[self extentOfCharacterAtIndex:35]];
+
+    // There is room for the family beside the ellipsis.
+    [self layOutString:[self lettersWithCount:27] + family + [self lettersWithCount:10] lineBreakMode:CPLineBreakByTruncatingTail];
+    [self assert:@"{35, 10}" equals:[self missingRangeAtIndex:0]];
+}
+
+/*
+    The accent joins the last letter of the line above. The letter no longer fits there, and moves down.
+*/
+- (void)testAnAccentAddedAtTheStartOfALineTakesItsLetterAlong
+{
+    [self makeLettersTenPointsWide];
+    [self layOutString:[self lettersWithCount:29] + @"bbb" lineBreakMode:CPLineBreakByCharWrapping];
+    [self assert:[@"{0, 29}", @"{29, 3}"] equals:[self rangesOfLineFragments]];
+
+    [textStorage replaceCharactersInRange:CPMakeRange(29, 0) withString:@"\u0301"];
+    [self assert:[@"{0, 28}", @"{28, 5}"] equals:[self rangesOfLineFragments]];
+
+    [textStorage replaceCharactersInRange:CPMakeRange(29, 1) withString:@""];
+    [self assert:[@"{0, 29}", @"{29, 3}"] equals:[self rangesOfLineFragments]];
+}
+
+/*
     The tab ends 5 points before the margin, so not even the first letter after it fits.
 */
 - (void)testAWordWithoutRoomAfterATabStartsTheNextLine
@@ -904,6 +1041,11 @@ var CPTypesetterTestMaximumLineCount = 20;
 
     [self assert:@"{27, 12}" equals:[self missingRangeAtIndex:0]];
     [self assert:[self lettersWithCount:27] + @"…" equals:[self textShownOnLineAtIndex:0]];
+
+    [self layOutString:[self lettersWithCount:10] + @"\uD83D\uDE00" + [self lettersWithCount:27] lineBreakMode:CPLineBreakByTruncatingHead];
+
+    [self assert:@"{0, 12}" equals:[self missingRangeAtIndex:0]];
+    [self assert:@"…" + [self lettersWithCount:27] equals:[self textShownOnLineAtIndex:0]];
 }
 
 /*

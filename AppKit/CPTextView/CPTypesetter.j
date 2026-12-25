@@ -33,7 +33,6 @@
 
 @global CPBaselineOffsetAttributeName
 @global CPSuperscriptAttributeName
-@global _CPCellTextUnits
 
 // forward declare these classes for type matching
 @class CPLayoutManager
@@ -186,29 +185,28 @@ var _CPTypesetterDecimalSeparator = function()
 }
 
 /* @ignore
-    Gives the width of each character that takes up several places in the text, such as an emoji, to its first
-    place. The other places have no width, like the null glyphs of AppKit.
+    Returns the end of the character that begins at anIndex. Most emoji, and a letter with a separate accent,
+    take up several indexes.
 
-    2026-12-25: Problem: a press on an emoji could put the insertion point inside it. Cause: each place had the
-    width that the text gained when the browser measured it with this place. A part of an emoji is a character
-    of its own to the browser, and can even be wider than the whole.
+    Only a short part of the text is searched, because the browser copies the string in which it looks for a
+    character. The part has to include the next character, which could belong to this one.
 */
-- (void)_joinAdvancements:(CPArray)advancements ofCharactersInRange:(CPRange)aRange
+- (unsigned)_endOfCharacterAtIndex:(unsigned)anIndex
 {
-    var string = [[_textStorage string] substringWithRange:aRange],
-        count = MIN(advancements.length, string.length),
-        sequence;
+    var string = [_textStorage string],
+        partLength = 16,
+        part,
+        length;
 
-    for (var i = 0; i < count; i = CPMaxRange(sequence))
+    do
     {
-        sequence = [string rangeOfComposedCharacterSequenceAtIndex:i];
-
-        for (var j = i + 1; j < MIN(count, CPMaxRange(sequence)); j++)
-        {
-            advancements[i].width += advancements[j].width;
-            advancements[j].width = 0.0;
-        }
+        partLength *= 2;
+        part = string.substr(anIndex, partLength);
+        length = [part rangeOfComposedCharacterSequenceAtIndex:0].length;
     }
+    while (length >= partLength - 1 && part.length === partLength);
+
+    return anIndex + length;
 }
 
 - (BOOL)_flushRange:(CPRange)lineRange
@@ -220,8 +218,6 @@ var _CPTypesetterDecimalSeparator = function()
         wordWrapped:(BOOL)wordWrapped
         rightMargin:(float)rightMargin
 {
-    [self _joinAdvancements:advancements ofCharactersInRange:lineRange];
-
     // Line positions are computed inside the line fragment padding. The padding is added here, where
     // the line fragment rectangle is stored, and alignment uses the width inside the padding.
     var padding = [aContainer lineFragmentPadding],
@@ -359,25 +355,32 @@ var _CPTypesetterDecimalSeparator = function()
     if (lastCharCode === 10 || lastCharCode === 13)
         lineEnd--;
 
-    var units = _CPCellTextUnits(theString.substring(lineStart, lineEnd)),
+    var line = theString.substring(lineStart, lineEnd),
         missingRange = CPMakeRange(lineStart, lineEnd - lineStart),
         ellipsis = [self _ellipsisForGlyphAtIndex:lineStart],
         keptWidth = 0.0,
         countAtStart = 0,
         countAtEnd = 0;
 
-    // Keeps one more character, until the next one does not fit. At least one character is missing.
-    while (countAtStart + countAtEnd < units.length - 1)
+    // Keeps one more character, until the next one does not fit.
+    while (missingRange.length)
     {
         var isAtStart = _lineBreakMode === CPLineBreakByTruncatingTail || (_lineBreakMode === CPLineBreakByTruncatingMiddle && countAtStart <= countAtEnd),
-            unitLength = units[isAtStart ? countAtStart : units.length - 1 - countAtEnd].length,
-            range = CPMakeRange(missingRange.location + (isAtStart ? unitLength : 0), missingRange.length - unitLength),
-            unitIndex = (isAtStart ? missingRange.location : CPMaxRange(range)) - lineStart,
-            rangeEllipsis = isAtStart ? [self _ellipsisForGlyphAtIndex:range.location] : ellipsis,
+            nextIndex = isAtStart ? missingRange.location : CPMaxRange(missingRange) - 1,
+            characterRange = [line rangeOfComposedCharacterSequenceAtIndex:nextIndex - lineStart],
+            rangeStart = isAtStart ? lineStart + CPMaxRange(characterRange) : missingRange.location,
+            rangeEnd = isAtStart ? CPMaxRange(missingRange) : lineStart + characterRange.location;
+
+        // At least one character is missing.
+        if (rangeStart >= rangeEnd)
+            break;
+
+        var range = CPMakeRange(rangeStart, rangeEnd - rangeStart),
+            rangeEllipsis = isAtStart ? [self _ellipsisForGlyphAtIndex:rangeStart] : ellipsis,
             width = keptWidth;
 
-        for (var i = 0; i < unitLength; i++)
-            width += frames[unitIndex + i].size.width;
+        for (var i = 0; i < characterRange.length; i++)
+            width += frames[characterRange.location + i].size.width;
 
         if (width + rangeEllipsis.width > availableWidth)
             break;
@@ -480,6 +483,11 @@ var _CPTypesetterDecimalSeparator = function()
         prevRangeWidth = 0,
         measuringRange = CPMakeRange(glyphIndex, 0),
         currentAnchor = 0,
+        characterStart = glyphIndex,
+        characterEnd = glyphIndex,
+        previousLineHeight = 0,
+        previousLineBase = 0,
+        previousLineWidth = 0,
         currentFont,
         currentFontLineHeight,
         previousFont,
@@ -631,10 +639,28 @@ var _CPTypesetterDecimalSeparator = function()
 
         _lineBreakMode = isLastLineInContainer && containerLineBreakMode !== CPLineBreakByWordWrapping ? containerLineBreakMode : currentParagraphLineBreakMode;
 
-        // The line as it is before this character. It keeps this size if it breaks here.
-        var previousLineHeight = _lineHeight,
-            previousLineBase = _lineBase,
+        var currentCharCode = theString.charCodeAt(glyphIndex);
+
+        if (!lineRange.length || glyphIndex >= characterEnd)
+        {
+            // An attachment has a line fragment of its own, so nothing joins it.
+            characterStart = glyphIndex;
+            characterEnd = currentCharCode === CPAttachmentCharacter ? glyphIndex + 1 : [self _endOfCharacterAtIndex:glyphIndex];
+
+            // The line as it is before this character. It keeps this size if it breaks here.
+            previousLineHeight = _lineHeight;
+            previousLineBase = _lineBase;
             previousLineWidth = prevRangeWidth;
+        }
+
+        /*
+            2026-12-25: Problem: a line that broke at characters could end inside an emoji, or between a letter and
+            its separate accent. Both lines then showed broken characters. Cause: each index was compared with the
+            margin. Now only the last index of a character is. Until then the browser measures a part of an emoji,
+            which can be wider than the whole. In Core Text, CTTypesetterSuggestClusterBreak() also keeps such
+            characters whole.
+        */
+        var isEndOfCharacter = glyphIndex === characterEnd - 1;
 
         // Clean bounds logic to prevent NaN and layout calculation overhead
         var currentAscent = (ascent === undefined || isNaN(ascent)) ? 0.0 : ascent,
@@ -653,8 +679,7 @@ var _CPTypesetterDecimalSeparator = function()
         isStartOfPhysicalLine = NO;
 
         // Text past the end of a clipped line takes no room, so it is not measured. It can be very long.
-        var currentCharCode = theString.charCodeAt(glyphIndex),
-            clipsLine = _lineBreakMode === CPLineBreakByClipping,
+        var clipsLine = _lineBreakMode === CPLineBreakByClipping,
             truncatesLine = [self _truncatesLine],
             rangeWidth = clipsLine && _isLineTooLong ? prevRangeWidth : [theString.substr(measuringRange.location, measuringRange.length) sizeWithFont:currentFont inWidth:NULL].width + currentAnchor;
 
@@ -797,6 +822,10 @@ var _CPTypesetterDecimalSeparator = function()
                 break;
             }
             case 32: // ' '
+                // A space with a separate accent is one character, and the line does not break inside it.
+                if (!isEndOfCharacter)
+                    break;
+
                 wrapRange = CPMakeRangeCopy(lineRange);
                 wrapWidth = rangeWidth;
                 wrapRange._height = _lineHeight;
@@ -817,35 +846,37 @@ var _CPTypesetterDecimalSeparator = function()
 
         // A clipped line goes on to the end of its paragraph, but is no wider than the room up to the margin. The
         // character at the margin has the width that is left, and the characters after it have none.
-        if (clipsLine && lineOrigin.x + rangeWidth > rightMargin)
+        if (clipsLine && isEndOfCharacter && lineOrigin.x + rangeWidth > rightMargin)
         {
             rangeWidth = MAX(0.0, rightMargin - lineOrigin.x);
             _isLineTooLong = YES;
         }
 
         // A line with an ellipsis also goes on to the end of its paragraph. It is shortened when it is complete.
-        // The last character decides, because an emoji can be wider until all of its code units are measured.
-        if (truncatesLine)
+        if (truncatesLine && isEndOfCharacter)
         {
             if (!isNewline)
                 _isLineTooLong = lineOrigin.x + rangeWidth > rightMargin;
 
-            // Text without spaces is measured in parts that are no longer than a line, because it can be very
-            // long. A character of two code units stays in one part.
-            var nextCharCode = theString.charCodeAt(glyphIndex + 1);
-
-            if (rangeWidth - currentAnchor > containerSizeWidth && !(nextCharCode >= 0xDC00 && nextCharCode <= 0xDFFF))
+            // Text without spaces is measured in parts that are about as long as a line, because it can be very long.
+            if (rangeWidth - currentAnchor > containerSizeWidth)
             {
                 measuringRange = CPMakeRange(glyphIndex + 1, 0);
                 currentAnchor = rangeWidth;
             }
         }
 
-        advancements.push({width: rangeWidth - prevRangeWidth, height: ascent, descent: descent});
+        /*
+            2026-12-25: Problem: a press on an emoji could put the insertion point inside it. Cause: each index had
+            the width that the text gained when the browser measured it with this index. Now the first index of a
+            character has its whole width, and the others have none, like the null glyphs of AppKit.
+        */
+        advancements.push({width: 0.0, height: ascent, descent: descent});
+        advancements[characterStart - lineRange.location].width += rangeWidth - prevRangeWidth;
         prevRangeWidth = _lineWidth = rangeWidth;
 
         // Wrap lines against the tail indent (rightMargin) instead of container boundaries
-        if (!clipsLine && !truncatesLine && lineOrigin.x + rangeWidth > rightMargin)
+        if (isEndOfCharacter && !clipsLine && !truncatesLine && lineOrigin.x + rangeWidth > rightMargin)
         {
             // An attachment is placed in the same way in both wrapping modes, see above.
             var breaksAtCharacter = _lineBreakMode === CPLineBreakByCharWrapping && !isAttachment;
@@ -870,9 +901,9 @@ var _CPTypesetterDecimalSeparator = function()
                 outside the margin. Cause: the line broke after the first character that does not fit, not
                 before it. The first character on a line stays there, so that each line takes at least one.
             */
-            else if (!isNewline && !isAttachment && (breaksAtCharacter || !isTabStop) && (lineRange.length > 1 || _lineFragments.length))
+            else if (!isNewline && !isAttachment && (breaksAtCharacter || !isTabStop) && (characterStart > lineRange.location || _lineFragments.length))
             {
-                lineRange.length--;
+                lineRange.length = characterStart - lineRange.location;
                _lineWidth   = previousLineWidth;
                _lineHeight  = previousLineHeight;
                _lineBase    = previousLineBase;
