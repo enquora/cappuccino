@@ -545,6 +545,125 @@
     [self assertTrue:sawException message:"expected CPRangeException"];
 }
 
+/*
+    Asserts the range of the composed character sequence at each index of a string. The sequences are given by
+    their lengths, in order.
+*/
+- (void)assertSequenceLengths:(CPArray)lengths ofString:(CPString)aString named:(CPString)aName
+{
+    var location = 0;
+
+    for (var i = 0; i < lengths.length; i++)
+    {
+        var expected = CPStringFromRange(CPMakeRange(location, lengths[i]));
+
+        for (var j = 0; j < lengths[i]; j++)
+            [self assert:expected
+                  equals:CPStringFromRange([aString rangeOfComposedCharacterSequenceAtIndex:location + j])
+                 message:aName + ", index " + (location + j)];
+
+        location += lengths[i];
+    }
+
+    [self assert:[aString length] equals:location message:aName + ", length"];
+}
+
+- (void)testRangeOfComposedCharacterSequenceAtIndex
+{
+    [self assertSequenceLengths:[1, 1, 1] ofString:@"abc" named:@"letters"];
+    [self assertSequenceLengths:[1, 1, 1] ofString:@"a\u00E9b" named:@"a letter with its accent"];
+    [self assertSequenceLengths:[1, 2, 1] ofString:@"ae\u0301b" named:@"a letter and a separate accent"];
+    [self assertSequenceLengths:[1, 3, 1] ofString:@"ae\u0323\u0302b" named:@"a letter and two separate accents"];
+    [self assertSequenceLengths:[1, 1] ofString:@"\u6F22\u5B57" named:@"ideograms"];
+    [self assertSequenceLengths:[1, 2, 1] ofString:@"a\uD842\uDFB7b" named:@"an ideogram above U+FFFF"];
+
+    [self assertSequenceLengths:[1, 2, 1] ofString:@"a\uD83D\uDE00b" named:@"an emoji"];
+    [self assertSequenceLengths:[2, 2] ofString:@"\uD83D\uDE00\uD83D\uDE00" named:@"two emoji"];
+    [self assertSequenceLengths:[1, 4, 1] ofString:@"a\uD83D\uDC4D\uD83C\uDFFDb" named:@"an emoji with a skin tone"];
+    [self assertSequenceLengths:[1, 3, 1] ofString:@"a1\uFE0F\u20E3b" named:@"a keycap"];
+    [self assertSequenceLengths:[4, 4] ofString:@"\uD83C\uDDE9\uD83C\uDDEA\uD83C\uDDEB\uD83C\uDDF7" named:@"two flags"];
+    [self assertSequenceLengths:[1, 8, 1]
+                       ofString:@"a\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67b"
+                          named:@"a family of three emoji"];
+}
+
+- (void)testLineEndsAreComposedCharacterSequencesOfTheirOwn
+{
+    [self assertSequenceLengths:[1, 1, 1] ofString:@"a\nb" named:@"a line feed"];
+    [self assertSequenceLengths:[1, 1, 1, 1] ofString:@"a\r\nb" named:@"a carriage return and a line feed"];
+    [self assertSequenceLengths:[2, 1, 2] ofString:@"\uD83D\uDE00\n\uD83D\uDE00" named:@"a line feed between emoji"];
+}
+
+- (void)testRangeOfComposedCharacterSequencesForRange
+{
+    // The accent is at index 2, and the emoji takes up 4 and 5.
+    var string = @"ae\u0301b\uD83D\uDE00",
+        rangeFor = function(aLocation, aLength)
+        {
+            return CPStringFromRange([string rangeOfComposedCharacterSequencesForRange:CPMakeRange(aLocation, aLength)]);
+        };
+
+    [self assert:@"{0, 1}" equals:rangeFor(0, 1) message:@"a whole letter"];
+    [self assert:@"{0, 3}" equals:rangeFor(0, 2) message:@"the end is inside a sequence"];
+    [self assert:@"{1, 3}" equals:rangeFor(2, 2) message:@"the beginning is inside a sequence"];
+    [self assert:@"{1, 5}" equals:rangeFor(2, 3) message:@"both ends are inside a sequence"];
+    [self assert:@"{4, 2}" equals:rangeFor(5, 1) message:@"the second half of an emoji"];
+    [self assert:@"{0, 6}" equals:rangeFor(0, 6) message:@"the whole string"];
+
+    [self assert:@"{1, 2}" equals:rangeFor(2, 0) message:@"an empty range inside a sequence"];
+    [self assert:@"{3, 1}" equals:rangeFor(3, 0) message:@"an empty range before a letter"];
+    [self assert:@"{6, 0}" equals:rangeFor(6, 0) message:@"an empty range at the end"];
+
+    [self assert:@"{0, 0}"
+          equals:CPStringFromRange([@"" rangeOfComposedCharacterSequencesForRange:CPMakeRange(0, 0)])
+         message:@"an empty string"];
+}
+
+- (void)testComposedCharacterSequencesOutsideTheStringRaise
+{
+    var string = @"e\u0301";
+
+    var nameOfExceptionIn = function(aFunction)
+        {
+            try
+            {
+                aFunction();
+            }
+            catch (anException)
+            {
+                return [anException name];
+            }
+
+            return nil;
+        };
+
+    [self assert:CPRangeException equals:nameOfExceptionIn(function() { [string rangeOfComposedCharacterSequenceAtIndex:2]; })];
+    [self assert:CPRangeException equals:nameOfExceptionIn(function() { [string rangeOfComposedCharacterSequenceAtIndex:-1]; })];
+    [self assert:CPRangeException equals:nameOfExceptionIn(function() { [@"" rangeOfComposedCharacterSequenceAtIndex:0]; })];
+    [self assert:CPRangeException equals:nameOfExceptionIn(function() { [string rangeOfComposedCharacterSequencesForRange:CPMakeRange(1, 2)]; })];
+}
+
+/*
+    A browser without Intl.Segmenter still keeps the two halves of an emoji together.
+*/
+- (void)testComposedCharacterSequencesWithoutTheSegmenterOfTheBrowser
+{
+    var segmenter = Intl.Segmenter;
+
+    Intl.Segmenter = undefined;
+
+    try
+    {
+        [self assertSequenceLengths:[1, 2, 1] ofString:@"a\uD83D\uDE00b" named:@"an emoji"];
+        [self assertSequenceLengths:[2, 2] ofString:@"\uD83D\uDE00\uD83D\uDE00" named:@"two emoji"];
+        [self assertSequenceLengths:[1, 1] ofString:@"\u6F22\u5B57" named:@"ideograms"];
+    }
+    finally
+    {
+        Intl.Segmenter = segmenter;
+    }
+}
+
 - (void)testStringByTrimmingCharactersInSet
 {
     var startOneString = @".This is a test startOne",

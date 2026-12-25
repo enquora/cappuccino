@@ -76,7 +76,24 @@ var CPStringUIDs = new CFMutableDictionary(),
       '(', ')', '[', ']', '{', '}', '\\'
     ],
     CPStringRegexEscapeExpression = new RegExp("(\\" + CPStringRegexSpecialCharacters.join("|\\") + ")", 'g'),
-    CPStringRegexTrimWhitespace = new RegExp("(^\\s+|\\s+$)", 'g');
+    CPStringRegexTrimWhitespace = new RegExp("(^\\s+|\\s+$)", 'g'),
+
+    CPStringSharedSegmenter = nil,
+
+    /*
+        Returns the object with which the browser divides a string into characters as a reader sees them, or
+        nil if the browser has none. Firefox has it since version 125, Chrome since 87, and Safari since 14.1.
+    */
+    CPStringSegmenter = function()
+    {
+        if (typeof Intl === "undefined" || !Intl.Segmenter)
+            return nil;
+
+        if (!CPStringSharedSegmenter)
+            CPStringSharedSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+        return CPStringSharedSegmenter;
+    };
 
 /*!
     @class CPString
@@ -414,6 +431,71 @@ var CPStringUIDs = new CFMutableDictionary(),
         return CPMakeRange(CPNotFound, 0);
 
     return CPMakeRange(location + (aRange ? aRange.location : 0), aString.length);
+}
+
+// Finding composed character sequences
+
+/*!
+    Returns the range of the composed character sequence at an index. This is a character as a reader sees it,
+    which can take up more than one place in a string. Most emoji do, and so does a letter that is followed by a
+    separate accent. To keep such a character whole, do not divide a string inside this range.
+
+    A carriage return and a line feed are two sequences, also when one follows the other.
+    @param anIndex an index in the receiver. Raises a \c CPRangeException if it is not less than the length.
+    @return the range, which begins at \c anIndex or before it
+*/
+- (CPRange)rangeOfComposedCharacterSequenceAtIndex:(CPUInteger)anIndex
+{
+    if (anIndex < 0 || anIndex >= self.length)
+        [CPException raise:CPRangeException reason:"index out of bounds"];
+
+    var code = self.charCodeAt(anIndex);
+
+    /*
+        The marks that join the character before them begin at U+0300. Most text is decided here, without the
+        browser. The browser counts a carriage return and a line feed as one character. Foundation does not, see
+        CFStringGetRangeOfCharacterClusterAtIndex() in Apple's CFString.c.
+    */
+    if (code === 10 || code === 13 || (code < 0x300 && !(self.charCodeAt(anIndex + 1) >= 0x300)))
+        return CPMakeRange(anIndex, 1);
+
+    var segmenter = CPStringSegmenter();
+
+    if (segmenter)
+    {
+        var segment = segmenter.segment(self).containing(anIndex);
+
+        return CPMakeRange(segment.index, segment.segment.length);
+    }
+
+    // Without the browser's help, only the two halves of a character above U+FFFF are kept together.
+    var isSecondHalf = anIndex > 0 && self.codePointAt(anIndex - 1) > 0xFFFF,
+        location = isSecondHalf ? anIndex - 1 : anIndex;
+
+    return CPMakeRange(location, self.codePointAt(location) > 0xFFFF ? 2 : 1);
+}
+
+/*!
+    Returns a range extended at both ends, so that it holds only whole composed character sequences. An empty
+    range is extended to the sequence at its location, and stays empty at the end of the receiver.
+    @param aRange a range in the receiver. Raises a \c CPRangeException if it goes past the end.
+    @return the extended range
+*/
+- (CPRange)rangeOfComposedCharacterSequencesForRange:(CPRange)aRange
+{
+    var length = self.length,
+        end = CPMaxRange(aRange);
+
+    if (aRange.location < 0 || end > length)
+        [CPException raise:CPRangeException reason:"aRange out of bounds"];
+
+    if (aRange.location === length)
+        return CPMakeRange(length, 0);
+
+    var firstRange = [self rangeOfComposedCharacterSequenceAtIndex:aRange.location],
+        lastRange = aRange.length > 1 ? [self rangeOfComposedCharacterSequenceAtIndex:end - 1] : firstRange;
+
+    return CPUnionRange(firstRange, lastRange);
 }
 
 //Replacing Substrings
