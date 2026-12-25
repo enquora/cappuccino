@@ -268,7 +268,6 @@ function _CPViewResolvedColorsAreSame(aColor, anotherColor)
 
     // Zoom Support
     BOOL                _isScaled;
-    CGSize              _hierarchyScaleSize;
     CGSize              _scaleSize;
 
     // Drawing high DPI
@@ -471,7 +470,6 @@ function _CPViewResolvedColorsAreSame(aColor, anotherColor)
         _isHiddenOrHasHiddenAncestor = NO;
         _hitTests = YES;
 
-        _hierarchyScaleSize = CGSizeMake(1.0 , 1.0);
         _scaleSize = CGSizeMake(1.0, 1.0);
         _isScaled = NO;
 
@@ -752,8 +750,6 @@ function _CPViewResolvedColorsAreSame(aColor, anotherColor)
 
     if (!(nextResponder && [nextResponder respondsToSelector:@selector(isViewLoaded)] && [nextResponder isViewLoaded] && [nextResponder view] === aSubview))
         [aSubview setNextResponder:self];
-
-    [aSubview _scaleSizeUnitSquareToSize:[self _hierarchyScaleSize]];
 
     [aSubview viewDidMoveToSuperview];
 
@@ -1603,15 +1599,13 @@ function _CPViewResolvedColorsAreSame(aColor, anotherColor)
     else
         newScaleSize = CGSizeMake(1.0, 1.0);
 
-    // Only update and propagate if the scale factor has actually changed
+    // Only update if the scale factor has actually changed
     if (!CGSizeEqualToSize(_scaleSize, newScaleSize))
     {
         [self willChangeValueForKey:@"scaleSize"];
         _scaleSize = newScaleSize;
         _isScaled = (_scaleSize.width !== 1.0 || _scaleSize.height !== 1.0);
         [self didChangeValueForKey:@"scaleSize"];
-
-        [self _scaleSizeUnitSquareToSize:CGSizeMake(1.0, 1.0)];
     }
 
     if (_layer)
@@ -2043,51 +2037,28 @@ function _CPViewResolvedColorsAreSame(aColor, anotherColor)
 }
 
 /*!
-    Tests whether a point is contained within this view, or one of its subviews.
-    @param aPoint the point to test
-    @return returns the containing view, or nil if the point is not contained
+    Returns the farthest descendant of the receiver that contains a point, or the receiver itself. Views
+    that are hidden or do not respond to hit tests are left out, with their subviews.
+
+    2026-12-25: Problem: in a view that was both scaled and scrolled, a press reached the wrong subview.
+    Cause: the hit test did not convert the point for the subviews. It passed on a point in the units of
+    the window, compared it with frames that it scaled itself, and scaled the bounds origin by the scale
+    of the superview alone. Overrides that expect a point in the coordinate system of the superview, as in
+    CPSplitView, also failed in any scaled view.
+    @param aPoint the point to test, in the coordinate system of the receiver's superview
+    @return the view, or \c nil if the point is outside the receiver
 */
 - (CPView)hitTest:(CGPoint)aPoint
 {
-    if (_isHidden || !_hitTests)
-        return nil;
-
-    var frame = _frame,
-        sizeScale = [self _hierarchyScaleSize];
-
-    if (_isScaled)
-        frame = CGRectApplyAffineTransform(_frame, CGAffineTransformMakeScale([_superview _hierarchyScaleSize].width, [_superview _hierarchyScaleSize].height));
-    else
-        frame = CGRectApplyAffineTransform(_frame, CGAffineTransformMakeScale(sizeScale.width, sizeScale.height));
-
-    if (!CGRectContainsPoint(frame, aPoint))
+    if (_isHidden || !_hitTests || !CGRectContainsPoint(_frame, aPoint))
         return nil;
 
     var view = nil,
         i = _subviews.length,
-        adjustedPoint = CGPointMake(aPoint.x - CGRectGetMinX(frame), aPoint.y - CGRectGetMinY(frame));
-
-    if (_inverseBoundsTransform)
-    {
-        var affineTransform = CGAffineTransformMakeCopy(_inverseBoundsTransform);
-
-        if (_isScaled)
-        {
-            affineTransform.tx *= [_superview _hierarchyScaleSize].width;
-            affineTransform.ty *= [_superview _hierarchyScaleSize].height;
-        }
-        else
-        {
-            affineTransform.tx *= sizeScale.width;
-            affineTransform.ty *= sizeScale.height;
-        }
-
-        adjustedPoint = CGPointApplyAffineTransform(adjustedPoint, affineTransform);
-    }
-
+        point = [self convertPoint:aPoint fromView:_superview];
 
     while (i--)
-        if (view = [_subviews[i] hitTest:adjustedPoint])
+        if (view = [_subviews[i] hitTest:point])
             return view;
 
     return self;
@@ -2909,41 +2880,10 @@ setBoundsOrigin:
     [self didChangeValueForKey:@"scaleSize"];
     _isScaled = YES;
 
-    _hierarchyScaleSize = CGSizeMakeCopy([self _hierarchyScaleSize]);
-    _hierarchyScaleSize.height *= aSize.height;
-    _hierarchyScaleSize.width *= aSize.width;
-
     var scaleAffine = CGAffineTransformMakeScale(1.0 / _scaleSize.width, 1.0 / _scaleSize.height),
         newBounds = CGRectApplyAffineTransform(CGRectMakeCopy(bounds), scaleAffine);
 
     [self setBounds:newBounds];
-
-    [_subviews makeObjectsPerformSelector:@selector(_scaleSizeUnitSquareToSize:) withObject:aSize];
-}
-
-/*!
-    @ignore
-    Set the _hierarchyScaleSize and call all of the subviews to set their _hierarchyScaleSize
-*/
-- (void)_scaleSizeUnitSquareToSize:(CGSize)aSize
-{
-    _hierarchyScaleSize = _superview ? CGSizeMakeCopy([_superview _hierarchyScaleSize]) : CGSizeMake(1.0, 1.0);
-
-    if (_isScaled)
-    {
-         _hierarchyScaleSize.width *= _scaleSize.width;
-         _hierarchyScaleSize.height *= _scaleSize.height;
-    }
-
-    [_subviews makeObjectsPerformSelector:@selector(_scaleSizeUnitSquareToSize:) withObject:aSize];
-}
-
-/*!
-    Return the _hierarchyScaleSize, this is a CGSize with the real zoom of the view (depending with his parents)
-*/
-- (CGSize)_hierarchyScaleSize
-{
-    return _hierarchyScaleSize || CGSizeMake(1.0, 1.0);
 }
 
 /*!
@@ -4540,7 +4480,6 @@ var CPViewAutoresizingMaskKey       = @"CPViewAutoresizingMask",
     CPViewPreviousKeyViewKey        = @"CPViewPreviousKeyViewKey",
     CPReuseIdentifierKey            = @"CPReuseIdentifierKey",
     CPViewScaleKey                  = @"CPViewScaleKey",
-    CPViewSizeScaleKey              = @"CPViewSizeScaleKey",
     CPViewIsScaledKey               = @"CPViewIsScaledKey",
     CPViewAppearanceKey             = @"CPViewAppearanceKey",
     CPViewTrackingAreasKey          = @"CPViewTrackingAreasKey",
@@ -4570,7 +4509,6 @@ var CPViewAutoresizingMaskKey       = @"CPViewAutoresizingMask",
     _frame = [aCoder decodeRectForKey:CPViewFrameKey];
     _bounds = [aCoder decodeRectForKey:CPViewBoundsKey];
     _scaleSize = [aCoder containsValueForKey:CPViewScaleKey] ? [aCoder decodeSizeForKey:CPViewScaleKey] : CGSizeMake(1.0, 1.0);
-    _hierarchyScaleSize = [aCoder containsValueForKey:CPViewSizeScaleKey] ? [aCoder decodeSizeForKey:CPViewSizeScaleKey] : CGSizeMake(1.0, 1.0);
     _isScaled = [aCoder containsValueForKey:CPViewIsScaledKey] ? [aCoder decodeBoolForKey:CPViewIsScaledKey] : NO;
     _subviews = @[];
 
@@ -4763,7 +4701,6 @@ var CPViewAutoresizingMaskKey       = @"CPViewAutoresizingMask",
         [aCoder encodeBool:_wantsLayer forKey:CPViewWantsLayerKey];
 
     [aCoder encodeSize:[self scaleSize] forKey:CPViewScaleKey];
-    [aCoder encodeSize:[self _hierarchyScaleSize] forKey:CPViewSizeScaleKey];
     [aCoder encodeBool:_isScaled forKey:CPViewIsScaledKey];
     [aCoder encodeObject:_appearance forKey:CPViewAppearanceKey];
     /*
@@ -4793,6 +4730,18 @@ var _CPViewFullScreenModeStateMake = function(aView)
     return { autoresizingMask:aView._autoresizingMask, frame:CGRectMakeCopy(aView._frame), index:(superview ? [superview._subviews indexOfObjectIdenticalTo:aView] : 0), superview:superview };
 };
 
+/*
+    Returns the transform that converts from the coordinate system of fromView to that of toView. If one of
+    them is nil, it stands for the window.
+
+    A point of a view goes to its superview in three steps: the bounds origin is subtracted, the result is
+    scaled, and the frame origin is added. The way back takes the opposite steps in the opposite order.
+
+    2026-12-25: Problem: in zoomed text that was scrolled, a press reached a line further up. Cause: the
+    bounds origin was applied on the wrong side of the scale. On the way to the window, the scale was
+    applied before the bounds origin and once more with it. On the way back, the bounds origin was divided
+    by the scale, although it is already in the coordinate system of the view.
+*/
 var _CPViewGetTransform = function(/*CPView*/ fromView, /*CPView */ toView)
 {
     var transform = CGAffineTransformMakeIdentity(),
@@ -4811,27 +4760,14 @@ var _CPViewGetTransform = function(/*CPView*/ fromView, /*CPView */ toView)
         {
             var frame = view._frame;
 
+            if (view._boundsTransform)
+                CGAffineTransformConcatTo(transform, view._boundsTransform, transform);
+
             if (view._isScaled)
-            {
-                var affineZoom = CGAffineTransformMakeScale(view._scaleSize.width, view._scaleSize.height);
-                CGAffineTransformConcatTo(transform, affineZoom, transform);
-            }
+                CGAffineTransformConcatTo(transform, CGAffineTransformMakeScale(view._scaleSize.width, view._scaleSize.height), transform);
 
             transform.tx += CGRectGetMinX(frame);
             transform.ty += CGRectGetMinY(frame);
-
-            if (view._boundsTransform)
-            {
-                var inverseBoundsTransform = CGAffineTransformMakeCopy(view._boundsTransform);
-
-                if (view._isScaled)
-                {
-                    var affineZoom = CGAffineTransformMakeScale(view._scaleSize.width, view._scaleSize.height);
-                    CGAffineTransformConcatTo(inverseBoundsTransform, affineZoom, inverseBoundsTransform);
-                }
-
-                CGAffineTransformConcatTo(transform, inverseBoundsTransform, transform);
-            }
 
             view = view._superview;
         }
@@ -4857,7 +4793,18 @@ var _CPViewGetTransform = function(/*CPView*/ fromView, /*CPView */ toView)
 
     while (view && view != fromView)
     {
-        var frame = CGRectMakeCopy(view._frame);
+        var frame = view._frame;
+
+        /*
+            The views are passed from the inside out, so each one comes before those already passed. Its bounds
+            origin is therefore multiplied by their scale, and its frame origin by its own scale as well. The
+            sign of the translation is changed at the end.
+        */
+        if (view._inverseBoundsTransform)
+        {
+            transform2.tx -= view._inverseBoundsTransform.tx * transform2.a;
+            transform2.ty -= view._inverseBoundsTransform.ty * transform2.d;
+        }
 
         // FIXME : For now we don't care about rotate transform and so on
         if (view._isScaled)
@@ -4868,15 +4815,6 @@ var _CPViewGetTransform = function(/*CPView*/ fromView, /*CPView */ toView)
 
         transform2.tx += CGRectGetMinX(frame) * transform2.a;
         transform2.ty += CGRectGetMinY(frame) * transform2.d;
-
-        if (view._boundsTransform)
-        {
-            var inverseBoundsTransform = CGAffineTransformMakeIdentity();
-            inverseBoundsTransform.tx -= view._inverseBoundsTransform.tx * transform2.a;
-            inverseBoundsTransform.ty -= view._inverseBoundsTransform.ty * transform2.d;
-
-            CGAffineTransformConcatTo(transform2, inverseBoundsTransform, transform2);
-        }
 
         view = view._superview;
     }

@@ -69,6 +69,27 @@
     [self assert:CGRectGetWidth([[scrollView contentView] frame]) equals:CGRectGetWidth([[scrollView contentView] bounds])];
 }
 
+/*
+    The clip view shows the part of the document view that its bounds describe. Scrolling to a rectangle
+    below that part puts the lower edge of the rectangle at the lower edge of the clip view.
+*/
+- (void)testTheVisiblePartOfAMagnifiedAndScrolledDocument
+{
+    var scrollView = [[CPScrollView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 200.0)],
+        documentView = [[CPView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 600.0)],
+        clipView = [scrollView contentView];
+
+    [scrollView setDocumentView:documentView];
+    [scrollView setMagnification:2.0];
+    [clipView scrollToPoint:CGPointMake(0.0, 250.0)];
+
+    [self assert:250.0 equals:CGRectGetMinY([clipView bounds])];
+    [self assertRect:[clipView bounds] equals:[scrollView documentVisibleRect] message:@"documentVisibleRect"];
+
+    [documentView scrollRectToVisible:CGRectMake(0.0, 400.0, CGRectGetWidth([clipView bounds]), 10.0)];
+    [self assert:410.0 equals:CGRectGetMaxY([clipView bounds])];
+}
+
 - (void)testMagnificationArchiving
 {
     var scrollView = [[CPScrollView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 200.0)];

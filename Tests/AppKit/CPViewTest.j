@@ -288,6 +288,99 @@ var updateTrackingAreasCalls,
     [self assertTrue:CGPointEqualToPoint(CGPointMake(4, 6), [subView0 convertPoint:CGPointMake(7, 11) fromView:tView0])]
 }
 
+// MARK: - Scaled and scrolled views
+
+/*
+    Returns a view at (100, 50) in the content view. It shows its contents at twice their size, and is
+    scrolled to (10, 40). So the point (20, 60) in it is at (120, 90) in the content view:
+    (20 - 10) * 2 + 100 and (60 - 40) * 2 + 50.
+*/
+- (CPView)scaledAndScrolledView
+{
+    var aView = [[CPView alloc] initWithFrame:CGRectMake(100.0, 50.0, 300.0, 200.0)];
+
+    [aView setBoundsSize:CGSizeMake(150.0, 100.0)];
+    [aView setBoundsOrigin:CGPointMake(10.0, 40.0)];
+    [[window contentView] addSubview:aView];
+
+    return aView;
+}
+
+- (void)testAScaledAndScrolledViewConvertsToItsSuperview
+{
+    var contentView = [window contentView],
+        aView = [self scaledAndScrolledView];
+
+    [self assert:@"{120, 90}" equals:CPStringFromPoint([aView convertPoint:CGPointMake(20.0, 60.0) toView:contentView])];
+    [self assert:@"{120, 90}" equals:CPStringFromPoint([contentView convertPoint:CGPointMake(20.0, 60.0) fromView:aView])];
+    [self assert:@"{20, 40}" equals:CPStringFromSize([aView convertSize:CGSizeMake(10.0, 20.0) toView:contentView])];
+    [self assert:@"{{120, 90}, {20, 40}}" equals:CPStringFromRect([aView convertRect:CGRectMake(20.0, 60.0, 10.0, 20.0) toView:contentView])];
+}
+
+- (void)testAScaledAndScrolledViewConvertsFromItsSuperview
+{
+    var contentView = [window contentView],
+        aView = [self scaledAndScrolledView];
+
+    [self assert:@"{20, 60}" equals:CPStringFromPoint([aView convertPoint:CGPointMake(120.0, 90.0) fromView:contentView])];
+    [self assert:@"{20, 60}" equals:CPStringFromPoint([contentView convertPoint:CGPointMake(120.0, 90.0) toView:aView])];
+    [self assert:@"{10, 20}" equals:CPStringFromSize([aView convertSize:CGSizeMake(20.0, 40.0) fromView:contentView])];
+    [self assert:@"{{20, 60}, {10, 20}}" equals:CPStringFromRect([aView convertRect:CGRectMake(120.0, 90.0, 20.0, 40.0) fromView:contentView])];
+}
+
+/*
+    The inner view shows its contents at half their size, and is scrolled to (4, 8). So the point (14, 28)
+    in it is at (25, 70) in the outer view, and at (130, 110) in the content view.
+*/
+- (void)testAScaledAndScrolledViewInsideAnotherConvertsBothWays
+{
+    var contentView = [window contentView],
+        outerView = [self scaledAndScrolledView],
+        innerView = [[CPView alloc] initWithFrame:CGRectMake(20.0, 60.0, 50.0, 30.0)];
+
+    [innerView setBoundsSize:CGSizeMake(100.0, 60.0)];
+    [innerView setBoundsOrigin:CGPointMake(4.0, 8.0)];
+    [outerView addSubview:innerView];
+
+    [self assert:@"{25, 70}" equals:CPStringFromPoint([innerView convertPoint:CGPointMake(14.0, 28.0) toView:outerView])];
+    [self assert:@"{130, 110}" equals:CPStringFromPoint([innerView convertPoint:CGPointMake(14.0, 28.0) toView:contentView])];
+    [self assert:@"{14, 28}" equals:CPStringFromPoint([innerView convertPoint:CGPointMake(130.0, 110.0) fromView:contentView])];
+}
+
+/*
+    The left edge of the subview is at 120 in the content view.
+*/
+- (void)testTheHitTestFindsASubviewOfAScaledAndScrolledView
+{
+    var aView = [self scaledAndScrolledView],
+        subview = [[CPView alloc] initWithFrame:CGRectMake(20.0, 60.0, 50.0, 30.0)];
+
+    [aView addSubview:subview];
+
+    [self assert:subview same:[aView hitTest:CGPointMake(121.0, 91.0)]];
+    [self assert:subview same:[aView hitTest:CGPointMake(219.0, 149.0)]];
+    [self assert:aView same:[aView hitTest:CGPointMake(119.0, 91.0)]];
+    [self assert:aView same:[aView hitTest:CGPointMake(221.0, 149.0)]];
+}
+
+/*
+    The point of a hit test is in the coordinate system of the superview. (130, 100) in the content view
+    is (25, 65) in the scaled view, and so (5, 5) in the view inside it.
+*/
+- (void)testTheHitTestSendsThePointInTheCoordinateSystemOfTheSuperview
+{
+    var aView = [self scaledAndScrolledView],
+        middleView = [[_CPViewTestHitTestView alloc] initWithFrame:CGRectMake(20.0, 60.0, 50.0, 30.0)],
+        innerView = [[_CPViewTestHitTestView alloc] initWithFrame:CGRectMake(0.0, 0.0, 10.0, 10.0)];
+
+    [aView addSubview:middleView];
+    [middleView addSubview:innerView];
+
+    [self assert:innerView same:[aView hitTest:CGPointMake(130.0, 100.0)]];
+    [self assert:@"{25, 65}" equals:CPStringFromPoint([middleView hitPoint])];
+    [self assert:@"{5, 5}" equals:CPStringFromPoint([innerView hitPoint])];
+}
+
 + (CPArray)createResponderView:(/*@ref */CPView)viewOut siblingView:(/*@ref */CPView)siblingViewOut inWindow:(/*@ref */CPWindow)windowOut
 {
     var aView = [CPResponderView new],
@@ -1743,6 +1836,23 @@ var updateTrackingAreasCalls,
 {
     applyCount++;
     [super _applyBackgroundColor];
+}
+
+@end
+
+/*
+    Keeps the point of the last hit test.
+*/
+@implementation _CPViewTestHitTestView : CPView
+{
+    CGPoint hitPoint @accessors;
+}
+
+- (CPView)hitTest:(CGPoint)aPoint
+{
+    hitPoint = aPoint;
+
+    return [super hitTest:aPoint];
 }
 
 @end
