@@ -219,17 +219,13 @@ var _CPTypesetterDecimalSeparator = function()
 */
 - (BOOL)_flushRange:(CPRange)lineRange
          lineOrigin:(CGPoint)lineOrigin
-   currentContainer:(CPTextContainer)aContainer
        advancements:(CPArray)advancements
           lineCount:(unsigned)lineCount
         wordWrapped:(BOOL)wordWrapped
         rightMargin:(float)rightMargin
 {
-    // Line positions are computed inside the line fragment padding. The padding is added here, where
-    // the line fragment rectangle is stored, and alignment uses the width inside the padding.
-    var padding = [aContainer lineFragmentPadding],
-        myX = 0,
-        rect = CGRectMake(lineOrigin.x + padding, lineOrigin.y, _lineWidth, _lineHeight);
+    var myX = 0,
+        textWidth = _lineWidth;
 
     // As in Cocoa, text is aligned between the indents, and whitespace at the end of the line hangs
     // outside the alignment: it does not count in the line's visible width.
@@ -253,8 +249,6 @@ var _CPTypesetterDecimalSeparator = function()
 
     var fragment = [_layoutManager._lineFragments lastObject];
     fragment._isClipped = _isLineTooLong && _lineBreakMode === CPLineBreakByClipping;
-
-    [_layoutManager setLineFragmentRect:rect forGlyphRange:lineRange usedRect:rect];
 
     switch ([_currentParagraph alignment])
     {
@@ -301,20 +295,51 @@ var _CPTypesetterDecimalSeparator = function()
                         advancements[spaceIndexes[i]].width += extraWidth;
 
                     [fragment _setWordSpacing:extraWidth fromIndex:lineRange.location + justifiedStart];
+                    textWidth += extraWidth * spaceCount;
                 }
             }
             break;
     }
 
-    [_layoutManager setLocation:CGPointMake(myX, _lineBase) forStartOfGlyphRange:lineRange];
+    [self _placeTextInGlyphRange:lineRange from:lineOrigin.x + myX width:textWidth top:lineOrigin.y];
     [_layoutManager _setAdvancements:advancements forGlyphRange:lineRange];
 
-    [self _truncateLineFragment:fragment atRightMargin:rightMargin];
+    [self _truncateLineFragment:fragment leftMargin:lineOrigin.x rightMargin:rightMargin];
 
     if (!lineCount)  // do not rescue on first line
         return NO;
 
     return ([_layoutManager _rescuingInvalidFragmentsWasPossibleForGlyphRange:lineRange]);
+}
+
+/* @ignore
+    Stores the rectangles of a line and the location of its text.
+
+    The rectangle of the line is as wide as the text container. The used rectangle is the part of it that
+    holds the text, with the line fragment padding at both ends.
+
+    2026-12-25: Problem: applications got a wrong place for centered and right-aligned text. In a text view that
+    was scrolled sideways, such text could stay invisible. Cause: both rectangles began at the indent and were
+    as wide as the text, wherever the alignment had moved it. The padding does not change the rectangle of the
+    line, and the space beside aligned text is in this rectangle, but not in the used one, see "Line Fragment
+    Generation" in Apple's Text Layout Programming Guide.
+    @param aStart where the text begins. Like every position on a line in this class, it does not include the
+    padding.
+    @param aWidth the width of the text
+    @param aTop the upper edge of the line
+*/
+- (void)_placeTextInGlyphRange:(CPRange)aGlyphRange from:(float)aStart width:(float)aWidth top:(float)aTop
+{
+    var padding = [_currentTextContainer lineFragmentPadding],
+        lineWidth = [_currentTextContainer _layoutSize].width,
+        // Text can be wider than its line, but the used rectangle is a part of the line.
+        usedStart = MIN(MAX(0.0, aStart), lineWidth),
+        usedEnd = MIN(MAX(usedStart, aStart + aWidth + 2.0 * padding), lineWidth);
+
+    [_layoutManager setLineFragmentRect:CGRectMake(0.0, aTop, lineWidth, _lineHeight)
+                          forGlyphRange:aGlyphRange
+                               usedRect:CGRectMake(usedStart, aTop, usedEnd - usedStart, _lineHeight)];
+    [_layoutManager setLocation:CGPointMake(padding + aStart, _lineBase) forStartOfGlyphRange:aGlyphRange];
 }
 
 /* @ignore
@@ -334,14 +359,14 @@ var _CPTypesetterDecimalSeparator = function()
     If there is no room for the whole ellipsis, it is cut off at the margin.
     @param aFragment the line fragment of the current line
 */
-- (void)_truncateLineFragment:(_CPLineFragment)aFragment atRightMargin:(float)rightMargin
+- (void)_truncateLineFragment:(_CPLineFragment)aFragment leftMargin:(float)leftMargin rightMargin:(float)rightMargin
 {
     if (!_isLineTooLong || ![self _truncatesLine])
         return;
 
     var lineStart = aFragment._range.location,
         lineEnd = CPMaxRange(aFragment._range),
-        availableWidth = MAX(0.0, rightMargin + [_currentTextContainer lineFragmentPadding] - CGRectGetMinX(aFragment._fragmentRect)),
+        availableWidth = MAX(0.0, rightMargin - leftMargin),
         theString = [_textStorage string],
         lastCharCode = theString.charCodeAt(lineEnd - 1),
         frames = [aFragment glyphFrames];
@@ -404,7 +429,11 @@ var _CPTypesetterDecimalSeparator = function()
     }
 
     [aFragment _replaceGlyphsInRange:missingRange withEllipsis:ellipsis.run width:ellipsisWidth];
-    [aFragment _setGlyphOffset:glyphOffset];
+    [self _placeTextInGlyphRange:aFragment._range
+                            from:leftMargin + glyphOffset
+                           width:keptWidth + ellipsisWidth
+                             top:CGRectGetMinY(aFragment._fragmentRect)];
+    [aFragment _placeGlyphs];
     aFragment._isClipped = ellipsisWidth < ellipsis.width;
 }
 
@@ -486,14 +515,8 @@ var _CPTypesetterDecimalSeparator = function()
     var isFirstLineOfParagraph = YES,
         rightMargin = containerSizeWidth;
 
-    if (glyphIndex > 0)
-    {
-        // Stored line fragment rectangles include the padding, which the layout below does not.
-        lineOrigin = CGPointCreateCopy([_layoutManager lineFragmentRectForGlyphAtIndex:glyphIndex effectiveRange:nil].origin);
-        lineOrigin.x -= lineFragmentPadding;
-    }
-    else
-        lineOrigin = CGPointMake(0, 0);
+    // The indent of the paragraph is added below, with the attributes of the first character.
+    lineOrigin = CGPointMake(0, glyphIndex > 0 ? CGRectGetMinY([_layoutManager lineFragmentRectForGlyphAtIndex:glyphIndex effectiveRange:nil]) : 0);
 
     [_layoutManager _removeInvalidLineFragments];
 
@@ -890,7 +913,7 @@ var _CPTypesetterDecimalSeparator = function()
 
         if (isNewline)
         {
-            if ([self _flushRange:lineRange lineOrigin:lineOrigin currentContainer:_currentTextContainer advancements:advancements lineCount:numLines wordWrapped:isWordWrapped rightMargin:rightMargin])
+            if ([self _flushRange:lineRange lineOrigin:lineOrigin advancements:advancements lineCount:numLines wordWrapped:isWordWrapped rightMargin:rightMargin])
                 return;
 
             if (currentParagraphMinimumLineHeight && currentParagraphMinimumLineHeight > _lineHeight)
@@ -967,11 +990,14 @@ var _CPTypesetterDecimalSeparator = function()
 
     // Flush remaining characters
     if (lineRange.length)
-        [self _flushRange:lineRange lineOrigin:lineOrigin currentContainer:_currentTextContainer advancements:advancements lineCount:numLines wordWrapped:NO rightMargin:rightMargin];
+        [self _flushRange:lineRange lineOrigin:lineOrigin advancements:advancements lineCount:numLines wordWrapped:NO rightMargin:rightMargin];
 
-    // The empty line after the text starts inside the padding, and at least 1 point in, so the insertion point stays visible.
-    var rect = CGRectMake(MAX(1.0, lineFragmentPadding), lineOrigin.y - descent, containerSizeWidth, currentFontLineHeight);
-    [_layoutManager setExtraLineFragmentRect:rect usedRect:rect textContainer:_currentTextContainer];
+    // The empty line after the text holds no glyphs, so it uses only the padding.
+    var rect = CGRectMake(0.0, lineOrigin.y - descent, containerSize.width, currentFontLineHeight),
+        usedRect = CGRectCreateCopy(rect);
+
+    usedRect.size.width = MIN(2.0 * lineFragmentPadding, containerSize.width);
+    [_layoutManager setExtraLineFragmentRect:rect usedRect:usedRect textContainer:_currentTextContainer];
 }
 
 @end

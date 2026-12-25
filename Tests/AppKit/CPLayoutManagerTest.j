@@ -570,8 +570,9 @@ var CPLayoutManagerTestDrawnLines = [];
 }
 
 /*
-    The lines are centered in the 250 points between the indent and the margin. The first is 30 points wide, and
-    the second 20. The baseline is 8 points down in each.
+    The text of each line is centered in the 250 points between the indent and the margin. The padding of 5 points
+    and the indent of 40 come before them. The first text is 30 points wide, and the second 20. The baseline is
+    8 points down in each line.
 */
 - (void)testTheLocationOfAGlyphIsRelativeToItsLineFragment
 {
@@ -583,7 +584,7 @@ var CPLayoutManagerTestDrawnLines = [];
     [text addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(0, 6)];
     [self layOutAttributedString:text];
 
-    [self assertLocations:[[110.0, 8.0], [120.0, 8.0], [130.0, 8.0], [140.0, 8.0], [115.0, 8.0], [125.0, 8.0]]];
+    [self assertLocations:[[155.0, 8.0], [165.0, 8.0], [175.0, 8.0], [185.0, 8.0], [160.0, 8.0], [170.0, 8.0]]];
 }
 
 /*
@@ -596,7 +597,7 @@ var CPLayoutManagerTestDrawnLines = [];
     [text addAttribute:CPBaselineOffsetAttributeName value:3.0 range:CPMakeRange(1, 1)];
     [self layOutAttributedString:text];
 
-    [self assertLocations:[[0.0, 11.0], [10.0, 8.0], [20.0, 11.0]]];
+    [self assertLocations:[[5.0, 11.0], [15.0, 8.0], [25.0, 11.0]]];
 }
 
 // MARK: - The text view

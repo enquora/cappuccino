@@ -662,13 +662,16 @@
     var textView = [self textViewShowing:[self textStorageWithString:@"one"]],
         layoutManager = [textView layoutManager];
 
-    [self assert:5.0 equals:[layoutManager lineFragmentRectForGlyphAtIndex:0 effectiveRange:nil].origin.x];
+    [self assert:5.0 equals:[layoutManager locationForGlyphAtIndex:0].x];
 
     textView._dirtyRect = nil;
     [[textView textContainer] setLineFragmentPadding:12.0];
 
-    [self assert:12.0 equals:[layoutManager lineFragmentRectForGlyphAtIndex:0 effectiveRange:nil].origin.x];
+    [self assert:12.0 equals:[layoutManager locationForGlyphAtIndex:0].x];
     [self assertTrue:[textView needsDisplay]];
+
+    // The padding is inside the rectangle of the line, and does not move it.
+    [self assert:0.0 equals:[layoutManager lineFragmentRectForGlyphAtIndex:0 effectiveRange:nil].origin.x];
 }
 
 /*

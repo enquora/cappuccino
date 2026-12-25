@@ -1745,10 +1745,28 @@
     var lastRect = [self rectOfLineAtCharacterIndex:29],
         newRect = [self rectOfLineAtCharacterIndex:35];
 
-    [self assert:50.0 equals:CGRectGetWidth(newRect)];
+    // Five letters, and the padding at both ends.
+    [self assert:60.0 equals:CGRectGetWidth([[textView layoutManager] lineFragmentUsedRectForGlyphAtIndex:35 effectiveRange:nil])];
     [self assert:CGRectGetMaxY(lastRect) equals:CGRectGetMinY(newRect)];
     [self assertTrue:CGSizeEqualToSize(size, [textView frameSize])];
     [self assertTrue:[textView needsDisplay] && CGRectContainsRect(textView._dirtyRect, newRect)];
+}
+
+- (void)testRightAlignedTextIsMarkedForDrawingWhereItStands
+{
+    var style = [[CPParagraphStyle defaultParagraphStyle] mutableCopy],
+        layoutManager,
+        range = CPMakeRange(0, 3);
+
+    [self showString:@"abc"];
+    [style setAlignment:CPRightTextAlignment];
+    [[textView textStorage] addAttribute:CPParagraphStyleAttributeName value:style range:range];
+
+    layoutManager = [textView layoutManager];
+    textView._dirtyRect = nil;
+    [layoutManager invalidateDisplayForGlyphRange:range];
+
+    [self assertTrue:CGRectContainsRect(textView._dirtyRect, [layoutManager boundingRectForGlyphRange:range inTextContainer:[textView textContainer]])];
 }
 
 - (void)testATextSetInTheTextStorageReplacesAllLines
@@ -1932,6 +1950,25 @@
     [textView draggingUpdated:draggingInfo];
 
     return CPStringFromRect(textView._caret._rect);
+}
+
+/*
+    Without padding, the insertion point stays 1 point inside the text view, where it can be seen.
+*/
+- (void)testTheInsertionPointOnTheEmptyLastLineStandsAfterThePadding
+{
+    var paddings = [5.0, 0.0],
+        expectedDistances = [5.0, 1.0];
+
+    [self showString:@"abc\n"];
+    [textView setSelectedRange:CPMakeRange(4, 0)];
+
+    for (var i = 0; i < paddings.length; i++)
+    {
+        [[textView textContainer] setLineFragmentPadding:paddings[i]];
+
+        [self assert:expectedDistances[i] equals:CGRectGetMinX([textView _getCaretRect]) message:@"padding " + paddings[i]];
+    }
 }
 
 - (void)testTheInsertionPointStandsAfterTheLastLineInTextThatIsNotLaidOut

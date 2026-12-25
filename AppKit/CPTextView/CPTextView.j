@@ -1866,16 +1866,30 @@ Sets the selection to a range of characters in response to user action.
     if (![_layoutManager numberOfCharacters])
         return 0.0;
 
-    // This lays the text out, which reading the rectangle of the empty line does not do.
-    var textEnd = [self _endOfLaidOutText];
-
     if ([self _isOnEmptyLastLineAtLocation:aLocation])
-        return CGRectGetMinX([_layoutManager extraLineFragmentRect]);
+        return CGRectGetMinX([self _insertionPointRectOnEmptyLastLine]);
 
     var range = CPMakeRange([self _indexOfLaidOutCharacterAtLocation:aLocation], 1),
         rect = [_layoutManager boundingRectForGlyphRange:range inTextContainer:_textContainer];
 
-    return aLocation >= textEnd ? CGRectGetMaxX(rect) : CGRectGetMinX(rect);
+    return aLocation >= [self _endOfLaidOutText] ? CGRectGetMaxX(rect) : CGRectGetMinX(rect);
+}
+
+/* @ignore
+    Returns the rectangle of the insertion point on the empty line after a final line break, in the coordinate
+    system of the text container. Like text, the insertion point stands after the line fragment padding.
+*/
+- (CGRect)_insertionPointRectOnEmptyLastLine
+{
+    // Reading the rectangle of the empty line does not lay the text out.
+    [_layoutManager ensureLayoutForTextContainer:_textContainer];
+
+    var rect = [_layoutManager extraLineFragmentUsedRect];
+
+    rect.origin.x += [_textContainer lineFragmentPadding];
+    rect.size.width = 1.0;
+
+    return rect;
 }
 
 /* @ignore
@@ -3438,7 +3452,7 @@ Sets the selection to a range of characters in response to user action.
     if (CPEmptyRange(aRange) || aRange.location >= textEnd)
     {
         if (aRange.location >= [_layoutManager numberOfCharacters] && [_layoutManager extraLineFragmentTextContainer])
-            rect = [_layoutManager extraLineFragmentRect];
+            rect = [self _insertionPointRectOnEmptyLastLine];
         else
         {
             rect = [_layoutManager boundingRectForGlyphRange:CPMakeRange([self _indexOfLaidOutCharacterAtLocation:aRange.location], 1) inTextContainer:_textContainer];
@@ -3603,10 +3617,12 @@ Sets the selection to a range of characters in response to user action.
     // cursor is at a newline character -> jump to next line
     if ([self _isOnEmptyLastLineAtLocation:_selectionRange.location])
     {
-        // Reading the rectangle of the empty line does not lay the text out.
-        [_layoutManager ensureLayoutForTextContainer:_textContainer];
+        var rect = [self _insertionPointRectOnEmptyLastLine];
 
-        return CGRectCreateCopy([_layoutManager extraLineFragmentRect]);
+        // At least 1 point in, so that the insertion point can be seen without padding.
+        rect.origin.x = MAX(1.0, rect.origin.x);
+
+        return rect;
     }
 
     var loc = [self _indexOfLaidOutCharacterAtLocation:_selectionRange.location],

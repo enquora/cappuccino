@@ -830,7 +830,7 @@ _oncontextmenuhandler = function () { return false; };
 
         if (fragment._textContainer === container)
         {
-            if (CGRectContainsRect(aRect, fragment._fragmentRect))
+            if (CGRectContainsRect(aRect, fragment._usedRect))
             {
                 if (!range)
                     range = CPMakeRangeCopy(fragment._range);
@@ -1253,8 +1253,9 @@ _oncontextmenuhandler = function () { return false; };
 }
 
 /*!
-    Returns the rectangle around all lines that are laid out in a text container. This method does not lay the
-    text out. To measure text whose layout has been invalidated, send \c -ensureLayoutForTextContainer: first.
+    Returns the rectangle around the used rectangles of all lines that are laid out in a text container. This
+    method does not lay the text out. To measure text whose layout has been invalidated, send
+    \c -ensureLayoutForTextContainer: first.
     @param textContainer the text container
     @return the rectangle, in the coordinate system of the text container
 */
@@ -1283,7 +1284,8 @@ _oncontextmenuhandler = function () { return false; };
 }
 
 /*!
-    Returns the rectangle of the line fragment with a glyph.
+    Returns the rectangle of the line fragment with a glyph. It is as wide as the text container, and includes
+    the line fragment padding, the indents and the space beside aligned text.
     @param glyphIndex the index of the glyph
     @param effectiveGlyphRange returns the range of the line fragment. May be \c nil.
     @param flag if \c YES, the text is not laid out. If its layout is invalid, the rectangle and the range are
@@ -1314,8 +1316,8 @@ _oncontextmenuhandler = function () { return false; };
 }
 
 /*!
-    Returns the part of the rectangle of a line fragment that its text takes up. See
-    \c -lineFragmentRectForGlyphAtIndex:effectiveRange:withoutAdditionalLayout:.
+    Returns the part of the rectangle of a line fragment that holds its text, with the line fragment padding at
+    both ends. See \c -lineFragmentRectForGlyphAtIndex:effectiveRange:withoutAdditionalLayout:.
 */
 - (CGRect)lineFragmentUsedRectForGlyphAtIndex:(unsigned)glyphIndex effectiveRange:(CPRangePointer)effectiveGlyphRange withoutAdditionalLayout:(BOOL)flag
 {
@@ -1910,14 +1912,11 @@ var _objectsInRange = function(aList, aRange)
 }
 
 /* @ignore
-    Places the glyphs one after the other again, after their widths have changed, and makes the fragment as wide
-    as its glyphs.
-    @param anOffset how far the alignment of the paragraph moves the glyphs from the beginning of the fragment
+    Places the glyphs one after the other again, after their widths or the location of the text have changed.
 */
-- (void)_setGlyphOffset:(float)anOffset
+- (void)_placeGlyphs
 {
-    var start = _fragmentRect.origin.x + anOffset,
-        x = start,
+    var x = _fragmentRect.origin.x + _location.x,
         count = _glyphsFrames.length;
 
     for (var i = 0; i < count; i++)
@@ -1925,9 +1924,6 @@ var _objectsInRange = function(aList, aRange)
         _glyphsFrames[i].origin.x = x;
         x += _glyphsFrames[i].size.width;
     }
-
-    _location.x = anOffset;
-    _fragmentRect.size.width = _usedRect.size.width = x - start;
 }
 
 - (CPString)description
@@ -2027,8 +2023,8 @@ var _objectsInRange = function(aList, aRange)
         if (loc < 0 || loc >= _glyphsFrames.length || !_glyphsFrames[loc] || !_glyphsOffsets || loc >= _glyphsOffsets.length)
             continue;
 
-        // The room from the start of the run to the end of the line. Text past the end of a clipped line has none.
-        var visibleWidth = CGRectGetMaxX(_fragmentRect) - _glyphsFrames[loc].origin.x;
+        // The room from the start of the run to the margin. Text past the margin of a clipped line has none.
+        var visibleWidth = CGRectGetMaxX(_usedRect) - [_textContainer lineFragmentPadding] - _glyphsFrames[loc].origin.x;
 
         if (_isClipped && visibleWidth <= 0.0)
             continue;
@@ -2096,7 +2092,8 @@ var _objectsInRange = function(aList, aRange)
         if (newFragmentRuns[i].string !== oldFragmentRuns[i].string)
             return NO;
 
-        if (!_RectEqualToRectHorizontally(newLineFragment._fragmentRect, _fragmentRect))
+        if (!_RectEqualToRectHorizontally(newLineFragment._fragmentRect, _fragmentRect) ||
+            !_RectEqualToRectHorizontally(newLineFragment._usedRect, _usedRect))
             return NO;
 
         if (newFragmentRuns[i].color !== oldFragmentRuns[i].color || 

@@ -141,9 +141,14 @@ var CPTypesetterTestMaximumLineCount = 20;
     [textStorage replaceCharactersInRange:CPMakeRange(0, [textStorage length]) withAttributedString:text];
 }
 
+/*
+    Returns the upper left corner of the text in a line fragment. The used rectangle begins with the padding.
+*/
 - (CGPoint)originOfLineFragmentAtIndex:(unsigned)anIndex
 {
-    return [layoutManager lineFragmentRectForGlyphAtIndex:anIndex effectiveRange:nil].origin;
+    var rect = [layoutManager lineFragmentUsedRectForGlyphAtIndex:anIndex effectiveRange:nil];
+
+    return CGPointMake(CGRectGetMinX(rect) + [container lineFragmentPadding], CGRectGetMinY(rect));
 }
 
 - (void)assertOrigin:(CGPoint)anOrigin ofLineFragmentAtIndex:(unsigned)anIndex
@@ -438,6 +443,92 @@ var CPTypesetterTestMaximumLineCount = 20;
     }
 }
 
+// MARK: The rectangles of a line
+
+/*
+    Returns where a rectangle begins, and its width.
+*/
+- (CPArray)extentOfRect:(CGRect)aRect
+{
+    return [CGRectGetMinX(aRect), CGRectGetWidth(aRect)];
+}
+
+- (CPArray)extentOfLineAtIndex:(unsigned)anIndex
+{
+    return [self extentOfRect:[layoutManager lineFragmentRectForGlyphAtIndex:anIndex effectiveRange:nil]];
+}
+
+- (CPArray)usedExtentOfLineAtIndex:(unsigned)anIndex
+{
+    return [self extentOfRect:[layoutManager lineFragmentUsedRectForGlyphAtIndex:anIndex effectiveRange:nil]];
+}
+
+/*
+    The paragraph is indented by 40 points, so 250 are left. The text is 30 points wide, and the padding at its
+    two ends 10.
+*/
+- (void)testTheUsedRectangleFollowsTheAlignment
+{
+    var alignments = [CPLeftTextAlignment, CPCenterTextAlignment, CPRightTextAlignment, CPJustifiedTextAlignment],
+        expectedOrigins = [40.0, 150.0, 260.0, 40.0];
+
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < alignments.length; i++)
+    {
+        var style = [self styleWithFirstLineHeadIndent:40.0 headIndent:40.0 tailIndent:0.0],
+            message = @"alignment " + alignments[i];
+
+        [style setAlignment:alignments[i]];
+        [self layOutString:@"abc" attachments:[] style:style];
+
+        [self assert:[0.0, 300.0] equals:[self extentOfLineAtIndex:0] message:message];
+        [self assert:[expectedOrigins[i], 40.0] equals:[self usedExtentOfLineAtIndex:0] message:message];
+    }
+}
+
+/*
+    The justified text fills the room between the margins, and the space at the end of the line stands outside
+    them. The view is wider than the text container.
+*/
+- (void)testTheUsedRectangleStaysInTheLine
+{
+    [self makeLettersTenPointsWide];
+
+    [self layOutString:@"aaaaaaaaaa bbbbbbbbbb cccccccccc" attachments:[] style:[self styleWithAlignment:CPJustifiedTextAlignment]];
+    [self assert:[0.0, 300.0] equals:[self usedExtentOfLineAtIndex:0]];
+    [self assert:[0.0, 110.0] equals:[self usedExtentOfLineAtIndex:22]];
+
+    [self layOutString:_CPAttachmentCharacterAsString
+           attachments:[[self viewWithSize:CGSizeMake(400.0, 50.0)]]
+                 style:[self styleWithAlignment:CPCenterTextAlignment]];
+    [self assert:[0.0, 300.0] equals:[self extentOfLineAtIndex:0]];
+    [self assert:[0.0, 300.0] equals:[self usedExtentOfLineAtIndex:0]];
+}
+
+/*
+    The longer line is 60 points wide.
+*/
+- (void)testTheUsedRectangleOfATextContainerIsAroundItsLines
+{
+    [self makeLettersTenPointsWide];
+    [self layOutString:@"abc\nabcdef" attachments:[] style:[self styleWithAlignment:CPRightTextAlignment]];
+
+    [self assert:[230.0, 70.0] equals:[self extentOfRect:[layoutManager usedRectForTextContainer:container]]];
+}
+
+/*
+    The empty line holds no glyphs, so it uses only the padding.
+*/
+- (void)testTheEmptyLastLineIsAsWideAsItsTextContainer
+{
+    [self makeLettersTenPointsWide];
+    [self layOutString:@"abc\n" attachments:[] style:[self styleWithAlignment:CPLeftTextAlignment]];
+
+    [self assert:[0.0, 300.0] equals:[self extentOfRect:[layoutManager extraLineFragmentRect]]];
+    [self assert:[0.0, 10.0] equals:[self extentOfRect:[layoutManager extraLineFragmentUsedRect]]];
+}
+
 // MARK: Line break modes
 
 - (void)layOutString:(CPString)aString lineBreakMode:(CPLineBreakMode)aMode
@@ -704,7 +795,8 @@ var CPTypesetterTestMaximumLineCount = 20;
     [self assert:[5.0, 10.0] equals:[self extentOfCharacterAtIndex:36]];
     [self assertOrigin:CGPointMake(5.0, 20.0) ofLineFragmentAtIndex:36];
 
-    [self assert:295.0 equals:CGRectGetWidth([layoutManager usedRectForTextContainer:container])];
+    // The padding belongs to it as well.
+    [self assert:305.0 equals:CGRectGetWidth([layoutManager usedRectForTextContainer:container])];
 
     var rects = [layoutManager rectArrayForCharacterRange:CPMakeRange(25, 10)
                              withinSelectedCharacterRange:CPMakeRange(25, 10)
@@ -918,7 +1010,7 @@ var CPTypesetterTestMaximumLineCount = 20;
                   equals:[self extentOfCharacterAtIndex:indexes[j]]
                  message:@"mode " + modes[i] + @", character " + indexes[j]];
 
-        [self assert:290.0 equals:CGRectGetWidth([layoutManager usedRectForTextContainer:container])];
+        [self assert:300.0 equals:CGRectGetWidth([layoutManager usedRectForTextContainer:container])];
         [self assertOrigin:CGPointMake(5.0, 20.0) ofLineFragmentAtIndex:36];
     }
 }
