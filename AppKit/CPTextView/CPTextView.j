@@ -3477,14 +3477,18 @@ Sets the selection to a range of characters in response to user action.
         }
     }
 
+    /*
+        2026-12-25: Problem: zoomed text did not wrap at the edge of the window. Its lines ran past it when
+        zoomed in, and a press below the text missed the text view when zoomed out. Cause: the text view was
+        made at least as large as the frame of the clip view. The visible part of the text view is the clip
+        view's bounds, which are smaller than its frame when zoomed in, and larger when zoomed out.
+    */
     if ([[self superview] isKindOfClass:[CPClipView class]])
     {
-        var myClipviewSize = [[self superview] frame].size;
+        var visibleSize = [[self superview] boundsSize];
 
-        if (desiredSize.width < myClipviewSize.width)
-            desiredSize.width = myClipviewSize.width;
-        if (desiredSize.height < myClipviewSize.height)
-            desiredSize.height = myClipviewSize.height;
+        desiredSize.width = MAX(desiredSize.width, visibleSize.width);
+        desiredSize.height = MAX(desiredSize.height, visibleSize.height);
     }
 
     [super setFrameSize:desiredSize];

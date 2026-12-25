@@ -94,6 +94,12 @@ var TIMER_INTERVAL                              = 0.2,
 
     CPScrollViewFadeOutTime                     = 1.3;
 
+/*
+    A magnified document that exactly fills the clip view can come out larger by a tiny fraction of a point,
+    because its size is divided by the magnification and multiplied by it again. It has nothing to scroll.
+*/
+var CPScrollViewRoundingTolerance               = 0.001;
+
 var CPScrollViewWillStartLiveScrollNotification = @"CPScrollViewWillStartLiveScrollNotification",
     CPScrollViewDidLiveScrollNotification       = @"CPScrollViewDidLiveScrollNotification",
     CPScrollViewDidEndLiveScrollNotification    = @"CPScrollViewDidEndLiveScrollNotification";
@@ -1539,7 +1545,16 @@ Notifies the delegate when the scroll view has finished scrolling.
         return;
     }
 
-    var documentFrame = [documentView frame], // the size of the whole document
+    /*
+        2026-12-25: Problem: the scrollers of a magnified document had knobs of the wrong size, in the wrong
+        place, and could be missing although a part of the document was outside the window. Cause: the frame
+        of the document view was compared with the frame of the clip view. The frame of the document view is
+        in the coordinate system of the clip view's bounds. So the document, and the point it is scrolled to,
+        are now measured at the size at which they are drawn.
+    */
+    var scale = [_contentView scaleSize],
+        documentWidth = CGRectGetWidth([documentView frame]) * scale.width,
+        documentHeight = CGRectGetHeight([documentView frame]) * scale.height,
         contentFrame = [self _insetBounds], // assume it takes up the entire size of the scrollview (no scrollers)
         headerClipViewFrame = [self _headerClipViewFrame],
         headerClipViewHeight = CGRectGetHeight(headerClipViewFrame);
@@ -1582,11 +1597,11 @@ Notifies the delegate when the scroll view has finished scrolling.
     contentFrame.origin.x += vertRulerThickness;
     contentFrame.size.width -= vertRulerThickness;
 
-    var difference = CGSizeMake(CGRectGetWidth(documentFrame) - CGRectGetWidth(contentFrame), CGRectGetHeight(documentFrame) - CGRectGetHeight(contentFrame)),
+    var difference = CGSizeMake(documentWidth - CGRectGetWidth(contentFrame), documentHeight - CGRectGetHeight(contentFrame)),
         verticalScrollerWidth = [_verticalScroller scrollerWidth],
         horizontalScrollerHeight = [_horizontalScroller scrollerWidth],
-        hasVerticalScroll = difference.height > 0.0,
-        hasHorizontalScroll = difference.width > 0.0,
+        hasVerticalScroll = difference.height > CPScrollViewRoundingTolerance,
+        hasHorizontalScroll = difference.width > CPScrollViewRoundingTolerance,
         shouldShowVerticalScroller = _hasVerticalScroller && (!_autohidesScrollers || hasVerticalScroll),
         shouldShowHorizontalScroller = _hasHorizontalScroller && (!_autohidesScrollers || hasHorizontalScroll);
 
@@ -1595,7 +1610,7 @@ Notifies the delegate when the scroll view has finished scrolling.
     {
         if (_scrollerStyle === CPScrollerStyleLegacy)
             difference.width += verticalScrollerWidth;
-        hasHorizontalScroll = difference.width > 0.0;
+        hasHorizontalScroll = difference.width > CPScrollViewRoundingTolerance;
         shouldShowHorizontalScroller = _hasHorizontalScroller && (!_autohidesScrollers || hasHorizontalScroll);
     }
 
@@ -1603,7 +1618,7 @@ Notifies the delegate when the scroll view has finished scrolling.
     {
         if (_scrollerStyle === CPScrollerStyleLegacy)
             difference.height += horizontalScrollerHeight;
-        hasVerticalScroll = difference.height > 0.0;
+        hasVerticalScroll = difference.height > CPScrollViewRoundingTolerance;
         shouldShowVerticalScroller = _hasVerticalScroller && (!_autohidesScrollers || hasVerticalScroll);
     }
 
@@ -1634,10 +1649,8 @@ Notifies the delegate when the scroll view has finished scrolling.
 
     if (shouldShowVerticalScroller)
     {
-        var documentHeight = CGRectGetHeight(documentFrame);
-
-        [_verticalScroller setFloatValue:(difference.height <= 0.0) ? 0.0 : scrollPoint.y / difference.height];
-        [_verticalScroller setKnobProportion:documentHeight > 0 ? CGRectGetHeight(contentFrame) / documentHeight : 1.0];
+        [_verticalScroller setFloatValue:hasVerticalScroll ? scrollPoint.y * scale.height / difference.height : 0.0];
+        [_verticalScroller setKnobProportion:hasVerticalScroll && documentHeight > 0 ? CGRectGetHeight(contentFrame) / documentHeight : 1.0];
     }
     else if (wasShowingVerticalScroller)
     {
@@ -1647,10 +1660,8 @@ Notifies the delegate when the scroll view has finished scrolling.
 
     if (shouldShowHorizontalScroller)
     {
-        var documentWidth = CGRectGetWidth(documentFrame);
-
-        [_horizontalScroller setFloatValue:(difference.width <= 0.0) ? 0.0 : scrollPoint.x / difference.width];
-        [_horizontalScroller setKnobProportion:documentWidth > 0 ? CGRectGetWidth(contentFrame) / documentWidth : 1.0];
+        [_horizontalScroller setFloatValue:hasHorizontalScroll ? scrollPoint.x * scale.width / difference.width : 0.0];
+        [_horizontalScroller setKnobProportion:hasHorizontalScroll && documentWidth > 0 ? CGRectGetWidth(contentFrame) / documentWidth : 1.0];
     }
     else if (wasShowingHorizontalScroller)
     {

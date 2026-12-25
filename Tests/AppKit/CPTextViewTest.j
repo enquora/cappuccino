@@ -1,5 +1,6 @@
 @import <AppKit/CPApplication.j>
 @import <AppKit/CPClipView.j>
+@import <AppKit/CPScrollView.j>
 @import <AppKit/CPTextView.j>
 @import <OJMoq/OJMoq.j>
 
@@ -1949,6 +1950,40 @@
     [textView insertText:text];
 
     [self assert:660.0 + 2.0 * [textView textContainerInset].height equals:[textView frameSize].height];
+}
+
+// MARK: - Zoomed text
+
+/*
+    A text view that is wider than the visible part of it has lines that run past the edge of the window.
+    The text is short, so the text view is as high as the visible part.
+*/
+- (void)testZoomedTextIsAsLargeAsTheVisiblePart
+{
+    var scrollView = [[CPScrollView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 200.0)],
+        clipView = [scrollView contentView],
+        magnifications = [0.5, 1.0, 1.5, 2.0];
+
+    [textView setMinSize:CGSizeMakeZero()];
+    [textView setAutoresizingMask:CPViewWidthSizable];
+    [scrollView setScrollerStyle:CPScrollerStyleOverlay];
+    [scrollView setDocumentView:textView];
+    [[theWindow contentView] addSubview:scrollView];
+
+    for (var i = 0; i < magnifications.length; i++)
+    {
+        var message = "at " + magnifications[i];
+
+        [scrollView setMagnification:magnifications[i]];
+        [self assert:300.0 / magnifications[i] equals:[textView frameSize].width message:message];
+        [self assert:CPStringFromSize([clipView boundsSize]) equals:CPStringFromSize([textView frameSize]) message:message];
+
+        [scrollView setFrameSize:CGSizeMake(450.0, 320.0)];
+        [self assert:450.0 / magnifications[i] equals:[textView frameSize].width message:message];
+        [self assert:CPStringFromSize([clipView boundsSize]) equals:CPStringFromSize([textView frameSize]) message:message];
+
+        [scrollView setFrameSize:CGSizeMake(300.0, 200.0)];
+    }
 }
 
 // MARK: - Text that is not laid out

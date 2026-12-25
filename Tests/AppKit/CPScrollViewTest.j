@@ -90,6 +90,57 @@
     [self assert:410.0 equals:CGRectGetMaxY([clipView bounds])];
 }
 
+/*
+    At twice its size, 150 by 100 points of the document are visible. So the document can be scrolled by
+    150 points sideways, and by 300 points down.
+*/
+- (void)testTheScrollersOfAMagnifiedDocument
+{
+    var scrollView = [[CPScrollView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 200.0)],
+        documentView = [[CPView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 400.0)];
+
+    [scrollView setScrollerStyle:CPScrollerStyleOverlay];
+    [scrollView setDocumentView:documentView];
+    [scrollView setMagnification:2.0];
+    [[scrollView contentView] scrollToPoint:CGPointMake(30.0, 75.0)];
+
+    [self assert:0.5 equals:[[scrollView horizontalScroller] knobProportion]];
+    [self assert:0.2 equals:[[scrollView horizontalScroller] floatValue]];
+    [self assert:0.25 equals:[[scrollView verticalScroller] knobProportion]];
+    [self assert:0.25 equals:[[scrollView verticalScroller] floatValue]];
+}
+
+/*
+    Most of these magnifications give the clip view a bounds size with a fraction.
+*/
+- (void)testAMagnifiedDocumentHasScrollersOnlyIfItIsLargerThanTheVisiblePart
+{
+    var scrollView = [[CPScrollView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 200.0)],
+        documentView = [[CPView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 200.0)],
+        magnifications = [0.25, 0.7, 1.0, 1.1, 1.5, 1.9, 3.0];
+
+    [scrollView setScrollerStyle:CPScrollerStyleOverlay];
+    [scrollView setAutohidesScrollers:YES];
+    [scrollView setDocumentView:documentView];
+
+    for (var i = 0; i < magnifications.length; i++)
+    {
+        var message = "at " + magnifications[i];
+
+        [scrollView setMagnification:magnifications[i]];
+
+        var size = [[scrollView contentView] boundsSize];
+
+        [documentView setFrameSize:size];
+        [self assertTrue:[[scrollView horizontalScroller] isHidden] message:message];
+        [self assertTrue:[[scrollView verticalScroller] isHidden] message:message];
+
+        [documentView setFrameSize:CGSizeMake(size.width + 1.0, size.height + 1.0)];
+        [self assertFalse:[[scrollView horizontalScroller] isHidden] message:message];
+        [self assertFalse:[[scrollView verticalScroller] isHidden] message:message];
+    }
+}
+
 - (void)testMagnificationArchiving
 {
     var scrollView = [[CPScrollView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 200.0)];

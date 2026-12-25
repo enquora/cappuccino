@@ -348,6 +348,23 @@ var updateTrackingAreasCalls,
 }
 
 /*
+    The frame becomes 100 points wider and 60 points higher, and so the bounds 50 points wider and 30
+    points higher.
+*/
+- (void)testASubviewOfAScaledViewIsResizedByTheChangeOfTheBounds
+{
+    var aView = [self scaledAndScrolledView],
+        subview = [[CPView alloc] initWithFrame:CGRectMake(20.0, 60.0, 50.0, 30.0)];
+
+    [subview setAutoresizingMask:CPViewWidthSizable | CPViewHeightSizable];
+    [aView addSubview:subview];
+    [aView setFrameSize:CGSizeMake(400.0, 260.0)];
+
+    [self assert:@"{200, 130}" equals:CPStringFromSize([aView boundsSize])];
+    [self assert:@"{{20, 60}, {100, 60}}" equals:CPStringFromRect([subview frame])];
+}
+
+/*
     The left edge of the subview is at 120 in the content view.
 */
 - (void)testTheHitTestFindsASubviewOfAScaledAndScrolledView

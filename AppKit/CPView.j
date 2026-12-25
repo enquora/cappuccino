@@ -1282,7 +1282,7 @@ function _CPViewResolvedColorsAreSame(aColor, anotherColor)
     if (!aSize || (CGSizeEqualToSize(size, aSize) && !_forceUpdates))
         return;
 
-    var oldSize = CGSizeMakeCopy(size);
+    var oldBoundsSize = CGSizeMakeCopy(_bounds.size);
 
     size.width = aSize.width;
     size.height = aSize.height;
@@ -1297,7 +1297,7 @@ function _CPViewResolvedColorsAreSame(aColor, anotherColor)
         [_layer _owningViewBoundsChanged];
 
     if (_autoresizesSubviews)
-        [self resizeSubviewsWithOldSize:oldSize];
+        [self resizeSubviewsWithOldSize:oldBoundsSize];
 
     [self setNeedsLayout];
     [self setNeedsDisplay:YES];
@@ -1622,8 +1622,13 @@ function _CPViewResolvedColorsAreSame(aColor, anotherColor)
 }
 
 /*!
-    Notifies subviews that the superview changed size.
-    @param aSize the size of the old superview
+    Tells the receiver that the bounds of its superview have another size. The receiver then changes its
+    frame as its autoresizing mask describes.
+
+    2026-12-25: Problem: when a window with zoomed text was resized, the text no longer had the width of
+    the window. Cause: this method added the change of the superview's frame. The frame of a subview is in
+    the coordinate system of the superview's bounds, which change by less when the superview is zoomed in.
+    @param aSize the previous size of the superview's bounds
 */
 - (void)resizeWithOldSuperviewSize:(CGSize)aSize
 {
@@ -1632,10 +1637,10 @@ function _CPViewResolvedColorsAreSame(aColor, anotherColor)
     if ((mask === CPViewNotSizable) || !_superview)
         return;
 
-    var frame = _superview._frame,
+    var bounds = _superview._bounds,
         newFrame = CGRectMakeCopy(_frame),
-        dX = frame.size.width - aSize.width,
-        dY = frame.size.height - aSize.height,
+        dX = bounds.size.width - aSize.width,
+        dY = bounds.size.height - aSize.height,
         evenFractionX = 1.0 / ((mask & CPViewMinXMargin ? 1 : 0) + (mask & CPViewWidthSizable ? 1 : 0) + (mask & CPViewMaxXMargin ? 1 : 0)),
         evenFractionY = 1.0 / ((mask & CPViewMinYMargin ? 1 : 0) + (mask & CPViewHeightSizable ? 1 : 0) + (mask & CPViewMaxYMargin ? 1 : 0)),
         baseX = (mask & CPViewMinXMargin    ? _frame.origin.x : 0) +
@@ -1661,8 +1666,8 @@ function _CPViewResolvedColorsAreSame(aColor, anotherColor)
 }
 
 /*!
-    Initiates \c -superviewSizeChanged: messages to subviews.
-    @param aSize the size for the subviews
+    Sends \c -resizeWithOldSuperviewSize: to the subviews, after the bounds of the receiver have changed size.
+    @param aSize the previous size of the receiver's bounds
 */
 - (void)resizeSubviewsWithOldSize:(CGSize)aSize
 {
