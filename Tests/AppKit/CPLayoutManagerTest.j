@@ -826,6 +826,43 @@ var CPLayoutManagerTestDrawnLines = [];
 }
 
 /*
+    The first text container has room for five lines, which are 12 points high. The lines after them go into the
+    second one.
+*/
+- (void)testEveryTextViewFitsTheTextInItsTextContainerAfterAnEdit
+{
+    [self layOutFourLines];
+
+    var frame = CGRectMake(0.0, 0.0, 300.0, 10.0),
+        firstView = [[CPTextView alloc] initWithFrame:frame textContainer:firstContainer],
+        secondView = [[CPTextView alloc] initWithFrame:frame textContainer:secondContainer],
+        height;
+
+    [textStorage replaceCharactersInRange:CPMakeRange([textStorage length], 0) withString:@"\nfive\nsix"];
+    height = [secondView frameSize].height;
+    [textStorage replaceCharactersInRange:CPMakeRange([textStorage length], 0) withString:@"\nseven"];
+
+    [self assert:[60.0, height + 12.0] equals:[[firstView frameSize].height, [secondView frameSize].height]];
+}
+
+/*
+    The longer line has three letters of 10 points. The line fragment padding of 5 points and the text container
+    inset of 2 points are at both ends.
+*/
+- (void)testATextViewThatIsResizedHorizontallyIsAsWideAsItsText
+{
+    [self layOutAttributedString:[self attributedStringWithString:@"ab\ncde" lineSpacing:0.0]];
+
+    var textView = [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 10.0, 10.0) textContainer:firstContainer];
+
+    [textView setMaxSize:CGSizeMake(1e7, 1e7)];
+    [textView setHorizontallyResizable:YES];
+    [textView sizeToFit];
+
+    [self assert:44.0 equals:[textView frameSize].width];
+}
+
+/*
     The arrow keys need to know where the text that is laid out ends. All of the text counts, also while its
     layout is invalid.
 */

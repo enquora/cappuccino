@@ -815,7 +815,13 @@ _oncontextmenuhandler = function () { return false; };
     [self invalidateLayoutForCharacterRange:invalidatedRange actualCharacterRange:actualRange];
     [self invalidateDisplayForGlyphRange:actualRange];
     [self _validateLayoutAndGlyphs];
-    [[self firstTextView] sizeToFit];
+
+    /*
+        2026-12-25: Problem: after a change of a text with several text views, all but the first one kept their
+        height, and could be too short for their text. Cause: only the first text view was fitted to its text.
+    */
+    for (var i = 0, count = [_textContainers count]; i < count; i++)
+        [[_textContainers[i] textView] sizeToFit];
 
     /*
         2026-12-24: Problem: a line added through the text storage was laid out but not drawn, if the

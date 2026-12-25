@@ -3379,24 +3379,27 @@ Sets the selection to a range of characters in response to user action.
     // Without a layout manager there is no text to fit, and the text view takes the size it is given.
     if (_layoutManager && (_isHorizontallyResizable || _isVerticallyResizable))
     {
-        // Text after the maximum number of lines has no place in the text view.
+        /*
+            2026-12-25: Problem: a text view that shares its text with others took the wrong height, and one that
+            is resized horizontally was too narrow for its text. Cause: the text was measured by the first and the
+            last characters of the whole text, which can be in another text container. The width left out the last
+            character and the line fragment padding. The used rectangle of a text container holds all its lines.
+        */
+        // Reading the used rectangle does not lay the text out.
+        [_layoutManager ensureLayoutForTextContainer:_textContainer];
+
+        // An empty text has no line. The layout manager gives a small rectangle for it.
         var minSize = [self minSize],
             maxSize = [self maxSize],
-            textEnd = [self _endOfLaidOutText],
-            rect = CGRectUnion([_layoutManager boundingRectForGlyphRange:CPMakeRange(0, 1) inTextContainer:_textContainer],
-                           [_layoutManager boundingRectForGlyphRange:CPMakeRange(MAX(0, textEnd - 2), 1) inTextContainer:_textContainer]);
+            rect = [_layoutManager numberOfCharacters] ? [_layoutManager usedRectForTextContainer:_textContainer]
+                                                       : [_layoutManager boundingRectForGlyphRange:CPMakeRange(0, 0) inTextContainer:_textContainer];
 
-        // The last character can be taller than its line's text, as an image attachment at the end
-        // of the text is, so the view also fits it.
-        rect = CGRectUnion(rect, [_layoutManager boundingRectForGlyphRange:CPMakeRange(MAX(0, textEnd - 1), 1) inTextContainer:_textContainer]);
         if ([_layoutManager extraLineFragmentTextContainer] === _textContainer)
-            rect = CGRectUnion(rect, [_layoutManager extraLineFragmentRect]);
+            rect = CGRectUnion(rect, [_layoutManager extraLineFragmentUsedRect]);
 
         if (_isHorizontallyResizable)
         {
-            rect = [_layoutManager boundingRectForGlyphRange:CPMakeRange(0, MAX(0, textEnd - 1)) inTextContainer:_textContainer]; // needs expensive "deep" recalculation
-
-            desiredSize.width = rect.size.width + 2 * _textContainerInset.width;
+            desiredSize.width = CGRectGetMaxX(rect) + 2 * _textContainerInset.width;
 
             if (desiredSize.width < minSize.width)
                 desiredSize.width = minSize.width;
