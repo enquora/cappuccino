@@ -43,7 +43,7 @@
 
 @class CPClipView;
 @class CPMenu;
-@class _CPSelectionBox;
+@class _CPTextBackgroundBox;
 @class _CPCaret;
 @class _CPNativeInputManager;
 
@@ -195,7 +195,10 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
     /* The column that Up and Down keep, nil after any other change of the selection. */
     float                       _stickyXLocation;
 
-    CPArray                     _selectionSpans;
+    /* The background colors and the selection in view, in the order in which they were filled. */
+    CPArray                     _backgroundBoxes;
+    unsigned                    _usedBackgroundBoxCount;
+
     CPView                      _observedClipView;
     CGRect                      _exposedRect;
 
@@ -306,6 +309,8 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
         _DOMElement.style.cursor = "text";
     }
 
+    _backgroundBoxes = [];
+    _usedBackgroundBoxCount = 0;
     _selectionRange = CPMakeRange(0, 0);
     _selectionDirection = 0;
     _usesRuler = YES;
@@ -1322,10 +1327,79 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
 }
 
 - (void)displayRectIgnoringOpacity:(CGRect)aRect inContext:(CPGraphicsContext)aGraphicsContext
-{   if ([self isHidden])
-       return;
+{
+    /*
+        A text view draws with elements, and needs no canvas. A canvas has a maximum size, and a text view can be
+        taller. Only a layout manager that draws something itself needs one. The canvas stays, so it is also used if
+        the text view gets another layout manager.
 
-    [self drawRect:aRect];
+        The rectangle is cleared and drawn again. Its edges lie on whole points, because a pixel that is only partly
+        in it would become paler each time the insertion point blinks.
+    */
+    if (_graphicsContext || [_layoutManager _hasCustomDrawing])
+        [super displayRectIgnoringOpacity:CGRectIntegral(aRect) inContext:aGraphicsContext];
+    else if (![self isHidden])
+        [self drawRect:aRect];
+}
+
+/* @ignore
+    Has the layout manager draw the text in a rectangle: first the background and the selection, then the glyphs. It
+    always draws whole lines, because a subclass can draw where a line has no glyph, for example at its end.
+*/
+- (void)_drawTextInRect:(CGRect)aRect
+{
+    _usedBackgroundBoxCount = 0;
+
+    if (_layoutManager)
+    {
+        var context = [CPGraphicsContext currentContext],
+            exposedRect = [self exposedRect],
+            offsetX = -_textContainerOrigin.x,
+            offsetY = -_textContainerOrigin.y,
+
+            // Every pass draws all boxes in view. In a graphics context, what is outside of the rectangle stays.
+            backgroundRect = context ? CGRectIntersection(aRect, exposedRect) : exposedRect,
+            backgroundRange = [_layoutManager _rangeOfLinesInRect:CGRectOffset(backgroundRect, offsetX, offsetY) inTextContainer:_textContainer],
+            glyphRange = [_layoutManager _rangeOfLinesInRect:CGRectOffset(aRect, offsetX, offsetY) inTextContainer:_textContainer];
+
+        // A line can be higher than the rectangle. A translucent color would be drawn there a second time.
+        if (context)
+            CGContextClipToRect([context graphicsPort], aRect);
+
+        if (backgroundRange.length)
+            [_layoutManager drawBackgroundForGlyphRange:backgroundRange atPoint:_textContainerOrigin];
+
+        if (glyphRange.length)
+            [_layoutManager drawGlyphsForGlyphRange:glyphRange atPoint:_textContainerOrigin];
+    }
+
+    // The boxes that are left over from the last pass.
+    for (var i = _usedBackgroundBoxCount; i < _backgroundBoxes.length; i++)
+        [_backgroundBoxes[i] removeFromTextView];
+
+    _backgroundBoxes.length = _usedBackgroundBoxCount;
+}
+
+/* @ignore
+    Fills rectangles behind the text without a graphics context. The boxes of the last pass are used again.
+*/
+- (void)_fillBackgroundRectArray:(CPArray)rectArray count:(unsigned)rectCount color:(CPColor)aColor
+{
+    for (var i = 0; i < rectCount; i++, _usedBackgroundBoxCount++)
+    {
+        if (_usedBackgroundBoxCount === _backgroundBoxes.length)
+            _backgroundBoxes.push([[_CPTextBackgroundBox alloc] initWithTextView:self]);
+
+        [_backgroundBoxes[_usedBackgroundBoxCount] setRect:rectArray[i] color:aColor];
+    }
+}
+
+/* @ignore
+    Returns the color behind the selected text. It is another one while the text view does not have the focus.
+*/
+- (CPColor)_selectionHighlightColor
+{
+    return [self _isFocused] ? [_selectedTextAttributes objectForKey:CPBackgroundColorAttributeName] : [CPColor _selectedTextBackgroundColorUnfocussed];
 }
 
 - (void)drawRect:(CGRect)aRect
@@ -1333,34 +1407,7 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
     if (!CPDOMAvailable)
         return;
 
-    var range = _layoutManager ? [_layoutManager glyphRangeForBoundingRect:aRect inTextContainer:_textContainer] : CPMakeRange(0, 0);
-
-    for (var i = 0; i < [_selectionSpans count]; i++)
-        [_selectionSpans[i] removeFromTextView];
-
-    _selectionSpans = [];
-
-    if (_selectionRange.length)
-    {
-        var rects = [_layoutManager rectArrayForCharacterRange:_selectionRange
-                                  withinSelectedCharacterRange:_selectionRange
-                                               inTextContainer:_textContainer
-                                                     rectCount:nil],
-            effectiveSelectionColor = [self _isFocused] ? [_selectedTextAttributes objectForKey:CPBackgroundColorAttributeName] : [CPColor _selectedTextBackgroundColorUnfocussed],
-            lengthRect = rects.length;
-
-        for (var i = 0; i < lengthRect; i++)
-        {
-            rects[i].origin.x += _textContainerOrigin.x;
-            rects[i].origin.y += _textContainerOrigin.y;
-
-            var newSpan = [[_CPSelectionBox alloc] initWithTextView:self rect:rects[i] color:effectiveSelectionColor];
-            [_selectionSpans addObject:newSpan];
-        }
-    }
-
-    if (range.length)
-        [_layoutManager drawGlyphsForGlyphRange:range atPoint:_textContainerOrigin];
+    [self _drawTextInRect:aRect];
 
     if ([self shouldDrawInsertionPoint])
     {
@@ -1457,7 +1504,8 @@ Sets the selection to a range of characters in response to user action.
         newSelectionRange = [self selectionRangeForProposedRange:range granularity:[self selectionGranularity]];
     }
 
-    var isNewSelection = !CPEqualRanges(newSelectionRange, _selectionRange);
+    var isNewSelection = !CPEqualRanges(newSelectionRange, _selectionRange),
+        formerSelectionRange = _selectionRange;
 
     if (isNewSelection)
         _selectionRange = newSelectionRange;
@@ -1476,7 +1524,11 @@ Sets the selection to a range of characters in response to user action.
     if (newSelectionRange.length)
     {
         if (isNewSelection)
+        {
+            // In a graphics context, the old highlight stays where nothing is drawn again.
+            [_layoutManager invalidateDisplayForGlyphRange:formerSelectionRange];
             [_layoutManager invalidateDisplayForGlyphRange:newSelectionRange];
+        }
     }
     else
         [self setNeedsDisplay:YES];
@@ -5558,24 +5610,31 @@ var CPTextViewAllowsUndoKey = @"CPTextViewAllowsUndoKey",
 @end
 
 
-@implementation _CPSelectionBox : CPObject
+/* @ignore
+    A filled rectangle behind the text of a text view: a part of a background color or of the selection. A box that
+    was added later is in front of the earlier ones.
+*/
+@implementation _CPTextBackgroundBox : CPObject
 {
-    DOMElement  _selectionBoxDOM;
+    DOMElement  _boxDOM;
     CGRect      _rect;
-    CPColor     _color;
-    CPTextView  _textView;
+    CPString    _colorString;
 }
 
-- (id)initWithTextView:(CPTextView)aTextView rect:(CGRect)aRect color:(CPColor)aColor
+- (id)initWithTextView:(CPTextView)aTextView
 {
-    if (self = [super init])
+    if ((self = [super init]) && CPDOMAvailable)
     {
-        _textView = aTextView;
-        _rect = aRect;
-        _color = aColor;
+        _boxDOM = document.createElement("span");
+        _boxDOM.style.position = "absolute";
+        _boxDOM.style.visibility = "visible";
+        _boxDOM.style.padding = "0px";
+        _boxDOM.style.margin = "0px";
+        _boxDOM.style.whiteSpace = "pre";
+        _boxDOM.style.zIndex = -1000;
+        _boxDOM.oncontextmenu = _boxDOM.onmousedown = _boxDOM.onselectstart = function () { return false; };
 
-        [self _createSpan];
-        _textView._DOMElement.appendChild(_selectionBoxDOM);
+        aTextView._DOMElement.appendChild(_boxDOM);
     }
 
     return self;
@@ -5583,28 +5642,29 @@ var CPTextViewAllowsUndoKey = @"CPTextViewAllowsUndoKey",
 
 - (void)removeFromTextView
 {
-    _textView._DOMElement.removeChild(_selectionBoxDOM);
+    if (CPDOMAvailable)
+        _boxDOM.parentNode.removeChild(_boxDOM);
 }
 
-- (void)_createSpan
+- (void)setRect:(CGRect)aRect color:(CPColor)aColor
 {
+    var colorString = [aColor cssString];
+
+    // A text view is drawn each time the insertion point blinks. The boxes are the same then.
+    if (_rect && CGRectEqualToRect(_rect, aRect) && _colorString === colorString)
+        return;
+
+    _rect = CGRectMakeCopy(aRect);
+    _colorString = colorString;
+
     if (!CPDOMAvailable)
         return;
 
-    _selectionBoxDOM = document.createElement("span");
-    _selectionBoxDOM.style.position = "absolute";
-    _selectionBoxDOM.style.visibility = "visible";
-    _selectionBoxDOM.style.padding = "0px";
-    _selectionBoxDOM.style.margin = "0px";
-    _selectionBoxDOM.style.whiteSpace = "pre";
-    _selectionBoxDOM.style.backgroundColor = [_color cssString];
-
-    _selectionBoxDOM.style.width = (_rect.size.width) + "px";
-    _selectionBoxDOM.style.left = (_rect.origin.x) + "px";
-    _selectionBoxDOM.style.top = (_rect.origin.y) + "px";
-    _selectionBoxDOM.style.height = (_rect.size.height) + "px";
-    _selectionBoxDOM.style.zIndex = -1000;
-    _selectionBoxDOM.oncontextmenu = _selectionBoxDOM.onmousedown = _selectionBoxDOM.onselectstart = function () { return false; };
+    _boxDOM.style.backgroundColor = colorString;
+    _boxDOM.style.left = _rect.origin.x + "px";
+    _boxDOM.style.top = _rect.origin.y + "px";
+    _boxDOM.style.width = _rect.size.width + "px";
+    _boxDOM.style.height = _rect.size.height + "px";
 }
 
 @end

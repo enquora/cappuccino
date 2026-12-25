@@ -30,6 +30,7 @@
 @import "KerningExample.j"
 @import "ListExample.j"
 @import "LoremIpsum.j"
+@import "RoundedHighlightLayoutManager.j"
 @import "TableExample.j"
 @import "ToolbarSwitch.j"
 @import "UnderlineExample.j"
@@ -797,7 +798,7 @@ function compareZoomLevels(aLevel, anotherLevel)
 
     The changes are made between beginEditing and endEditing, so that the text
     is laid out once, not once for each tag. The colour is translucent, so
-    that a selection behind the text can still be seen.
+    that the text can be read in the light and in the dark appearance.
 */
 - (void)updateTagsInRange:(CPRange)aRange
 {
@@ -820,19 +821,43 @@ function compareZoomLevels(aLevel, anotherLevel)
 }
 
 /*!
+    Draws highlighted and selected text with round corners, or with square
+    ones again. Format > Round Highlights sends this action.
+
+    A layout manager of the application does the drawing, see
+    RoundedHighlightLayoutManager. The text container exchanges the layout
+    manager, and the text view goes on with the same text and selection.
+*/
+- (@action)toggleRoundsHighlights:(id)aSender
+{
+    var layoutManagerClass = [self roundsHighlights] ? [CPLayoutManager class] : [RoundedHighlightLayoutManager class];
+
+    [[textView textContainer] replaceLayoutManager:[[layoutManagerClass alloc] init]];
+}
+
+/*!
+    Returns whether highlighted text has round corners in this document.
+*/
+- (BOOL)roundsHighlights
+{
+    return [[textView layoutManager] isKindOfClass:[RoundedHighlightLayoutManager class]];
+}
+
+/*!
     Validates the menu items whose actions this controller handles.
 
     AppKit calls this method before it shows a menu, for each item whose
     action reaches this controller through the responder chain. For Allow
     Undo, it sets the item's check mark from the active document's text
     view, so the mark follows the document whose window is in front. The check
-    mark of Highlight Tags and the title of Prevent Editing follow that
-    document in the same way. In Format > Line Break, the mode of the
-    paragraph at the selection is checked. These commands, and those that
-    insert sample content, are disabled while the document is read-only.
-    The text view itself validates Edit > Insert > Image…. For the zoom
-    commands, this method checks the current zoom level and disables commands
-    that would not change the magnification. Every other item is enabled.
+    marks of Highlight Tags and Round Highlights and the title of Prevent
+    Editing follow that document in the same way. In Format > Line Break, the
+    mode of the paragraph at the selection is checked. These commands, and
+    those that insert sample content, are disabled while the document is
+    read-only. The text view itself validates Edit > Insert > Image…. For
+    the zoom commands, this method checks the current zoom level and disables
+    commands that would not change the magnification. Every other item is
+    enabled.
 */
 - (BOOL)validateMenuItem:(CPMenuItem)aMenuItem
 {
@@ -847,6 +872,9 @@ function compareZoomLevels(aLevel, anotherLevel)
 
     if (action === @selector(toggleHighlightsTags:))
         [aMenuItem setState:_highlightsTags ? CPOnState : CPOffState];
+
+    if (action === @selector(toggleRoundsHighlights:))
+        [aMenuItem setState:[self roundsHighlights] ? CPOnState : CPOffState];
 
     if (action === @selector(changeLineBreakMode:))
     {

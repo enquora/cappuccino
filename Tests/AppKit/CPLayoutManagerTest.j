@@ -44,9 +44,56 @@ var CPLayoutManagerTestLineColors = [];
 */
 @implementation _CPLayoutManagerTestDrawnLineFragment : _CPLineFragment
 
-- (id)createDOMElementWithText:(CPString)aString andFont:(CPFont)aFont andColor:(CPColor)fgColor andBackgroundColor:(CPColor)bgColor
+- (id)createDOMElementWithText:(CPString)aString andFont:(CPFont)aFont andColor:(CPColor)fgColor
 {
     return {style: {}};
+}
+
+@end
+
+/*
+    The backgrounds that were filled, each with the characters, the rectangles, the color, and the color that was set
+    in the graphics context.
+*/
+var CPLayoutManagerTestFills = [];
+
+/*
+    Notes the backgrounds that it would fill.
+*/
+@implementation _CPLayoutManagerTestFillingLayoutManager : CPLayoutManager
+
+- (void)fillBackgroundRectArray:(CPArray)rectArray count:(unsigned)rectCount forCharacterRange:(CPRange)charRange color:(CPColor)aColor
+{
+    var graphicsPort = [[CPGraphicsContext currentContext] graphicsPort];
+
+    CPLayoutManagerTestFills.push({
+        range: CPStringFromRange(charRange),
+        rects: rectArray.slice(0, rectCount).map(function(aRect) { return CPStringFromRect(aRect); }),
+        color: aColor,
+        fillStyle: graphicsPort ? graphicsPort.gState.fillStyle : nil
+    });
+}
+
+@end
+
+/*
+    The steps in which a text was drawn, with the glyphs of each.
+*/
+var CPLayoutManagerTestSteps = [];
+
+/*
+    Notes the steps, and draws nothing.
+*/
+@implementation _CPLayoutManagerTestStepsLayoutManager : CPLayoutManager
+
+- (void)drawBackgroundForGlyphRange:(CPRange)aRange atPoint:(CGPoint)aPoint
+{
+    CPLayoutManagerTestSteps.push(@"background " + CPStringFromRange(aRange));
+}
+
+- (void)drawGlyphsForGlyphRange:(CPRange)aRange atPoint:(CGPoint)aPoint
+{
+    CPLayoutManagerTestSteps.push(@"glyphs " + CPStringFromRange(aRange));
 }
 
 @end
@@ -134,6 +181,11 @@ var CPLayoutManagerTestLineColors = [];
     font._lineHeight = 12.0;
 
     CPLayoutManagerTestDrawnLines = [];
+    CPLayoutManagerTestFills = [];
+    CPLayoutManagerTestSteps = [];
+
+    // Another test can have left its graphics context.
+    [CPGraphicsContext setCurrentContext:nil];
 }
 
 - (void)tearDown
@@ -752,18 +804,16 @@ var CPLayoutManagerTestLineColors = [];
 // MARK: - Colors
 
 /*
-    Lays out three letters with a dynamic color and a translucent background of the same color. Without a browser
-    a run has no element, so it gets a plain object with a style. The element is already in the text view.
+    Lays out three letters with a dynamic color. Without a browser a run has no element, so it gets a plain object
+    with a style. The element is already in the text view.
 */
-- (void)layOutTextWithDynamicColorsInDarkTheme:(CPTheme)aTheme
+- (void)layOutTextWithDynamicColorInDarkTheme:(CPTheme)aTheme
 {
     var text = [self attributedStringWithString:@"abc" lineSpacing:0.0],
-        color = [[_CPLayoutManagerTestColor alloc] _initDynamicColor],
-        range = CPMakeRange(0, 3);
+        color = [[_CPLayoutManagerTestColor alloc] _initDynamicColor];
 
     [color setDarkTheme:aTheme];
-    [text addAttribute:CPForegroundColorAttributeName value:color range:range];
-    [text addAttribute:CPBackgroundColorAttributeName value:[color colorWithAlphaComponent:0.5] range:range];
+    [text addAttribute:CPForegroundColorAttributeName value:color range:CPMakeRange(0, 3)];
     [self layOutAttributedString:text];
 
     var run = layoutManager._lineFragments[0]._runs[0];
@@ -773,10 +823,9 @@ var CPLayoutManagerTestLineColors = [];
 }
 
 /*
-    Draws the text as a text view with this appearance and this theme does, and returns the CSS colors of its
-    element: the text and the background.
+    Draws the text as a text view with this appearance and this theme does, and returns the CSS color of its element.
 */
-- (CPArray)colorsAfterDrawingInAppearanceNamed:(CPString)aName theme:(CPTheme)aTheme
+- (CPString)colorAfterDrawingInAppearanceNamed:(CPString)aName theme:(CPTheme)aTheme
 {
     var previousAppearance = _CPAppearanceBeginDrawing([CPAppearance appearanceNamed:aName]),
         previousTheme = _CPThemeBeginDrawing(aTheme);
@@ -791,12 +840,10 @@ var CPLayoutManagerTestLineColors = [];
         _CPAppearanceEndDrawing(previousAppearance);
     }
 
-    var style = layoutManager._lineFragments[0]._runs[0].elem.style;
-
-    return [style.color, style.backgroundColor];
+    return layoutManager._lineFragments[0]._runs[0].elem.style.color;
 }
 
-- (void)testDrawnTextTakesTheColorsOfAnotherAppearanceOrTheme
+- (void)testDrawnTextTakesTheColorOfAnotherAppearanceOrTheme
 {
     var theme = [[CPTheme alloc] initWithName:@"CPLayoutManagerTest"],
         darkTheme = [[CPTheme alloc] initWithName:@"CPLayoutManagerTestDark"],
@@ -804,27 +851,229 @@ var CPLayoutManagerTestLineColors = [];
         themes = [theme, theme, darkTheme, theme],
         expectedColors = [[CPColor blackColor], [CPColor whiteColor], [CPColor greenColor], [CPColor blackColor]];
 
-    [self layOutTextWithDynamicColorsInDarkTheme:darkTheme];
+    [self layOutTextWithDynamicColorInDarkTheme:darkTheme];
 
     for (var i = 0; i < names.length; i++)
-        [self assert:[[expectedColors[i] cssString], [[expectedColors[i] colorWithAlphaComponent:0.5] cssString]]
-              equals:[self colorsAfterDrawingInAppearanceNamed:names[i] theme:themes[i]]
+        [self assert:[expectedColors[i] cssString]
+              equals:[self colorAfterDrawingInAppearanceNamed:names[i] theme:themes[i]]
              message:names[i] + @", " + [themes[i] name]];
 }
 
 /*
     Text is drawn often, for example each time the insertion point blinks.
 */
-- (void)testTheColorsAreWrittenOnlyWhenTheAppearanceOrTheThemeChanges
+- (void)testTheColorIsWrittenOnlyWhenTheAppearanceOrTheThemeChanges
 {
     var theme = [[CPTheme alloc] initWithName:@"CPLayoutManagerTest"];
 
-    [self layOutTextWithDynamicColorsInDarkTheme:nil];
-    [self colorsAfterDrawingInAppearanceNamed:CPAppearanceNameAqua theme:theme];
+    [self layOutTextWithDynamicColorInDarkTheme:nil];
+    [self colorAfterDrawingInAppearanceNamed:CPAppearanceNameAqua theme:theme];
 
-    layoutManager._lineFragments[0]._runs[0].elem.style = {color: @"unchanged", backgroundColor: @"unchanged"};
+    layoutManager._lineFragments[0]._runs[0].elem.style = {color: @"unchanged"};
 
-    [self assert:[@"unchanged", @"unchanged"] equals:[self colorsAfterDrawingInAppearanceNamed:CPAppearanceNameAqua theme:theme]];
+    [self assert:@"unchanged" equals:[self colorAfterDrawingInAppearanceNamed:CPAppearanceNameAqua theme:theme]];
+}
+
+// MARK: - Backgrounds
+
+/*
+    Returns a text view that shows "abc" and "def" on two lines, laid out by a layout manager of this class. The
+    characters from "b" to "e" have this background.
+
+    The first letter of each line begins at 5 points and is 10 points wide. The text container is 300 points wide.
+*/
+- (CPTextView)textViewWithBackgroundColor:(CPColor)aColor layoutManagerClass:(Class)aClass
+{
+    var text = [self attributedStringWithString:@"abc\ndef" lineSpacing:0.0];
+
+    [text addAttribute:CPBackgroundColorAttributeName value:aColor range:CPMakeRange(1, 5)];
+    [self layOutAttributedString:text];
+
+    var textView = [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 24.0) textContainer:firstContainer];
+
+    layoutManager = [[aClass alloc] init];
+    [firstContainer replaceLayoutManager:layoutManager];
+
+    return textView;
+}
+
+/*
+    Checks the background that was filled at this place in the order.
+*/
+- (void)assertFillAtIndex:(unsigned)anIndex range:(CPRange)aRange rects:(CPArray)someRects color:(CPColor)aColor
+{
+    var fill = CPLayoutManagerTestFills[anIndex];
+
+    [self assert:CPStringFromRange(aRange) equals:fill.range];
+    [self assert:someRects.map(function(aRect) { return CPStringFromRect(aRect); }) equals:fill.rects];
+    [self assert:[aColor cssString] equals:[fill.color cssString]];
+}
+
+/*
+    There is a rectangle for each line, as wide as the characters. A line end has no width. The point is the origin
+    of the text container.
+*/
+- (void)testTheBackgroundOfTextIsFilledOnEachLine
+{
+    [self textViewWithBackgroundColor:[CPColor greenColor] layoutManagerClass:[_CPLayoutManagerTestFillingLayoutManager class]];
+    [layoutManager drawBackgroundForGlyphRange:CPMakeRange(0, 7) atPoint:CGPointMake(2.0, 3.0)];
+
+    [self assert:1 equals:CPLayoutManagerTestFills.length];
+    [self assertFillAtIndex:0
+                      range:CPMakeRange(1, 5)
+                      rects:[CGRectMake(17.0, 3.0, 20.0, 12.0), CGRectMake(7.0, 15.0, 20.0, 12.0)]
+                      color:[CPColor greenColor]];
+}
+
+/*
+    The selection goes on in the second line, so in the first one it reaches to the edge of the text container.
+*/
+- (void)testTheSelectionIsFilledAfterTheBackground
+{
+    var textView = [self textViewWithBackgroundColor:[CPColor greenColor] layoutManagerClass:[_CPLayoutManagerTestFillingLayoutManager class]];
+
+    [textView setSelectedRange:CPMakeRange(2, 3)];
+    [layoutManager drawBackgroundForGlyphRange:CPMakeRange(0, 7) atPoint:CGPointMakeZero()];
+
+    [self assert:2 equals:CPLayoutManagerTestFills.length];
+    [self assert:@"{1, 5}" equals:CPLayoutManagerTestFills[0].range];
+    [self assertFillAtIndex:1
+                      range:CPMakeRange(2, 3)
+                      rects:[CGRectMake(25.0, 0.0, 275.0, 12.0), CGRectMake(5.0, 12.0, 10.0, 12.0)]
+                      color:[CPColor _selectedTextBackgroundColorUnfocussed]];
+}
+
+/*
+    All of the text is selected, and one line is drawn at a time.
+*/
+- (void)testOnlyTheGlyphsThatAreDrawnHaveABackground
+{
+    var textView = [self textViewWithBackgroundColor:[CPColor greenColor] layoutManagerClass:[_CPLayoutManagerTestFillingLayoutManager class]],
+        selectionColor = [CPColor _selectedTextBackgroundColorUnfocussed];
+
+    [textView setSelectedRange:CPMakeRange(0, 7)];
+    [layoutManager drawBackgroundForGlyphRange:CPMakeRange(0, 4) atPoint:CGPointMakeZero()];
+    [layoutManager drawBackgroundForGlyphRange:CPMakeRange(4, 3) atPoint:CGPointMakeZero()];
+
+    [self assert:4 equals:CPLayoutManagerTestFills.length];
+    [self assertFillAtIndex:0 range:CPMakeRange(1, 3) rects:[CGRectMake(15.0, 0.0, 20.0, 12.0)] color:[CPColor greenColor]];
+    [self assertFillAtIndex:1 range:CPMakeRange(0, 4) rects:[CGRectMake(5.0, 0.0, 295.0, 12.0)] color:selectionColor];
+    [self assertFillAtIndex:2 range:CPMakeRange(4, 2) rects:[CGRectMake(5.0, 12.0, 20.0, 12.0)] color:[CPColor greenColor]];
+    [self assertFillAtIndex:3 range:CPMakeRange(4, 3) rects:[CGRectMake(5.0, 12.0, 30.0, 12.0)] color:selectionColor];
+}
+
+/*
+    A subclass can fill a shape of its own without setting the color. Afterwards the graphics context has its former
+    color again.
+*/
+- (void)testTheColorOfABackgroundIsSetInTheGraphicsContext
+{
+    var graphicsPort = {path: NULL, gState: CGGStateCreate(), gStateStack: []},
+        formerFillStyle = graphicsPort.gState.fillStyle;
+
+    [self textViewWithBackgroundColor:[CPColor greenColor] layoutManagerClass:[_CPLayoutManagerTestFillingLayoutManager class]];
+    [CPGraphicsContext setCurrentContext:[CPGraphicsContext graphicsContextWithGraphicsPort:graphicsPort flipped:YES]];
+
+    try
+    {
+        [layoutManager drawBackgroundForGlyphRange:CPMakeRange(0, 7) atPoint:CGPointMakeZero()];
+    }
+    finally
+    {
+        [CPGraphicsContext setCurrentContext:nil];
+    }
+
+    [self assert:[[CPColor greenColor] cssString] equals:CPLayoutManagerTestFills[0].fillStyle];
+    [self assert:formerFillStyle equals:graphicsPort.gState.fillStyle];
+}
+
+/*
+    The text view has a box for each rectangle. The next time it is drawn, the boxes are used again, and those that
+    are left over are removed.
+*/
+- (void)testATextViewFillsBackgroundsWithBoxes
+{
+    var textView = [self textViewWithBackgroundColor:[CPColor greenColor] layoutManagerClass:[CPLayoutManager class]],
+        origin = [textView textContainerOrigin],
+        green = [[CPColor greenColor] cssString],
+        gray = [[CPColor _selectedTextBackgroundColorUnfocussed] cssString];
+
+    [textView setSelectedRange:CPMakeRange(2, 3)];
+    [textView _drawTextInRect:[textView bounds]];
+
+    var boxes = textView._backgroundBoxes.slice();
+
+    [self assert:[green, green, gray, gray] equals:boxes.map(function(aBox) { return aBox._colorString; })];
+    [self assert:CPStringFromRect(CGRectMake(15.0 + origin.x, origin.y, 20.0, 12.0)) equals:CPStringFromRect(boxes[0]._rect)];
+    [self assert:CPStringFromRect(CGRectMake(5.0 + origin.x, 12.0 + origin.y, 10.0, 12.0)) equals:CPStringFromRect(boxes[3]._rect)];
+
+    [textView setSelectedRange:CPMakeRange(0, 0)];
+    [textView _drawTextInRect:[textView bounds]];
+
+    [self assert:2 equals:textView._backgroundBoxes.length];
+    [self assert:boxes[0] same:textView._backgroundBoxes[0]];
+    [self assert:boxes[1] same:textView._backgroundBoxes[1]];
+}
+
+- (void)testTheBackgroundTakesTheColorOfAnotherAppearance
+{
+    var textView = [self textViewWithBackgroundColor:[[_CPLayoutManagerTestColor alloc] _initDynamicColor] layoutManagerClass:[CPLayoutManager class]],
+        theme = [[CPTheme alloc] initWithName:@"CPLayoutManagerTest"],
+        names = [CPAppearanceNameAqua, CPAppearanceNameDarkAqua],
+        expectedColors = [[CPColor blackColor], [CPColor whiteColor]];
+
+    for (var i = 0; i < names.length; i++)
+    {
+        var previousAppearance = _CPAppearanceBeginDrawing([CPAppearance appearanceNamed:names[i]]),
+            previousTheme = _CPThemeBeginDrawing(theme);
+
+        try
+        {
+            [textView _drawTextInRect:[textView bounds]];
+        }
+        finally
+        {
+            _CPThemeEndDrawing(previousTheme);
+            _CPAppearanceEndDrawing(previousAppearance);
+        }
+
+        [self assert:[expectedColors[i] cssString] equals:textView._backgroundBoxes[0]._colorString message:names[i]];
+    }
+}
+
+- (void)testATextViewDrawsTheBackgroundBeforeTheGlyphs
+{
+    var textView = [self textViewWithBackgroundColor:[CPColor greenColor] layoutManagerClass:[_CPLayoutManagerTestStepsLayoutManager class]];
+
+    [textView _drawTextInRect:[textView bounds]];
+
+    [self assert:[@"background {0, 7}", @"glyphs {0, 7}"] equals:CPLayoutManagerTestSteps];
+}
+
+/*
+    The text view makes a graphics context only for a subclass that draws something itself.
+*/
+- (void)testOnlyASubclassThatDrawsNeedsAGraphicsContext
+{
+    [self assertFalse:[[[CPLayoutManager alloc] init] _hasCustomDrawing]];
+    [self assertTrue:[[[_CPLayoutManagerTestFillingLayoutManager alloc] init] _hasCustomDrawing]];
+    [self assertTrue:[[[_CPLayoutManagerTestStepsLayoutManager alloc] init] _hasCustomDrawing]];
+}
+
+/*
+    The lines are 12 points high, and the second one is empty.
+*/
+- (void)testALineThatIsPartlyInViewIsDrawnAsAWhole
+{
+    var tops = [0.0, 13.0, 11.0, 40.0],
+        expectedRanges = [@"{0, 4}", @"{4, 1}", @"{0, 5}", @"{0, 0}"];
+
+    [self layOutAttributedString:[self attributedStringWithString:@"abc\n\ndef" lineSpacing:0.0]];
+
+    for (var i = 0; i < tops.length; i++)
+        [self assert:expectedRanges[i]
+              equals:CPStringFromRange([layoutManager _rangeOfLinesInRect:CGRectMake(0.0, tops[i], 300.0, 10.0) inTextContainer:firstContainer])
+             message:@"top " + tops[i]];
 }
 
 // MARK: - Underlines
@@ -1035,9 +1284,9 @@ var CPLayoutManagerTestLineColors = [];
     run.elem = {style: {}};
     run.DOMactive = YES;
 
-    [self colorsAfterDrawingInAppearanceNamed:CPAppearanceNameAqua theme:theme];
-    [self colorsAfterDrawingInAppearanceNamed:CPAppearanceNameDarkAqua theme:theme];
-    [self colorsAfterDrawingInAppearanceNamed:CPAppearanceNameDarkAqua theme:theme];
+    [self colorAfterDrawingInAppearanceNamed:CPAppearanceNameAqua theme:theme];
+    [self colorAfterDrawingInAppearanceNamed:CPAppearanceNameDarkAqua theme:theme];
+    [self colorAfterDrawingInAppearanceNamed:CPAppearanceNameDarkAqua theme:theme];
 
     [self assert:[[[CPColor blackColor] cssString], [[CPColor whiteColor] cssString]] equals:CPLayoutManagerTestLineColors];
 }
@@ -1067,7 +1316,7 @@ var CPLayoutManagerTestLineColors = [];
 */
 - (CPString)shadowAfterDrawingInAppearanceNamed:(CPString)aName
 {
-    [self colorsAfterDrawingInAppearanceNamed:aName theme:nil];
+    [self colorAfterDrawingInAppearanceNamed:aName theme:nil];
 
     return layoutManager._lineFragments[0]._runs[0].elem.style.textShadow;
 }
@@ -1165,7 +1414,7 @@ var CPLayoutManagerTestLineColors = [];
 - (void)testTextIsDrawnWithItsKerning
 {
     [self layOutTextWithAttribute:CPKernAttributeName value:3.0];
-    [self colorsAfterDrawingInAppearanceNamed:CPAppearanceNameAqua theme:nil];
+    [self colorAfterDrawingInAppearanceNamed:CPAppearanceNameAqua theme:nil];
 
     [self assert:@"3px" equals:layoutManager._lineFragments[0]._runs[0].elem.style.letterSpacing];
 }

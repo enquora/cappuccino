@@ -1743,13 +1743,47 @@
     [[textView textStorage] appendAttributedString:line];
 
     var lastRect = [self rectOfLineAtCharacterIndex:29],
-        newRect = [self rectOfLineAtCharacterIndex:35];
+        newRect = [self rectOfLineAtCharacterIndex:35],
+        origin = [textView textContainerOrigin];
 
     // Five letters, and the padding at both ends.
     [self assert:60.0 equals:CGRectGetWidth([[textView layoutManager] lineFragmentUsedRectForGlyphAtIndex:35 effectiveRange:nil])];
     [self assert:CGRectGetMaxY(lastRect) equals:CGRectGetMinY(newRect)];
     [self assertTrue:CGSizeEqualToSize(size, [textView frameSize])];
-    [self assertTrue:[textView needsDisplay] && CGRectContainsRect(textView._dirtyRect, newRect)];
+
+    // A view is marked for drawing in its own coordinate system, and a line has that of the text container.
+    [self assertTrue:[textView needsDisplay] && CGRectContainsRect(textView._dirtyRect, CGRectOffset(newRect, origin.x, origin.y))];
+}
+
+- (void)testALineIsMarkedForDrawingWhereTheTextContainerStands
+{
+    [self showString:@"one\ntwo"];
+    [textView setTextContainerInset:CGSizeMake(10.0, 20.0)];
+
+    var layoutManager = [textView layoutManager],
+        secondLine = CPMakeRange(4, 3);
+
+    textView._dirtyRect = nil;
+    [layoutManager invalidateDisplayForGlyphRange:secondLine];
+
+    [self assert:CPStringFromRect(CGRectOffset([self rectOfLineAtCharacterIndex:4], 10.0, 20.0))
+          equals:CPStringFromRect(textView._dirtyRect)];
+}
+
+/*
+    The second line is no longer selected, and has to lose its highlight.
+*/
+- (void)testTheFormerSelectionIsMarkedForDrawing
+{
+    [self showString:@"one\ntwo"];
+    [textView setSelectedRange:CPMakeRange(0, 7)];
+
+    var origin = [textView textContainerOrigin];
+
+    textView._dirtyRect = nil;
+    [textView setSelectedRange:CPMakeRange(0, 2)];
+
+    [self assertTrue:CGRectContainsRect(textView._dirtyRect, CGRectOffset([self rectOfLineAtCharacterIndex:4], origin.x, origin.y))];
 }
 
 - (void)testRightAlignedTextIsMarkedForDrawingWhereItStands

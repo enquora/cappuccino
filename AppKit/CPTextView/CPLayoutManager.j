@@ -26,6 +26,7 @@
 
 @import "CPText.j"
 @import "CGContext.j"
+@import "CPGraphicsContext.j"
 @import "CPTypesetter.j"
 @import "CPFont.j"
 @import "CPCompatibility.j"
@@ -754,7 +755,13 @@ var _CPLigatureCSSValues = {
     var lineFragments = _objectsInRange(_lineFragments, range);
 
     for (var i = 0; i < lineFragments.length; i++)
-        [[lineFragments[i]._textContainer textView] setNeedsDisplayInRect:lineFragments[i]._fragmentRect];
+    {
+        var textView = [lineFragments[i]._textContainer textView],
+            origin = [textView textContainerOrigin];
+
+        if (textView)
+            [textView setNeedsDisplayInRect:CGRectOffset(lineFragments[i]._fragmentRect, origin.x, origin.y)];
+    }
 }
 
 /*!
@@ -932,11 +939,158 @@ var _CPLigatureCSSValues = {
     return range ? range : CPMakeRange(0,0);
 }
 
-- (void)drawBackgroundForGlyphRange:(CPRange)aRange atPoint:(CGPoint)aPoint
+/* @ignore
+    Returns the range of the lines that are at least partly in a rectangle, from the start of the first line to the
+    end of the last one. If there are none, both the location and the length of the range are 0.
+    @param aRect the rectangle, in the coordinate system of the text container
+*/
+- (CPRange)_rangeOfLinesInRect:(CGRect)aRect inTextContainer:(CPTextContainer)aTextContainer
 {
+    [self _ensureLayout];
 
+    var range = nil,
+        count = [_lineFragments count];
+
+    for (var i = 0; i < count; i++)
+    {
+        var fragment = _lineFragments[i];
+
+        if (fragment._textContainer === aTextContainer && CGRectIntersectsRect(aRect, fragment._fragmentRect))
+            range = range ? CPUnionRange(range, fragment._range) : CPMakeRangeCopy(fragment._range);
+    }
+
+    return range || CPMakeRange(0, 0);
 }
 
+/* @ignore
+    Returns whether a subclass overrides one of the methods that draw. Its text view then draws with a graphics
+    context, see \c -[CPTextView displayRectIgnoringOpacity:inContext:].
+*/
+- (BOOL)_hasCustomDrawing
+{
+    var theClass = [self class];
+
+    return [@selector(drawBackgroundForGlyphRange:atPoint:),
+            @selector(drawGlyphsForGlyphRange:atPoint:),
+            @selector(fillBackgroundRectArray:count:forCharacterRange:color:)].some(function(aSelector)
+            {
+                return [theClass instanceMethodForSelector:aSelector] !== [CPLayoutManager instanceMethodForSelector:aSelector];
+            });
+}
+
+/*!
+    Draws what is behind the glyphs: first the background color of the text, then the highlight of the selection.
+    A text view sends this message before \c -drawGlyphsForGlyphRange:atPoint:.
+
+    A subclass can override this method to draw something more or something else, but not to change the layout. It
+    draws into the current graphics context, which has the coordinate system of the text view. To change only the
+    shape or the color of the backgrounds, override \c -fillBackgroundRectArray:count:forCharacterRange:color:.
+    @param aRange the range of the glyphs, all of them in one text container
+    @param aPoint the origin of the text container in the coordinate system of the view
+
+    2026-12-25: Problem: a subclass could not change the background or the selection. Cause: this method was empty and
+    nothing sent it. The element of the text had the background color, and the text view drew the selection itself.
+*/
+- (void)drawBackgroundForGlyphRange:(CPRange)aRange atPoint:(CGPoint)aPoint
+{
+    [self _ensureLayout];
+
+    var container = [self textContainerForGlyphAtIndex:aRange.location effectiveRange:nil],
+        textView = [container textView],
+        charRange = CPIntersectionRange([self characterRangeForGlyphRange:aRange actualGlyphRange:nil], CPMakeRange(0, [_textStorage length])),
+        selectedRange = textView ? CPIntersectionRange([textView selectedRange], charRange) : CPMakeRange(0, 0),
+        location = charRange.location;
+
+    while (location < CPMaxRange(charRange))
+    {
+        var coloredRange = CPMakeRange(0, 0),
+            color = [_textStorage attribute:CPBackgroundColorAttributeName
+                                    atIndex:location
+                      longestEffectiveRange:coloredRange
+                                    inRange:charRange];
+
+        if (color)
+            [self _fillBackgroundOfCharacterRange:coloredRange
+                     withinSelectedCharacterRange:CPMakeRange(CPNotFound, 0)
+                                  inTextContainer:container
+                                          atPoint:aPoint
+                                            color:color];
+
+        location = CPMaxRange(coloredRange);
+    }
+
+    if (selectedRange.length)
+        [self _fillBackgroundOfCharacterRange:selectedRange
+                 withinSelectedCharacterRange:[textView selectedRange]
+                              inTextContainer:container
+                                      atPoint:aPoint
+                                        color:[textView _selectionHighlightColor]];
+}
+
+/* @ignore
+    Fills the rectangles of characters, see
+    \c -rectArrayForCharacterRange:withinSelectedCharacterRange:inTextContainer:rectCount:.
+*/
+- (void)_fillBackgroundOfCharacterRange:(CPRange)charRange
+           withinSelectedCharacterRange:(CPRange)selectedCharRange
+                        inTextContainer:(CPTextContainer)aTextContainer
+                                atPoint:(CGPoint)aPoint
+                                  color:(CPColor)aColor
+{
+    var context = [CPGraphicsContext currentContext],
+        rects = [self rectArrayForCharacterRange:charRange
+                    withinSelectedCharacterRange:selectedCharRange
+                                 inTextContainer:aTextContainer
+                                       rectCount:nil];
+
+    // A line end has no width. On an empty line there is nothing to fill then.
+    rects = rects.filter(function(aRect) { return CGRectGetWidth(aRect) > 0.0; })
+                 .map(function(aRect) { return CGRectOffset(aRect, aPoint.x, aPoint.y); });
+
+    if (!rects.length || !aColor)
+        return;
+
+    [context saveGraphicsState];
+
+    if (context)
+        [aColor set];
+
+    [self fillBackgroundRectArray:rects count:rects.length forCharacterRange:charRange color:aColor];
+    [context restoreGraphicsState];
+}
+
+/*!
+    Fills rectangles behind the text with a color. \c -drawBackgroundForGlyphRange:atPoint: sends this message for
+    each background color of the text, and for the selection.
+
+    Do not send this message yourself, but override this method to fill another shape, or with another color. The color
+    is already set in the current graphics context. If you set another one there, restore the first before you return.
+    @param rectArray the rectangles, in the coordinate system of the view
+    @param rectCount the number of rectangles
+    @param charRange the characters that the rectangles belong to
+    @param aColor the color
+*/
+- (void)fillBackgroundRectArray:(CPArray)rectArray count:(unsigned)rectCount forCharacterRange:(CPRange)charRange color:(CPColor)aColor
+{
+    var context = [CPGraphicsContext currentContext];
+
+    if (context)
+        CGContextFillRects([context graphicsPort], rectArray, rectCount);
+
+    // A text view has a graphics context only for a subclass that draws something itself.
+    else
+        [[[self textContainerForGlyphAtIndex:charRange.location effectiveRange:nil] textView] _fillBackgroundRectArray:rectArray count:rectCount color:aColor];
+}
+
+/*!
+    Draws glyphs, with their underlines and strikethroughs, and attachments. A text view sends this message after
+    \c -drawBackgroundForGlyphRange:atPoint:.
+
+    A subclass can override this method to draw something more or something else, but not to change the layout. What
+    it draws into the current graphics context is behind the letters, also after it has sent this message to super.
+    @param aRange the range of the glyphs, all of them in one text container
+    @param aPoint the origin of the text container in the coordinate system of the view
+*/
 - (void)drawGlyphsForGlyphRange:(CPRange)aRange atPoint:(CGPoint)aPoint
 {
     [self _ensureLayout];
@@ -1505,6 +1659,19 @@ var _CPLigatureCSSValues = {
     return index;
 }
 
+/*!
+    Returns the rectangles that hold characters, to draw their background or their highlight. Each line has a
+    rectangle of its own. The rectangles are in the coordinate system of the text container.
+    @param charRange the range of the characters
+    @param selectedCharRange the selection, if the rectangles are for drawing it. It has to contain charRange. Where it
+    goes on in the next line, the rectangle reaches to the edge of the text container. For rectangles that hold only
+    the characters, pass a range with the location \c CPNotFound and the length 0.
+    @param container the text container. Characters in another one have no rectangle.
+    @param rectCount not used. The array has a length.
+
+    2026-12-25: Problem: only the rectangles of the whole selection could be had. Cause: charRange was not used, and
+    without a selection the result was empty.
+*/
 - (CPArray)rectArrayForCharacterRange:(CPRange)charRange
          withinSelectedCharacterRange:(CPRange)selectedCharRange
                       inTextContainer:(CPTextContainer)container
@@ -1513,54 +1680,33 @@ var _CPLigatureCSSValues = {
     [self _ensureLayout];
 
     var rectArray = [],
-        lineFragments = _objectsInRange(_lineFragments, selectedCharRange);
-
-    if (!lineFragments.length)
-        return rectArray;
-
-    var containerSize = [container _layoutSize];
+        lineFragments = _objectsInRange(_lineFragments, charRange),
+        containerWidth = [container _layoutSize].width,
+        endOfSelection = selectedCharRange.location === CPNotFound ? 0 : MIN(CPMaxRange(selectedCharRange), [_textStorage length]);
 
     for (var i = 0; i < lineFragments.length; i++)
     {
-        var fragment = lineFragments[i];
+        var fragment = lineFragments[i],
+            frames = [fragment glyphFrames],
+            rect = nil;
 
-        if (fragment._textContainer === container)
+        if (fragment._textContainer !== container || !frames)
+            continue;
+
+        for (var j = 0; j < frames.length; j++)
         {
-            var frames = [fragment glyphFrames],
-                rect = nil,
-                len = fragment._range.length;
-
-            if (frames)
-            {
-                for (var j = 0; j < len; j++)
-                {
-                    if (j < frames.length && CPLocationInRange(fragment._range.location + j, selectedCharRange))
-                    {
-                        var frame = frames[j];
-
-                        if (frame)
-                        {
-                            var correctedRect = CGRectCreateCopy(frame);
-
-                            if (!rect)
-                                rect = CGRectCreateCopy(correctedRect);
-                            else
-                                rect = CGRectUnion(rect, correctedRect);
-                        }
-                    }
-                }
-            }
-
-            if (rect)
-                rectArray.push(rect);
+            if (frames[j] && CPLocationInRange(fragment._range.location + j, charRange))
+                rect = rect ? CGRectUnion(rect, frames[j]) : CGRectCreateCopy(frames[j]);
         }
+
+        if (!rect)
+            continue;
+
+        if (endOfSelection > CPMaxRange(fragment._range))
+            rect.size.width = containerWidth - rect.origin.x;
+
+        rectArray.push(rect);
     }
-
-    var len = rectArray.length;
-
-    // Each line has one rectangle. Where the selection goes on in the next line, it reaches to the edge.
-    for (var i = 0; i < len - 1; i++)
-        rectArray[i].size.width = containerSize.width - rectArray[i].origin.x;
 
     return rectArray;
 }
@@ -1693,7 +1839,7 @@ var _objectsInRange = function(aList, aRange)
 // MARK: -
 // MARK: Init methods
 
-- (id)createDOMElementWithText:(CPString)aString andFont:(CPFont)aFont andColor:(CPColor)fgColor andBackgroundColor:(CPColor)bgColor
+- (id)createDOMElementWithText:(CPString)aString andFont:(CPFont)aFont andColor:(CPColor)fgColor
 {
 
     if (!aString || aString.length === 0)
@@ -1717,9 +1863,6 @@ var _objectsInRange = function(aList, aRange)
 
     if (fgColor)
         style.color = [fgColor cssString];
-
-    if (bgColor)
-        style.backgroundColor = [bgColor cssString];
 
     if (CPFeatureIsCompatible(CPJavaScriptInnerTextFeature))
         span.innerText = aString;
@@ -1788,7 +1931,6 @@ var _objectsInRange = function(aList, aRange)
                     elem: nil,
                     string: nil,
                     view: isAttachment ? [attributes objectForKey:_CPAttachmentView] : nil,
-                    bgcolor: nil,
                     paragraphStyle: paragraphStyle,
                     underline: underline,
                     baselineOffset: 0.0,
@@ -1885,7 +2027,6 @@ var _objectsInRange = function(aList, aRange)
         font: font,
         elem: nil,
         string: aString,
-        bgcolor: [attributes objectForKey:CPBackgroundColorAttributeName],
         paragraphStyle: [attributes objectForKey:CPParagraphStyleAttributeName] || [CPParagraphStyle defaultParagraphStyle],
         underline: [attributes objectForKey:CPUnderlineStyleAttributeName] || CPUnderlineStyleNone,
         underlineColor: [attributes objectForKey:CPUnderlineColorAttributeName],
@@ -2241,9 +2382,6 @@ var _objectsInRange = function(aList, aRange)
     if (aRun.color)
         aRun.elem.style.color = [aRun.color cssString];
 
-    if (aRun.bgcolor)
-        aRun.elem.style.backgroundColor = [aRun.bgcolor cssString];
-
     if (aRun.shadow)
         aRun.elem.style.textShadow = [aRun.shadow cssString];
 
@@ -2269,7 +2407,7 @@ var _objectsInRange = function(aList, aRange)
 
         if (!run.elem && CPRectIntersectsRect([_textContainer._textView exposedRect], _fragmentRect))
         {
-            run.elem = [self createDOMElementWithText:run.string andFont:run.font andColor:run.color andBackgroundColor:run.bgcolor];
+            run.elem = [self createDOMElementWithText:run.string andFont:run.font andColor:run.color];
 
             if (run.elem)
             {
@@ -2355,16 +2493,6 @@ var _objectsInRange = function(aList, aRange)
     }
 }
 
-- (CPColor)backgroundColorForGlyphAtIndex:(unsigned)index
-{
-    var run = _objectWithLocationInRange(_runs, index);
-
-    if (run)
-        return run.backgroundColor;
-
-    return [CPColor clearColor];
-}
-
 - (BOOL)isVisuallyIdenticalToFragment:(_CPLineFragment)newLineFragment
 {
     var newFragmentRuns= newLineFragment._runs,
@@ -2385,7 +2513,6 @@ var _objectsInRange = function(aList, aRange)
             return NO;
 
         if (newFragmentRuns[i].color !== oldFragmentRuns[i].color || 
-            newFragmentRuns[i].bgcolor !== oldFragmentRuns[i].bgcolor || 
             newFragmentRuns[i].font !== oldFragmentRuns[i].font ||
             newFragmentRuns[i].wordSpacing !== oldFragmentRuns[i].wordSpacing ||
             newFragmentRuns[i].baselineOffset !== oldFragmentRuns[i].baselineOffset)
