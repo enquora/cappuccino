@@ -463,7 +463,14 @@ var CPStringUIDs = new CFMutableDictionary(),
 
     if (segmenter)
     {
-        var segment = segmenter.segment(self).containing(anIndex);
+        /*
+            2026-12-25: Problem: in Safari, the range of an emoji began one character too early. In a text view,
+            the Right arrow key stayed in front of an emoji's neighbor, and Left went past both. Cause: a
+            character above U+FFFF has two halves. Asked about the first, Safari returns a segment that begins at
+            the character before it, see WebKit bug 324036. Asked about the second, it returns the right one.
+        */
+        var index = self.codePointAt(anIndex) > 0xFFFF ? anIndex + 1 : anIndex,
+            segment = segmenter.segment(self).containing(index);
 
         return CPMakeRange(segment.index, segment.segment.length);
     }

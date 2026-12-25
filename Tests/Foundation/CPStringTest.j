@@ -664,6 +664,49 @@
     }
 }
 
+/*
+    These tests run on Node, whose segmenter does not have this fault of Safari's. The function below returns what
+    Safari returns without the correction of WebKit bug 324036. For the first half of a character above U+FFFF,
+    the segment begins at the character before it.
+*/
+- (void)testComposedCharacterSequencesWithTheSegmenterOfSafari
+{
+    var prototype = Intl.Segmenter.prototype,
+        segment = prototype.segment;
+
+    prototype.segment = function(aString)
+    {
+        var boundaries = Array.from(segment.call(this, aString), function(aSegment) { return aSegment.index; });
+
+        return {
+            containing: function(anIndex)
+            {
+                var limit = aString.codePointAt(anIndex) > 0xFFFF ? anIndex : anIndex + 1,
+                    start = boundaries.filter(function(aBoundary) { return aBoundary < limit; }).pop() || 0,
+                    end = boundaries.find(function(aBoundary) { return aBoundary > anIndex; }) || aString.length;
+
+                return { index: start, segment: aString.substring(start, end) };
+            }
+        };
+    };
+
+    try
+    {
+        [self assertSequenceLengths:[1, 2, 1] ofString:@"a\uD83D\uDE00b" named:@"an emoji"];
+        [self assertSequenceLengths:[2, 2] ofString:@"\uD83D\uDE00\uD83D\uDE00" named:@"two emoji"];
+        [self assertSequenceLengths:[1, 4, 1] ofString:@"a\uD83D\uDC4D\uD83C\uDFFDb" named:@"an emoji with a skin tone"];
+        [self assertSequenceLengths:[1, 8, 1]
+                           ofString:@"a\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67b"
+                              named:@"a family of three emoji"];
+        [self assertSequenceLengths:[1, 2, 1] ofString:@"a\uD842\uDFB7b" named:@"an ideogram above U+FFFF"];
+        [self assertSequenceLengths:[1, 2, 1] ofString:@"ae\u0301b" named:@"a letter and a separate accent"];
+    }
+    finally
+    {
+        prototype.segment = segment;
+    }
+}
+
 - (void)testStringByTrimmingCharactersInSet
 {
     var startOneString = @".This is a test startOne",
