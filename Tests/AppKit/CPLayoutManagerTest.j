@@ -798,6 +798,128 @@ var CPLayoutManagerTestDrawnLines = [];
     [self assert:[@"unchanged", @"unchanged"] equals:[self colorsAfterDrawingInAppearanceNamed:CPAppearanceNameAqua theme:theme]];
 }
 
+// MARK: - Underlines
+
+/*
+    Lays out a text and returns the parts of its first line that have a line below them. The characters in aRange
+    have the underline style.
+*/
+- (CPArray)underlinedPartsOfString:(CPString)aString range:(CPRange)aRange style:(CPUnderlineStyle)aStyle
+{
+    var text = [self attributedStringWithString:aString lineSpacing:0.0],
+        parts = [];
+
+    [text addAttribute:CPUnderlineStyleAttributeName value:aStyle range:aRange];
+    [self layOutAttributedString:text];
+
+    var fragment = layoutManager._lineFragments[0];
+
+    for (var i = 0; i < fragment._runs.length; i++)
+    {
+        var run = fragment._runs[i],
+            ranges = [fragment _underlinedRangesOfRun:run];
+
+        for (var j = 0; j < ranges.length; j++)
+            parts.push(run.string.substr(ranges[j].location, ranges[j].length));
+    }
+
+    return parts;
+}
+
+- (JSObject)CSSPropertiesOfUnderlineStyle:(CPUnderlineStyle)aStyle
+{
+    [self layOutFourLines];
+
+    return [layoutManager._lineFragments[0] _CSSPropertiesOfUnderlineStyle:aStyle font:font];
+}
+
+/*
+    A line, a pattern and by-word are combined in one number. The values are those of NSUnderlineStyle.
+*/
+- (void)testALineStyleAndAPatternCanBeCombined
+{
+    [self assert:[0x00, 0x01, 0x02, 0x09]
+          equals:[CPUnderlineStyleNone, CPUnderlineStyleSingle, CPUnderlineStyleThick, CPUnderlineStyleDouble]];
+
+    [self assert:[0x0000, 0x0100, 0x0200, 0x0300, 0x0400]
+          equals:[CPUnderlineStylePatternSolid, CPUnderlineStylePatternDot, CPUnderlineStylePatternDash,
+                  CPUnderlineStylePatternDashDot, CPUnderlineStylePatternDashDotDot]];
+
+    [self assert:0x8000 equals:CPUnderlineStyleByWord];
+}
+
+/*
+    White space at the start and at the end of a line has no underline. Between two words it has one, unless the
+    style is by word.
+*/
+- (void)testWhiteSpaceAtTheEndsOfALineIsNotUnderlined
+{
+    var single = CPUnderlineStyleSingle,
+        byWord = CPUnderlineStyleSingle | CPUnderlineStyleByWord,
+        line = @"  one two  \nthree",
+        texts = [line, line, line, line, line, @"one two  ", @"   "],
+        ranges = [[0, 12], [0, 12], [2, 4], [2, 4], [5, 4], [0, 8], [0, 3]],
+        styles = [single, byWord, single, byWord, single, single, single],
+        expectedParts = [[@"one two"], [@"one", @"two"], [@"one "], [@"one"], [@" two"], [@"one two"], []];
+
+    for (var i = 0; i < texts.length; i++)
+        [self assert:expectedParts[i]
+              equals:[self underlinedPartsOfString:texts[i] range:CPMakeRange(ranges[i][0], ranges[i][1]) style:styles[i]]
+             message:@"text " + i];
+}
+
+/*
+    A pattern and by-word say how a line is drawn, not that there is one.
+*/
+- (void)testAPatternWithoutALineStyleDrawsNoUnderline
+{
+    var styles = [CPUnderlineStyleNone, CPUnderlineStylePatternDot, CPUnderlineStyleByWord];
+
+    for (var i = 0; i < styles.length; i++)
+        [self assert:[] equals:[self underlinedPartsOfString:@"one" range:CPMakeRange(0, 3) style:styles[i]] message:@"style " + i];
+}
+
+/*
+    The browser draws the lines that CSS has a style for. A thick line is twice as thick as a single one, which is
+    1 point with a font of 10 points.
+*/
+- (void)testTheBrowserDrawsTheUnderlinesThatCSSHas
+{
+    var styles = [CPUnderlineStyleSingle,
+                  CPUnderlineStyleThick,
+                  CPUnderlineStyleDouble,
+                  CPUnderlineStyleSingle | CPUnderlineStylePatternDot,
+                  CPUnderlineStyleThick | CPUnderlineStylePatternDash],
+        expectedProperties = [[@"solid", @"auto"], [@"solid", @"2px"], [@"double", @"auto"], [@"dotted", @"auto"], [@"dashed", @"2px"]];
+
+    for (var i = 0; i < styles.length; i++)
+    {
+        var properties = [self CSSPropertiesOfUnderlineStyle:styles[i]];
+
+        [self assert:@"underline" equals:properties.textDecorationLine message:@"style " + i];
+        [self assert:expectedProperties[i] equals:[properties.textDecorationStyle, properties.textDecorationThickness] message:@"style " + i];
+    }
+}
+
+/*
+    CSS has no dashes with dots, and no double line with a pattern. These lines are a background that begins 1 point
+    below the baseline, which is 8 points down.
+*/
+- (void)testTheOtherUnderlinesAreDrawnAsABackground
+{
+    var dashDot = @"repeating-linear-gradient(90deg, currentColor 0px 4px, transparent 4px 6px, currentColor 6px 7px, transparent 7px 9px)",
+        dots = @"repeating-linear-gradient(90deg, currentColor 0px 1px, transparent 1px 2px)",
+        properties = [self CSSPropertiesOfUnderlineStyle:CPUnderlineStyleSingle | CPUnderlineStylePatternDashDot];
+
+    [self assert:[dashDot, @"0px 9px", @"100% 1px"]
+          equals:[properties.backgroundImage, properties.backgroundPosition, properties.backgroundSize]];
+
+    properties = [self CSSPropertiesOfUnderlineStyle:CPUnderlineStyleDouble | CPUnderlineStylePatternDot];
+
+    [self assert:[dots + @", " + dots, @"0px 9px, 0px 11px", @"100% 1px"]
+          equals:[properties.backgroundImage, properties.backgroundPosition, properties.backgroundSize]];
+}
+
 // MARK: - The text view
 
 /*

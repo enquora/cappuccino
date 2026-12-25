@@ -31,6 +31,7 @@
 @import "LoremIpsum.j"
 @import "TableExample.j"
 @import "ToolbarSwitch.j"
+@import "UnderlineExample.j"
 
 
 /*
@@ -303,6 +304,26 @@ function compareZoomLevels(aLevel, anotherLevel)
     }
 
     [textView insertText:list];
+}
+
+/*!
+    Inserts a line of text for each underline style, from UnderlineExample,
+    at the text view's selection, replacing any selected text. Edit > Insert >
+    Underlines sends this action.
+
+    Format > Font > Underline knows only the single line. An application can
+    use every style, because the style is an attribute of the text.
+
+    As in insertListExample:, the text takes the font and the colour that
+    typing at the selection would use.
+*/
+- (@action)insertUnderlineExample:(id)aSender
+{
+    var typingAttributes = [textView typingAttributes],
+        font = [typingAttributes objectForKey:CPFontAttributeName] || [textView font],
+        color = [typingAttributes objectForKey:CPForegroundColorAttributeName] || [textView textColor];
+
+    [textView insertText:[UnderlineExample attributedStringWithFont:font color:color]];
 }
 
 /*!
@@ -818,7 +839,8 @@ function compareZoomLevels(aLevel, anotherLevel)
     }
 
     if (action === @selector(insertLoremIpsum:) || action === @selector(insertListExample:) ||
-        action === @selector(insertTableExample:) || action === @selector(appendLogEntry:))
+        action === @selector(insertUnderlineExample:) || action === @selector(insertTableExample:) ||
+        action === @selector(appendLogEntry:))
         return [textView isEditable];
 
     /*

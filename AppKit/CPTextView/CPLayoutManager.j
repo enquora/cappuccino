@@ -52,6 +52,31 @@ function _RectEqualToRectHorizontally(lhsRect, rhsRect)
 
 _oncontextmenuhandler = function () { return false; };
 
+/*
+    The bits of an underline style that hold the line and the pattern.
+*/
+var _CPUnderlineLineMask    = 0x000F,
+    _CPUnderlinePatternMask = 0x0F00;
+
+/*
+    The CSS styles of the patterns that CSS has.
+*/
+var _CPUnderlineCSSStyles = {};
+
+_CPUnderlineCSSStyles[CPUnderlineStylePatternSolid] = "solid";
+_CPUnderlineCSSStyles[CPUnderlineStylePatternDot]   = "dotted";
+_CPUnderlineCSSStyles[CPUnderlineStylePatternDash]  = "dashed";
+
+/*
+    The lengths of the dashes, the dots and the gaps after them, as multiples of the thickness of the line.
+*/
+var _CPUnderlinePatternLengths = {};
+
+_CPUnderlinePatternLengths[CPUnderlineStylePatternDot]        = [1.0, 1.0];
+_CPUnderlinePatternLengths[CPUnderlineStylePatternDash]       = [3.0, 3.0];
+_CPUnderlinePatternLengths[CPUnderlineStylePatternDashDot]    = [4.0, 2.0, 1.0, 2.0];
+_CPUnderlinePatternLengths[CPUnderlineStylePatternDashDotDot] = [4.0, 2.0, 1.0, 2.0, 1.0, 2.0];
+
 
 /*!
     @ingroup appkit
@@ -1660,12 +1685,7 @@ var _objectsInRange = function(aList, aRange)
 // MARK: -
 // MARK: Init methods
 
-- (id)createDOMElementWithText:(CPString)aString andFont:(CPFont)aFont andColor:(CPColor)aColor
-{
-    return [self createDOMElementWithText:aString andFont:aFont andColor:aColor andBackgroundColor:nil andUnderline:nil ];
-}
-
-- (id)createDOMElementWithText:(CPString)aString andFont:(CPFont)aFont andColor:(CPColor)fgColor andBackgroundColor:(CPColor)bgColor andUnderline:(CPUnderlineStyle)aUnderline
+- (id)createDOMElementWithText:(CPString)aString andFont:(CPFont)aFont andColor:(CPColor)fgColor andBackgroundColor:(CPColor)bgColor
 {
 
     if (!aString || aString.length === 0)
@@ -1686,30 +1706,6 @@ var _objectsInRange = function(aList, aRange)
     style.whiteSpace = "pre";
     style.backgroundColor = "transparent";
     style.font = [aFont cssString];
-
-    if (aUnderline)
-    {
-        style.textDecoration = "underline";
-        
-        switch (aUnderline)
-        {
-            case CPUnderlineStyleSingle:
-                style.textDecorationStyle = "solid";
-                break;
-
-            case CPUnderlineStyleDouble:
-                style.textDecorationStyle = "double";
-                break;
-
-            case CPUnderlineStylePatternDot:
-                style.textDecorationStyle = "dotted";
-                break;
-
-            case CPUnderlineStylePatternDash:
-                style.textDecorationStyle = "dashed";
-                break;
-        }
-    }
 
     if (fgColor)
         style.color = [fgColor cssString];
@@ -1975,12 +1971,120 @@ var _objectsInRange = function(aList, aRange)
         "\n\t_range="+CPStringFromRange(_range);
 }
 
-- (void)drawUnderlineForGlyphRange:(CPRange)glyphRange
-                     underlineType:(int)underlineVal
-                    baselineOffset:(float)baselineOffset
-                   containerOrigin:(CGPoint)containerOrigin
+/* @ignore
+    Returns the parts of the text of a run that have a line below them, as ranges in the string of the run.
+
+    White space at the start and at the end of a line has no underline. If the underline is by word, no white
+    space has one.
+*/
+- (CPArray)_underlinedRangesOfRun:(JSObject)aRun
 {
-// <!> FIXME
+    var string = aRun.string,
+        ranges = [];
+
+    // A pattern or by-word alone is not a line.
+    if (!string || !(aRun.underline & _CPUnderlineLineMask))
+        return ranges;
+
+    if (aRun.underline & CPUnderlineStyleByWord)
+    {
+        var words = /\S+/g,
+            word;
+
+        while ((word = words.exec(string)))
+            ranges.push(CPMakeRange(word.index, word[0].length));
+
+        return ranges;
+    }
+
+    // The space at the end of a run is at the end of the line if the runs after it have no text, only white space.
+    var index = _runs.indexOf(aRun),
+        isBlank = function(run) { return !run.view && !/\S/.test(run.string || ""); },
+        start = _runs.slice(0, index).every(isBlank) ? string.length - string.trimStart().length : 0,
+        end = _runs.slice(index + 1).every(isBlank) ? string.trimEnd().length : string.length;
+
+    if (start < end)
+        ranges.push(CPMakeRange(start, end - start));
+
+    return ranges;
+}
+
+/* @ignore
+    Returns the CSS properties that draw a line below text with this font. The line has the color of the text.
+
+    The browser draws the lines that CSS has a style for, and leaves a gap where a letter reaches down through the
+    line. CSS has no dashes with dots, and no double line with a pattern. These are drawn as a background, which
+    has no such gaps.
+*/
+- (JSObject)_CSSPropertiesOfUnderlineStyle:(CPUnderlineStyle)aStyle font:(CPFont)aFont
+{
+    var isThick = !!(aStyle & CPUnderlineStyleThick),
+        isDouble = (aStyle & CPUnderlineStyleDouble) === CPUnderlineStyleDouble,
+        pattern = aStyle & _CPUnderlinePatternMask,
+        lineStyle = isDouble ? (pattern ? nil : "double") : _CPUnderlineCSSStyles[pattern],
+        thickness = MAX(1.0, ROUND([aFont size] / 16.0)) * (isThick ? 2.0 : 1.0);
+
+    if (lineStyle)
+        return {
+            textDecorationLine: "underline",
+            textDecorationStyle: lineStyle,
+            textDecorationThickness: isThick ? thickness + "px" : "auto"
+        };
+
+    var lengths = _CPUnderlinePatternLengths[pattern] || [1.0],
+        stops = [],
+        x = 0.0;
+
+    // Dashes and gaps take turns.
+    for (var i = 0; i < lengths.length; i++)
+    {
+        var end = x + lengths[i] * thickness;
+
+        stops.push((i % 2 ? "transparent " : "currentColor ") + x + "px " + end + "px");
+        x = end;
+    }
+
+    var image = "repeating-linear-gradient(90deg, " + stops.join(", ") + ")",
+        top = ROUND([aFont ascender]) + CEIL(thickness / 2.0);
+
+    // The padding makes room for a line that is lower than the letters. It does not change the height of the text.
+    return {
+        backgroundImage: isDouble ? image + ", " + image : image,
+        backgroundPosition: isDouble ? "0px " + top + "px, 0px " + (top + 2.0 * thickness) + "px" : "0px " + top + "px",
+        backgroundSize: "100% " + thickness + "px",
+        backgroundRepeat: "no-repeat",
+        paddingBottom: 4.0 * thickness + "px"
+    };
+}
+
+/* @ignore
+    Underlines the text in the element of a run. Each underlined part gets an element of its own in it.
+*/
+- (void)_underlineRun:(JSObject)aRun
+{
+    var ranges = [self _underlinedRangesOfRun:aRun];
+
+    if (!ranges.length)
+        return;
+
+    var element = aRun.elem,
+        string = aRun.string,
+        properties = [self _CSSPropertiesOfUnderlineStyle:aRun.underline font:aRun.font],
+        end = 0;
+
+    element.textContent = "";
+
+    for (var i = 0; i < ranges.length; i++)
+    {
+        var part = document.createElement("span");
+
+        part.textContent = string.substr(ranges[i].location, ranges[i].length);
+        Object.assign(part.style, properties);
+        element.append(string.substring(end, ranges[i].location), part);
+        end = CPMaxRange(ranges[i]);
+    }
+
+    element.append(string.substring(end));
 }
 
 - (void)invalidate
@@ -2059,10 +2163,15 @@ var _objectsInRange = function(aList, aRange)
 
         if (!run.elem && CPRectIntersectsRect([_textContainer._textView exposedRect], _fragmentRect))
         {
-            run.elem = [self createDOMElementWithText:run.string andFont:run.font andColor:run.color andBackgroundColor:run.bgcolor andUnderline:run.underline];
+            run.elem = [self createDOMElementWithText:run.string andFont:run.font andColor:run.color andBackgroundColor:run.bgcolor];
 
-            if (run.elem && run.wordSpacing)
-                run.elem.style.wordSpacing = run.wordSpacing + "px";
+            if (run.elem)
+            {
+                if (run.wordSpacing)
+                    run.elem.style.wordSpacing = run.wordSpacing + "px";
+
+                [self _underlineRun:run];
+            }
         }
 
         /*

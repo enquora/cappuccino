@@ -84,17 +84,24 @@ CPCenterTextAlignment           = 2;
 CPJustifiedTextAlignment        = 3;
 CPNaturalTextAlignment          = 4;
 
+/*
+    An underline style is a line, combined with a pattern and with by-word by a bitwise OR, for example
+    CPUnderlineStyleDouble | CPUnderlineStylePatternDot. A pattern without a line draws nothing.
+
+    2026-12-25: Problem: a line style could not be combined with a pattern. Cause: the styles were numbered from 0
+    to 9, so a combination was the number of another style.
+*/
 @typedef CPUnderlineStyle
-CPUnderlineStyleNone            = 0;
-CPUnderlineStyleSingle          = 1;
-CPUnderlineStyleThick           = 2;
-CPUnderlineStyleDouble          = 3;
-CPUnderlineStylePatternSolid    = 4;
-CPUnderlineStylePatternDot      = 5;
-CPUnderlineStylePatternDash     = 6;
-CPUnderlineStylePatternDashDot  = 7;
-CPUnderlineStylePatternDashDotDot = 8;
-CPUnderlineStyleByWord          = 9;
+CPUnderlineStyleNone            = 0x00;
+CPUnderlineStyleSingle          = 0x01;
+CPUnderlineStyleThick           = 0x02;
+CPUnderlineStyleDouble          = 0x09;
+CPUnderlineStylePatternSolid    = 0x0000;
+CPUnderlineStylePatternDot      = 0x0100;
+CPUnderlineStylePatternDash     = 0x0200;
+CPUnderlineStylePatternDashDot  = 0x0300;
+CPUnderlineStylePatternDashDotDot = 0x0400;
+CPUnderlineStyleByWord          = 0x8000;
 
 /*
     CPText notifications
