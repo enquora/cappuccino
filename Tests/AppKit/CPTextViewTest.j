@@ -2419,6 +2419,55 @@
     [self assert:@"{2, 0}" equals:CPStringFromRange([textView selectedRange]) message:@"after deleting"];
 }
 
+/*
+    Without padding, the first line begins at the left edge of the text container. The second is indented and
+    begins below "c".
+*/
+- (void)testUpReturnsToTheLeftEdgeOfTheTextContainer
+{
+    var style = [[CPParagraphStyle defaultParagraphStyle] mutableCopy];
+
+    [self showString:@"abcd\nef"];
+    [[textView textContainer] setLineFragmentPadding:0.0];
+    [style setFirstLineHeadIndent:20.0];
+    [[textView textStorage] addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(5, 2)];
+    [textView setSelectedRange:CPMakeRange(0, 0)];
+
+    [textView moveDown:nil];
+    [self assert:@"{5, 0}" equals:CPStringFromRange([textView selectedRange])];
+
+    [textView moveUp:nil];
+    [self assert:@"{0, 0}" equals:CPStringFromRange([textView selectedRange])];
+}
+
+- (void)testDownAfterASelectionSetInCodeKeepsTheColumnOfThatSelection
+{
+    [self showString:@"abcdef\nabcdef"];
+    [textView setSelectedRange:CPMakeRange(4, 0)];
+    [textView moveRight:nil];
+
+    [textView setSelectedRange:CPMakeRange(1, 0)];
+    [textView moveDown:nil];
+    [self assert:@"{8, 0}" equals:CPStringFromRange([textView selectedRange])];
+}
+
+/*
+    The second line is shorter than the others. In the last case there is no line above, so Shift-Up does
+    nothing, and Shift-Down moves the other end of the selection.
+*/
+- (void)testShiftUpAndShiftDownKeepTheColumn
+{
+    var up = @selector(moveUpAndModifySelection:),
+        down = @selector(moveDownAndModifySelection:);
+
+    [self showString:@"abcdef\nab\nabcdef"];
+    [self assert:[@"{5, 4}", @"{5, 10}", @"{5, 4}", @"{5, 0}"]
+          equals:[self selectionsInShownStringFrom:CPMakeRange(5, 0) afterCommands:[down, down, up, up]]];
+
+    [self showString:@"abcdef\nabcdef"];
+    [self assert:[@"{1, 3}", @"{1, 10}"] equals:[self selectionsInShownStringFrom:CPMakeRange(1, 3) afterCommands:[up, down]]];
+}
+
 - (void)testAPressToTheLeftOfALineWithATabGoesToItsStart
 {
     [self showString:@"one\ttwo"];

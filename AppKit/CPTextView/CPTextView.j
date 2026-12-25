@@ -192,7 +192,8 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
     BOOL                        _scrollingDownward;
     CPRange                     _movingSelection;
 
-    int                         _stickyXLocation;
+    /* The column that Up and Down keep, nil after any other change of the selection. */
+    float                       _stickyXLocation;
 
     CPArray                     _selectionSpans;
     CPView                      _observedClipView;
@@ -1291,7 +1292,6 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
     [self didChangeText];
     [self sizeToFit];
     [self scrollRangeToVisible:_selectionRange];
-    _stickyXLocation = [self _columnOfLocation:_selectionRange.location];
 }
 
 // MARK: -
@@ -1464,6 +1464,14 @@ Sets the selection to a range of characters in response to user action.
 
     // Whoever extends the selection says afterwards which end moved.
     _selectionDirection = 0;
+
+    /*
+        2026-12-25: Problem: after a selection set in code, Up and Down went to the column of an earlier selection.
+        Cause: each command that moves the insertion point stored the column itself, and a selection made in
+        another way did not. Now every selection clears it, and only Up and Down put it back. WebKit does the same,
+        see FrameSelection::setSelectionWithoutUpdatingAppearance and FrameSelection::modify.
+    */
+    _stickyXLocation = nil;
 
     if (newSelectionRange.length)
     {
@@ -1799,8 +1807,6 @@ Sets the selection to a range of characters in response to user action.
     [self setSelectedRange:[self selectedRange] affinity:0 stillSelecting:NO];
     _mouseDownOldSelection = nil;
 
-    _stickyXLocation = [self _columnOfLocation:[self selectedRange].location];
-
     if (_scrollingTimer)
     {
         [_scrollingTimer invalidate];
@@ -1836,8 +1842,17 @@ Sets the selection to a range of characters in response to user action.
 }
 
 /* @ignore
-    Returns the column of aLocation, which Up and Down keep: the distance of the insertion point from the left
-    edge of the text container.
+    Returns the column that Up or Down goes to. Successive commands keep the column of the first one, also with
+    Shift. The first one takes the column of aLocation.
+*/
+- (float)_columnForMovingFromLocation:(int)aLocation
+{
+    return _stickyXLocation === nil ? [self _columnOfLocation:aLocation] : _stickyXLocation;
+}
+
+/* @ignore
+    Returns the column of aLocation: the distance of the insertion point from the left edge of the text
+    container.
 
     2026-12-25: Problem: from the start of a line that was indented and centered or right-aligned, Up and Down
     went to another column. From the end of the text they went one letter too far to the left, and from the empty
@@ -1943,10 +1958,10 @@ Sets the selection to a range of characters in response to user action.
 }
 
 /* @ignore
-    Returns the location on the line below aLocation that is nearest to _stickyXLocation, or the
-    end of the text that is laid out if there is no line below.
+    Returns the location on the line below aLocation that is nearest to aColumn, or the end of the
+    text that is laid out if there is no line below.
 */
-- (int)_locationBelowLocation:(int)aLocation
+- (int)_locationBelowLocation:(int)aLocation atColumn:(float)aColumn
 {
     var textEnd = [self _endOfLaidOutText];
 
@@ -1955,12 +1970,11 @@ Sets the selection to a range of characters in response to user action.
 
     var nextLine = CPMaxRange([_layoutManager _lineFragmentForLocation:aLocation]._range);
 
-    return nextLine < textEnd ? [self _locationNearLocation:aLocation onLineOfCharacterAtIndex:nextLine] : textEnd;
+    return nextLine < textEnd ? [self _locationAtColumn:aColumn onLineOfCharacterAtIndex:nextLine] : textEnd;
 }
 
 /* @ignore
-    Returns the location on the line of the character at anIndex that is nearest to _stickyXLocation. If that
-    is 0, it is the location nearest to the position of aLocation.
+    Returns the location on the line of the character at anIndex that is nearest to aColumn.
 
     2026-12-25: Problem: in text with line spacing, the Down arrow key went to the end of the text. Cause: the
     next line was expected 2 points below the line. The layout manager knows where each line is.
@@ -1969,13 +1983,15 @@ Sets the selection to a range of characters in response to user action.
     line that it came from, and stayed there. Down passed over such a line. Cause: the place after a wrapped
     line is shown at the start of the next line. The insertion point now stays before the last character of the
     line, as it does with the command for the right end of the line.
+
+    2026-12-25: Problem: Up and Down did not return to the left edge of a text container without line fragment
+    padding. Cause: column 0 counted as no column.
 */
-- (int)_locationNearLocation:(int)aLocation onLineOfCharacterAtIndex:(int)anIndex
+- (int)_locationAtColumn:(float)aColumn onLineOfCharacterAtIndex:(int)anIndex
 {
     var fraction = [],
-        currentRect = [_layoutManager boundingRectForGlyphRange:CPMakeRange([self _indexOfLaidOutCharacterAtLocation:aLocation], 1) inTextContainer:_textContainer],
         lineRect = [_layoutManager lineFragmentRectForGlyphAtIndex:anIndex effectiveRange:nil],
-        point = CGPointMake(_stickyXLocation || CGRectGetMinX(currentRect), CGRectGetMinY(lineRect)),
+        point = CGPointMake(aColumn, CGRectGetMinY(lineRect)),
         container = [_layoutManager textContainerForGlyphAtIndex:anIndex effectiveRange:nil],
         location = [_layoutManager glyphIndexForPoint:point inTextContainer:container fractionOfDistanceThroughGlyph:fraction];
 
@@ -1993,11 +2009,11 @@ Sets the selection to a range of characters in response to user action.
     if (![self isSelectable])
         return;
 
-    var location = [self _locationBelowLocation:CPMaxRange(_selectionRange)],
-        oldStickyLoc = _stickyXLocation;
+    var column = [self _columnForMovingFromLocation:_selectionRange.location],
+        location = [self _locationBelowLocation:CPMaxRange(_selectionRange) atColumn:column];
 
     [self _performSelectionFixupForRange:CPMakeRange(location, 0)];
-    _stickyXLocation = oldStickyLoc;
+    _stickyXLocation = column;
     [self scrollRangeToVisible:CPMakeRange(location, 0)];
 }
 
@@ -2007,25 +2023,24 @@ Sets the selection to a range of characters in response to user action.
         return;
 
     var fixedEnd = [self _fixedSelectionEndForDirection:1],
-        movingEnd = [self _movingSelectionEndForDirection:1];
-
-    _stickyXLocation = [self _columnOfLocation:movingEnd];
-
-    var location = [self _locationBelowLocation:movingEnd];
+        movingEnd = [self _movingSelectionEndForDirection:1],
+        column = [self _columnForMovingFromLocation:movingEnd],
+        location = [self _locationBelowLocation:movingEnd atColumn:column];
 
     [self _selectFromFixedEnd:fixedEnd toMovingEnd:location];
+    _stickyXLocation = column;
     [self scrollRangeToVisible:CPMakeRange(location, 0)];
 }
 
 /* @ignore
-    Returns the location on the line above aLocation that is nearest to _stickyXLocation, or
+    Returns the location on the line above aLocation that is nearest to aColumn, or
     \c CPNotFound if there is no line above.
 */
-- (int)_locationAboveLocation:(int)aLocation
+- (int)_locationAboveLocation:(int)aLocation atColumn:(float)aColumn
 {
     var lineStart = [self _startOfLineAtLocation:aLocation];
 
-    return lineStart > 0 ? [self _locationNearLocation:aLocation onLineOfCharacterAtIndex:lineStart - 1] : CPNotFound;
+    return lineStart > 0 ? [self _locationAtColumn:aColumn onLineOfCharacterAtIndex:lineStart - 1] : CPNotFound;
 }
 
 - (void)moveUp:(id)sender
@@ -2033,14 +2048,14 @@ Sets the selection to a range of characters in response to user action.
     if (![self isSelectable])
         return;
 
-    var location = [self _locationAboveLocation:_selectionRange.location],
-        oldStickyLoc = _stickyXLocation;
+    var column = [self _columnForMovingFromLocation:_selectionRange.location],
+        location = [self _locationAboveLocation:_selectionRange.location atColumn:column];
 
     if (location === CPNotFound)
         return;
 
     [self _performSelectionFixupForRange:CPMakeRange(location, 0)];
-    _stickyXLocation = oldStickyLoc;
+    _stickyXLocation = column;
     [self scrollRangeToVisible:CPMakeRange(location, 0)];
 }
 
@@ -2050,16 +2065,15 @@ Sets the selection to a range of characters in response to user action.
         return;
 
     var fixedEnd = [self _fixedSelectionEndForDirection:-1],
-        movingEnd = [self _movingSelectionEndForDirection:-1];
-
-    _stickyXLocation = [self _columnOfLocation:movingEnd];
-
-    var location = [self _locationAboveLocation:movingEnd];
+        movingEnd = [self _movingSelectionEndForDirection:-1],
+        column = [self _columnForMovingFromLocation:movingEnd],
+        location = [self _locationAboveLocation:movingEnd atColumn:column];
 
     if (location === CPNotFound)
         return;
 
     [self _selectFromFixedEnd:fixedEnd toMovingEnd:location];
+    _stickyXLocation = column;
     [self scrollRangeToVisible:CPMakeRange(location, 0)];
 }
 
@@ -2071,7 +2085,6 @@ Sets the selection to a range of characters in response to user action.
         aSel = CPMakeRange([_layoutManager numberOfCharacters], 0);
 
     [self setSelectedRange:aSel];
-    _stickyXLocation = [self _columnOfLocation:aSel.location];
 }
 
 /* @ignore
@@ -2579,7 +2592,6 @@ Sets the selection to a range of characters in response to user action.
     [self didChangeText];
     [self sizeToFit];
     [self scrollRangeToVisible:CPMakeRange(changedRange.location, 0)];
-    _stickyXLocation = [self _columnOfLocation:_selectionRange.location];
 }
 
 - (void)cancelOperation:(id)sender
