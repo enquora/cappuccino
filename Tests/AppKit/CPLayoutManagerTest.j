@@ -678,6 +678,48 @@ var CPLayoutManagerTestDrawnLines = [];
     [self assertLocations:[[5.0, 11.0], [15.0, 8.0], [25.0, 11.0]]];
 }
 
+// MARK: - The rectangle around glyphs
+
+/*
+    The text has 7 characters. Its two lines are 30 points wide.
+*/
+- (void)testGlyphsPastTheEndOfTheTextHaveNoRectangle
+{
+    var ranges = [CPMakeRange(0, 7), CPMakeRange(0, 100), CPMakeRange(5, 100), CPMakeRange(7, 1), CPMakeRange(100, 5)],
+        expectedRects = [CGRectMake(5.0, 0.0, 30.0, 24.0), CGRectMake(5.0, 0.0, 30.0, 24.0), CGRectMake(15.0, 12.0, 20.0, 12.0),
+                         CGRectMakeZero(), CGRectMakeZero()];
+
+    [self layOutAttributedString:[self attributedStringWithString:@"abc\ndef" lineSpacing:0.0]];
+
+    for (var i = 0; i < ranges.length; i++)
+        [self assert:CPStringFromRect(expectedRects[i])
+              equals:CPStringFromRect([layoutManager boundingRectForGlyphRange:ranges[i] inTextContainer:firstContainer])
+             message:CPStringFromRange(ranges[i])];
+}
+
+/*
+    Three of the four lines are in the first text container, and the last one is in the second.
+*/
+- (void)testTheRectangleAroundGlyphsIsThatOfTheirPartInTheTextContainer
+{
+    var containers,
+        firstGlyphs = [0, 14],
+        expectedHeights = [72.0, 24.0];
+
+    [self layOutFourLines];
+    [self makeTheLinesTaller];
+    containers = [firstContainer, secondContainer];
+
+    for (var i = 0; i < containers.length; i++)
+    {
+        var rect = [layoutManager boundingRectForGlyphRange:CPMakeRange(0, 1000) inTextContainer:containers[i]];
+
+        [self assert:[[self topOfLineAtIndex:firstGlyphs[i]], expectedHeights[i]]
+              equals:[CGRectGetMinY(rect), CGRectGetHeight(rect)]
+             message:@"text container " + i];
+    }
+}
+
 // MARK: - Colors
 
 /*

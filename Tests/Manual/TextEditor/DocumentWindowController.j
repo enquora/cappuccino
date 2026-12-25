@@ -473,18 +473,21 @@ function compareZoomLevels(aLevel, anotherLevel)
     popover points when it is shown from the Help menu or the keyboard.
 
     This is the rectangle of the first character of the selection, or of the
-    character after the insertion point. At the end of the text, the layout
-    manager gives the last character instead, and in an empty document a
-    small rectangle at the start of the text. It gives the rectangle in the
-    coordinates of the text container, so it is moved by the container's
-    origin in the text view. When the selection is scrolled out of view, the
-    popover points at the top centre of the visible part of the text.
+    character after the insertion point. At the end of the text there is no
+    such character, so the last one is used instead. In an empty document,
+    the layout manager gives a small rectangle at the start of the text. It
+    gives the rectangle in the coordinates of the text container, so it is
+    moved by the container's origin in the text view. When the selection is
+    scrolled out of view, the popover points at the top centre of the
+    visible part of the text.
 */
 - (CGRect)helpAnchorRect
 {
     var visibleRect = [textView visibleRect],
-        selection = [textView selectedRange],
-        rect = [[textView layoutManager] boundingRectForGlyphRange:CPMakeRange(selection.location, 1) inTextContainer:[textView textContainer]],
+        layoutManager = [textView layoutManager],
+        lastIndex = Math.max(0, [layoutManager numberOfGlyphs] - 1),
+        index = Math.min([textView selectedRange].location, lastIndex),
+        rect = [layoutManager boundingRectForGlyphRange:CPMakeRange(index, 1) inTextContainer:[textView textContainer]],
         origin = [textView textContainerOrigin];
 
     rect = CGRectOffset(rect, origin.x, origin.y);

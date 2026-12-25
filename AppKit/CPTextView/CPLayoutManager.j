@@ -393,15 +393,23 @@ _oncontextmenuhandler = function () { return false; };
     return NO;
 }
 
-- (CGRect)boundingRectForGlyphRange:(CGRange)aRange inTextContainer:(CPTextContainer)container
+/*!
+    Returns the smallest rectangle around the glyphs of a range that are in a text container. Only these glyphs
+    count: the rectangle is empty if none of the range is in the text container, or if the range begins after the
+    end of the text.
+    @param aRange the range of the glyphs, which may go on after the end of the text
+    @param container the text container
+    @return the rectangle, in the coordinate system of the text container
+
+    2026-12-25: Problem: for a range that went on after the end of the text, the rectangle was that of the last
+    glyph alone. Cause: such a range was replaced by the range of the last glyph.
+*/
+- (CGRect)boundingRectForGlyphRange:(CPRange)aRange inTextContainer:(CPTextContainer)container
 {
     [self _ensureLayout];
 
     if (![self numberOfGlyphs])
         return CGRectMake(0, 0, 1, 12);    // crude hack to give a cursor in an empty doc.
-
-    if (CPMaxRange(aRange) > [self numberOfGlyphs])
-        aRange = CPMakeRange([self numberOfGlyphs] - 1, 1);
 
     var fragments = _objectsInRange(_lineFragments, aRange),
         rect = nil,
