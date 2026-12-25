@@ -2306,6 +2306,84 @@
     return [self selectionsInString:[textView string] from:aRange afterCommands:someCommands];
 }
 
+// MARK: - Lines with spacing, tabs or attachments
+
+- (void)testUpAndDownInTextWithLineSpacing
+{
+    var style = [[CPParagraphStyle defaultParagraphStyle] mutableCopy],
+        commands = [@selector(moveRight:), @selector(moveDown:), @selector(moveDown:), @selector(moveUp:), @selector(moveUp:)],
+        expected = [@"{1, 0}", @"{5, 0}", @"{9, 0}", @"{5, 0}", @"{1, 0}"];
+
+    [self showString:@"abc\ndef\nghi"];
+    [style setLineSpacing:10.0];
+    [[textView textStorage] addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(0, 11)];
+    [textView setSelectedRange:CPMakeRange(0, 0)];
+
+    for (var i = 0; i < commands.length; i++)
+    {
+        [textView performSelector:commands[i] withObject:nil];
+        [self assert:expected[i] equals:CPStringFromRange([textView selectedRange]) message:@"command " + i];
+    }
+}
+
+/*
+    "one" begins at 7 and "two" at 11. The tab ends 56 points from the beginning of the line, where the sixth
+    letter of the first line stands.
+*/
+- (void)testUpAndDownInALineWithATab
+{
+    var right = @selector(moveRight:),
+        up = @selector(moveUp:),
+        down = @selector(moveDown:);
+
+    [self showString:@"abcdef\none\ttwo"];
+
+    [self assert:[@"{9, 0}", @"{2, 0}", @"{9, 0}"] equals:[self selectionsInShownStringFrom:CPMakeRange(8, 0) afterCommands:[right, up, down]]];
+    [self assert:[@"{11, 0}", @"{6, 0}", @"{11, 0}"] equals:[self selectionsInShownStringFrom:CPMakeRange(10, 0) afterCommands:[right, up, down]]];
+}
+
+/*
+    Eleven letters fit on a line, so the lines begin at 0, 3, 14 and 17. The first and the third are shorter
+    than the others and end with a space. The place after that space is the start of the next line.
+*/
+- (void)testUpAndDownStayOnAShorterLineThatIsWrapped
+{
+    var right = @selector(moveRight:),
+        up = @selector(moveUp:),
+        down = @selector(moveDown:);
+
+    [self showFourLinesInWidth:125.0];
+
+    [self assert:[@"{12, 0}", @"{2, 0}", @"{12, 0}", @"{16, 0}", @"{26, 0}"]
+          equals:[self selectionsInString:@"aa bbbbbbbbbb cc dddddddddd" from:CPMakeRange(11, 0) afterCommands:[right, up, down, down, down]]];
+}
+
+- (void)testAPressToTheLeftOfALineWithATabGoesToItsStart
+{
+    [self showString:@"one\ttwo"];
+    [textView setSelectedRange:CPMakeRange(7, 0)];
+
+    [self assert:@"{0, 0}" equals:[self selectionAfterPressingAtDistances:[-3]]];
+}
+
+/*
+    The view makes the second line 50 points high. The letters stand at the bottom of it, far below the first
+    line.
+*/
+- (void)testDownToALineWithAHighAttachment
+{
+    var view = [[CPView alloc] initWithFrame:CGRectMake(0.0, 0.0, 40.0, 50.0)];
+
+    [self showString:@"abc\none\t"];
+    [[textView textStorage] appendAttributedString:[CPTextStorage attributedStringWithAttachment:view]];
+
+    [textView setSelectedRange:CPMakeRange(0, 0)];
+    [textView moveRight:nil];
+    [textView moveDown:nil];
+
+    [self assert:@"{5, 0}" equals:CPStringFromRange([textView selectedRange])];
+}
+
 @end
 
 @implementation CPTextViewTest (CPTextViewTestDelegate)

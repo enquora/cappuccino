@@ -411,10 +411,14 @@ var CPTypesetterTestMaximumLineCount = 20;
     [self assert:container same:[layoutManager extraLineFragmentTextContainer]];
 }
 
+/*
+    The point is after the last character that is laid out, so the fraction is 1. The insertion point then goes
+    to 8, or to 18.
+*/
 - (void)testAPointBelowTheLastLineIsTheEndOfTheLaidOutText
 {
     var maximums = [2, 0],
-        expectedIndexes = [8, 18];
+        expectedIndexes = [7, 17];
 
     [self layOutString:@"one\ntwo\nthree\nfour"
            attachments:[]
@@ -422,11 +426,14 @@ var CPTypesetterTestMaximumLineCount = 20;
 
     for (var i = 0; i < maximums.length; i++)
     {
+        var fraction = [];
+
         [container setMaximumNumberOfLines:maximums[i]];
 
         [self assert:expectedIndexes[i]
-              equals:[layoutManager glyphIndexForPoint:CGPointMake(10.0, 1000.0) inTextContainer:container]
+              equals:[layoutManager glyphIndexForPoint:CGPointMake(10.0, 1000.0) inTextContainer:container fractionOfDistanceThroughGlyph:fraction]
              message:@"maximum " + maximums[i]];
+        [self assert:1.0 equals:fraction[0] message:@"fraction, maximum " + maximums[i]];
     }
 }
 

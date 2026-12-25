@@ -1926,20 +1926,39 @@ Sets the selection to a range of characters in response to user action.
     if (aLocation >= textEnd)
         return aLocation;
 
+    var nextLine = CPMaxRange([_layoutManager _lastLineFragmentForLineFromLocation:aLocation]._range);
+
+    return nextLine < textEnd ? [self _locationNearLocation:aLocation onLineOfCharacterAtIndex:nextLine] : textEnd;
+}
+
+/* @ignore
+    Returns the location on the line of the character at anIndex that is nearest to _stickyXLocation. If that
+    is 0, it is the location nearest to the position of aLocation.
+
+    2026-12-25: Problem: in text with line spacing, the Down arrow key went to the end of the text. Cause: the
+    next line was expected 2 points below the line. The layout manager knows where each line is.
+
+    2026-12-25: Problem: if the line above was wrapped and shorter, the Up arrow key went to the start of the
+    line that it came from, and stayed there. Down passed over such a line. Cause: the place after a wrapped
+    line is shown at the start of the next line. The insertion point now stays before the last character of the
+    line, as it does with the command for the right end of the line.
+*/
+- (int)_locationNearLocation:(int)aLocation onLineOfCharacterAtIndex:(int)anIndex
+{
     var fraction = [],
-        rectSource = [_layoutManager boundingRectForGlyphRange:CPMakeRange(aLocation, 1) inTextContainer:_textContainer],
-        rectEnd = [_layoutManager boundingRectForGlyphRange:CPMakeRange(textEnd - 1, 1) inTextContainer:_textContainer],
-        point = rectSource.origin;
+        currentRect = [_layoutManager boundingRectForGlyphRange:CPMakeRange([self _indexOfLaidOutCharacterAtLocation:aLocation], 1) inTextContainer:_textContainer],
+        lineRect = [_layoutManager lineFragmentRectForGlyphAtIndex:anIndex effectiveRange:nil],
+        point = CGPointMake(_stickyXLocation || CGRectGetMinX(currentRect), CGRectGetMinY(lineRect)),
+        container = [_layoutManager textContainerForGlyphAtIndex:anIndex effectiveRange:nil],
+        location = [_layoutManager glyphIndexForPoint:point inTextContainer:container fractionOfDistanceThroughGlyph:fraction];
 
-    if (_stickyXLocation)
-        point.x = _stickyXLocation;
+    if (fraction[0] <= 0.5)
+        return location;
 
-    // <!> FIXME: find a better way for getting the coordinates of the next line
-    point.y += 2 + rectSource.size.height;
+    var locationAfter = [self _locationAfterCharacterAtLocation:location],
+        lineEnd = CPMaxRange([_layoutManager _lastLineFragmentForLineFromLocation:anIndex]._range);
 
-    var dindex = point.y >= CGRectGetMaxY(rectEnd) ? textEnd : [_layoutManager glyphIndexForPoint:point inTextContainer:_textContainer fractionOfDistanceThroughGlyph:fraction];
-
-    return fraction[0] > 0.5 ? [self _locationAfterCharacterAtLocation:dindex] : dindex;
+    return locationAfter === lineEnd && lineEnd < [self _endOfLaidOutText] ? location : locationAfter;
 }
 
 - (void)moveDown:(id)sender
@@ -1977,24 +1996,9 @@ Sets the selection to a range of characters in response to user action.
 */
 - (int)_locationAboveLocation:(int)aLocation
 {
-    var dindex = aLocation;
+    var lineStart = [self _startOfLineAtLocation:aLocation];
 
-    if (dindex < 1)
-        return CPNotFound;
-
-    var rectSource = [_layoutManager boundingRectForGlyphRange:CPMakeRange([self _indexOfLaidOutCharacterAtLocation:dindex], 1) inTextContainer:_textContainer];
-
-    if (![self _isOnEmptyLastLineAtLocation:dindex])
-        dindex = [_layoutManager glyphIndexForPoint:CGPointMake(0, rectSource.origin.y + 1) inTextContainer:_textContainer fractionOfDistanceThroughGlyph:nil];
-
-    if (dindex < 1)
-        return CPNotFound;
-
-    var fraction = [];
-    rectSource = [_layoutManager boundingRectForGlyphRange:CPMakeRange(dindex - 1, 1) inTextContainer:_textContainer];
-    dindex = [_layoutManager glyphIndexForPoint:CGPointMake(_stickyXLocation, rectSource.origin.y + 1) inTextContainer:_textContainer fractionOfDistanceThroughGlyph:fraction];
-
-    return fraction[0] > 0.5 ? [self _locationAfterCharacterAtLocation:dindex] : dindex;
+    return lineStart > 0 ? [self _locationNearLocation:aLocation onLineOfCharacterAtIndex:lineStart - 1] : CPNotFound;
 }
 
 - (void)moveUp:(id)sender

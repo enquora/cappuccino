@@ -905,88 +905,159 @@ _oncontextmenuhandler = function () { return false; };
     }
 }
 
+/*!
+    Returns the index of the glyph at a point. If no glyph is there, the nearest one is returned: the first or
+    the last glyph of a line for a point beside it, the first glyph of the text container for a point above its
+    text, and the last one for a point below.
+
+    To change what this method returns, override \c -glyphIndexForPoint:inTextContainer: and
+    \c -fractionOfDistanceThroughGlyphForPoint:inTextContainer:, which it calls.
+    @param point the point, in the coordinate system of the text container
+    @param container the text container
+    @param partialFraction returns how much of the glyph lies before the point, from 0 to 1. For more than 0.5,
+    an insertion point belongs after the glyph. May be \c nil.
+*/
 - (unsigned)glyphIndexForPoint:(CGPoint)point inTextContainer:(CPTextContainer)container fractionOfDistanceThroughGlyph:(FloatArray)partialFraction
+{
+    if (partialFraction)
+        partialFraction[0] = [self fractionOfDistanceThroughGlyphForPoint:point inTextContainer:container];
+
+    return [self glyphIndexForPoint:point inTextContainer:container];
+}
+
+/*!
+    Returns the index of the glyph at a point, or of the nearest one. See
+    \c -glyphIndexForPoint:inTextContainer:fractionOfDistanceThroughGlyph:.
+*/
+- (unsigned)glyphIndexForPoint:(CGPoint)point inTextContainer:(CPTextContainer)container
+{
+    return [self _glyphNearestToPoint:point inTextContainer:container].index;
+}
+
+/*!
+    Returns how much of the glyph at a point lies before the point, from 0 to 1. See
+    \c -glyphIndexForPoint:inTextContainer:fractionOfDistanceThroughGlyph:.
+*/
+- (float)fractionOfDistanceThroughGlyphForPoint:(CGPoint)point inTextContainer:(CPTextContainer)container
+{
+    return [self _glyphNearestToPoint:point inTextContainer:container].fraction;
+}
+
+/*!
+    Returns the index of the character at a point, or of the nearest one. Each character has a glyph of its own
+    here, so the result is that of \c -glyphIndexForPoint:inTextContainer:fractionOfDistanceThroughGlyph:.
+    @param point the point, in the coordinate system of the text container
+    @param container the text container
+    @param partialFraction returns how much of the character lies before the point, from 0 to 1. May be \c nil.
+*/
+- (unsigned)characterIndexForPoint:(CGPoint)point inTextContainer:(CPTextContainer)container fractionOfDistanceBetweenInsertionPoints:(FloatArray)partialFraction
+{
+    return [self characterIndexForGlyphAtIndex:[self glyphIndexForPoint:point inTextContainer:container fractionOfDistanceThroughGlyph:partialFraction]];
+}
+
+/* @ignore
+    Returns the index of the glyph that is nearest to aPoint, and the fraction of it that lies before the point.
+
+    2026-12-25: Problem: a press between two lines put the insertion point at the end of the text. A press to
+    the left of a line with a tab put it after the last tab, and the Up arrow key did not leave such a line.
+    Cause: a point between two lines counted as below the text. A line with tabs or attachments has several
+    fragments, and for a point beside the line only the last one was used. For any point without a glyph, the
+    nearest glyph is the right one, see glyphIndexForPoint:inTextContainer:fractionOfDistanceThroughGlyph: in
+    Apple's NSLayoutManager.h.
+*/
+- (JSObject)_glyphNearestToPoint:(CGPoint)aPoint inTextContainer:(CPTextContainer)aTextContainer
 {
     [self _ensureLayout];
 
-    var c = [_lineFragments count];
-
-    for (var i = 0; i < c; i++)
-    {
-        var fragment = _lineFragments[i];
-
-        if (fragment._textContainer === container)
+    // The nearest line. A fragment without text follows an attachment that fills its line.
+    var fragments = _lineFragments.filter(function(aFragment)
         {
-            var frames = [fragment glyphFrames],
-                len = fragment._range.length;
+            return aFragment._textContainer === aTextContainer && aFragment._range.length > 0;
+        }),
+        count = fragments.length,
+        nearestFragment = nil,
+        nearestDistance = Infinity;
 
-            if (frames)
+    if (!count)
+        return {index: [self firstUnlaidCharacterIndex], fraction: 0.0};
+
+    if (aPoint.y < CGRectGetMinY(fragments[0]._fragmentRect))
+        return {index: fragments[0]._range.location, fraction: 0.0};
+
+    if (aPoint.y >= CGRectGetMaxY(fragments[count - 1]._fragmentRect))
+        return {index: [self _startOfLastCharacterInLineFragment:fragments[count - 1]], fraction: 1.0};
+
+    for (var i = 0; i < count; i++)
+    {
+        var rect = fragments[i]._fragmentRect,
+            distance = MAX(CGRectGetMinY(rect) - aPoint.y, aPoint.y - CGRectGetMaxY(rect), 0.0);
+
+        // A point on the border of two lines belongs to the lower one.
+        if (distance <= nearestDistance)
+        {
+            nearestDistance = distance;
+            nearestFragment = fragments[i];
+        }
+    }
+
+    // The nearest glyph on that line. All fragments of a line begin at the same height.
+    var lineTop = CGRectGetMinY(nearestFragment._fragmentRect),
+        nearestIndex = nearestFragment._range.location,
+        nearestFrame = nil;
+
+    nearestDistance = Infinity;
+
+    for (var i = 0; i < count; i++)
+    {
+        var fragment = fragments[i],
+            frames = [fragment glyphFrames];
+
+        if (CGRectGetMinY(fragment._fragmentRect) !== lineTop || !frames)
+            continue;
+
+        for (var j = 0; j < frames.length; j++)
+        {
+            var left = CGRectGetMinX(frames[j]),
+                right = CGRectGetMaxX(frames[j]),
+                isAtPoint = aPoint.x >= left && aPoint.x < right,
+                distance = MAX(left - aPoint.x, aPoint.x - right, 0.0);
+
+            // A line end has no width. To the right of the line it is as near as the glyph before it, and comes last.
+            if (isAtPoint || distance < nearestDistance || (distance === nearestDistance && aPoint.x > right))
             {
-                var maxLen = MIN(len, frames.length);
-
-                for (var j = 0; j < maxLen; j++)
-                {
-                    var frame = frames[j];
-
-                    if (frame && CGRectContainsPoint(frame, point))
-                    {
-                        if (partialFraction)
-                            partialFraction[0] = (point.x - frame.origin.x) / frame.size.width;
-
-                        return fragment._range.location + j;
-                    }
-                }
+                nearestDistance = distance;
+                nearestFragment = fragment;
+                nearestFrame = frames[j];
+                nearestIndex = fragment._range.location + j;
             }
         }
     }
 
-    if ([[_textStorage string] length])
-    {
-        for (var i = 0; i < c; i++)
-        {
-            var fragment = _lineFragments[i];
+    // A point beside a line is before the line end, never on the next line.
+    if (!nearestFrame || aPoint.x <= CGRectGetMinX(nearestFrame) || _isNewlineCharacter([[_textStorage string] characterAtIndex:nearestIndex]))
+        return {index: nearestIndex, fraction: 0.0};
 
-            if (fragment._textContainer === container)
-            {
-                if (fragment._range.length > 0 && point.y > fragment._fragmentRect.origin.y &&
-                    point.y <= fragment._fragmentRect.origin.y + fragment._fragmentRect.size.height)
-                {
-                    if (i < c - 1 && _lineFragments[i + 1]._fragmentRect.origin.y === fragment._fragmentRect.origin.y)
-                       continue;
+    if (aPoint.x < CGRectGetMaxX(nearestFrame))
+        return {index: nearestIndex, fraction: (aPoint.x - CGRectGetMinX(nearestFrame)) / CGRectGetWidth(nearestFrame)};
 
-                    var nlLoc = CPMaxRange(fragment._range),
-                        frames = [fragment glyphFrames];
-
-                    if (frames && frames.length > 0)
-                    {
-                        var lastFrame = frames[frames.length - 1],
-                            firstFrame = frames[0];
-
-                        if (lastFrame && firstFrame)
-                        {
-                            if (_isNewlineCharacter([[_textStorage string] characterAtIndex:nlLoc > 0 ? nlLoc - 1 : 0]))
-                                nlLoc--;
-
-                            if (point.x > CGRectGetMaxX(lastFrame))
-                                return nlLoc;
-                            else if (point.x <= CGRectGetMinX(firstFrame))
-                                return fragment._range.location;
-                            else
-                                return nlLoc;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Below the last line is the end of the text that has a line.
-    return point.y > 0 ? [self firstUnlaidCharacterIndex] : 0;
+    return {index: [self _startOfCharacterAtIndex:nearestIndex inLineFragment:nearestFragment], fraction: 1.0};
 }
 
-- (unsigned)glyphIndexForPoint:(CGPoint)point inTextContainer:(CPTextContainer)container
+/* @ignore
+    Returns where the character at anIndex begins. Most emoji take up several places in the text, and only the
+    first of them has a width. A line fragment holds whole characters, so only its own text is searched.
+*/
+- (unsigned)_startOfCharacterAtIndex:(unsigned)anIndex inLineFragment:(_CPLineFragment)aFragment
 {
-    return [self glyphIndexForPoint:point inTextContainer:container fractionOfDistanceThroughGlyph:nil];
+    var start = aFragment._range.location,
+        string = [[_textStorage string] substringWithRange:aFragment._range];
+
+    return start + [string rangeOfComposedCharacterSequenceAtIndex:anIndex - start].location;
+}
+
+- (unsigned)_startOfLastCharacterInLineFragment:(_CPLineFragment)aFragment
+{
+    return [self _startOfCharacterAtIndex:CPMaxRange(aFragment._range) - 1 inLineFragment:aFragment];
 }
 
 - (void)_setAttributes:(CPDictionary)attributes toTemporaryAttributes:(_CPTemporaryAttributes)tempAttributes

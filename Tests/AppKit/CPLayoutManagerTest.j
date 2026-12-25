@@ -423,6 +423,143 @@ var CPLayoutManagerTestDrawnLines = [];
     }
 }
 
+// MARK: - The glyph at a point
+
+/*
+    Lays out someText in one text container. The letters are 10 points wide, and a line end has no width. The
+    lines begin at 5 points, and are 12 points high.
+*/
+- (void)layOutAttributedString:(CPAttributedString)someText
+{
+    if (!measuringMethod)
+        measuringMethod = class_replaceMethod([CPString class], @selector(sizeWithFont:inWidth:), function(aReceiver, aSelector, aFont, aWidth)
+        {
+            return CGSizeMake(10.0 * aReceiver.replace(/\n/g, "").length, 0.0);
+        });
+
+    textStorage = [[CPTextStorage alloc] initWithAttributedString:someText];
+    layoutManager = [[CPLayoutManager alloc] init];
+    firstContainer = [[CPTextContainer alloc] initWithContainerSize:CGSizeMake(300.0, 1e7)];
+
+    [firstContainer setLineFragmentPadding:5.0];
+    [textStorage addLayoutManager:layoutManager];
+    [layoutManager addTextContainer:firstContainer];
+}
+
+- (CPAttributedString)attributedStringWithString:(CPString)aString lineSpacing:(float)aLineSpacing
+{
+    var style = [[CPParagraphStyle defaultParagraphStyle] mutableCopy];
+
+    [style setLineSpacing:aLineSpacing];
+
+    return [[CPAttributedString alloc] initWithString:aString
+                                           attributes:@{CPFontAttributeName: font, CPParagraphStyleAttributeName: style}];
+}
+
+/*
+    Every method that looks for a point has to give the same answer.
+*/
+- (void)assertGlyph:(unsigned)anIndex fraction:(float)aFraction atPoint:(CGPoint)aPoint inTextContainer:(CPTextContainer)aTextContainer
+{
+    var glyphFraction = [],
+        characterFraction = [],
+        message = @"at " + CPStringFromPoint(aPoint);
+
+    [self assert:anIndex
+          equals:[layoutManager glyphIndexForPoint:aPoint inTextContainer:aTextContainer fractionOfDistanceThroughGlyph:glyphFraction]
+         message:message];
+    [self assert:aFraction equals:glyphFraction[0] message:@"fraction " + message];
+
+    [self assert:anIndex equals:[layoutManager glyphIndexForPoint:aPoint inTextContainer:aTextContainer] message:message];
+    [self assert:aFraction
+          equals:[layoutManager fractionOfDistanceThroughGlyphForPoint:aPoint inTextContainer:aTextContainer]
+         message:@"fraction " + message];
+
+    [self assert:anIndex
+          equals:[layoutManager characterIndexForPoint:aPoint inTextContainer:aTextContainer fractionOfDistanceBetweenInsertionPoints:characterFraction]
+         message:@"character " + message];
+    [self assert:aFraction equals:characterFraction[0] message:@"character fraction " + message];
+}
+
+/*
+    The lines reach from 0 to 12, from 22 to 34 and from 44 to 56 points.
+*/
+- (void)testAPointBetweenTwoLinesBelongsToTheNearerLine
+{
+    var distances = [11.0, 13.0, 16.0, 18.0, 21.0, 38.0, 40.0],
+        expectedIndexes = [1, 1, 1, 5, 5, 5, 9];
+
+    [self layOutAttributedString:[self attributedStringWithString:@"abc\ndef\nghi" lineSpacing:10.0]];
+
+    for (var i = 0; i < distances.length; i++)
+        [self assertGlyph:expectedIndexes[i] fraction:0.1 atPoint:CGPointMake(16.0, distances[i]) inTextContainer:firstContainer];
+}
+
+/*
+    Beside a line it is the glyph at that end of the line, above the text the first glyph, and below the text
+    the last. A point to the right of a line is before the line end, and one below the text is after it.
+*/
+- (void)testAPointOutsideTheTextBelongsToTheNearestGlyph
+{
+    var left = 0.0,
+        right = 200.0;
+
+    [self layOutAttributedString:[self attributedStringWithString:@"abc\ndef" lineSpacing:0.0]];
+
+    [self assertGlyph:0 fraction:0.0 atPoint:CGPointMake(left, 5.0) inTextContainer:firstContainer];
+    [self assertGlyph:4 fraction:0.0 atPoint:CGPointMake(left, 17.0) inTextContainer:firstContainer];
+    [self assertGlyph:3 fraction:0.0 atPoint:CGPointMake(right, 5.0) inTextContainer:firstContainer];
+    [self assertGlyph:6 fraction:1.0 atPoint:CGPointMake(right, 17.0) inTextContainer:firstContainer];
+    [self assertGlyph:0 fraction:0.0 atPoint:CGPointMake(right, -5.0) inTextContainer:firstContainer];
+    [self assertGlyph:6 fraction:1.0 atPoint:CGPointMake(left, 100.0) inTextContainer:firstContainer];
+
+    // The thumb with a skin tone takes up 2 to 5.
+    [self layOutAttributedString:[self attributedStringWithString:@"ab\uD83D\uDC4D\uD83C\uDFFD" lineSpacing:0.0]];
+    [self assertGlyph:2 fraction:1.0 atPoint:CGPointMake(right, 5.0) inTextContainer:firstContainer];
+    [self assertGlyph:2 fraction:1.0 atPoint:CGPointMake(left, 100.0) inTextContainer:firstContainer];
+
+    [self layOutAttributedString:[self attributedStringWithString:@"abc\n" lineSpacing:0.0]];
+    [self assertGlyph:3 fraction:0.0 atPoint:CGPointMake(right, 5.0) inTextContainer:firstContainer];
+    [self assertGlyph:3 fraction:1.0 atPoint:CGPointMake(left, 17.0) inTextContainer:firstContainer];
+
+    [self layOutAttributedString:[self attributedStringWithString:@"" lineSpacing:0.0]];
+    [self assertGlyph:0 fraction:0.0 atPoint:CGPointMake(right, 5.0) inTextContainer:firstContainer];
+}
+
+/*
+    A tab and an attachment each end a line fragment, so a line with one of them has several.
+*/
+- (void)testAPointBesideALineWithSeveralLineFragments
+{
+    [self layOutAttributedString:[self attributedStringWithString:@"one\ttwo" lineSpacing:0.0]];
+
+    [self assertGlyph:0 fraction:0.0 atPoint:CGPointMake(0.0, 5.0) inTextContainer:firstContainer];
+    [self assertGlyph:6 fraction:1.0 atPoint:CGPointMake(200.0, 5.0) inTextContainer:firstContainer];
+
+    // The line is as high as the view. The letters stand at the bottom of it, and the point is above them.
+    var text = [self attributedStringWithString:@"one\t" lineSpacing:0.0],
+        view = [[CPView alloc] initWithFrame:CGRectMake(0.0, 0.0, 40.0, 50.0)];
+
+    [text appendAttributedString:[CPTextStorage attributedStringWithAttachment:view]];
+    [self layOutAttributedString:text];
+
+    [self assertGlyph:0 fraction:0.0 atPoint:CGPointMake(0.0, 5.0) inTextContainer:firstContainer];
+    [self assertGlyph:1 fraction:0.1 atPoint:CGPointMake(16.0, 5.0) inTextContainer:firstContainer];
+}
+
+/*
+    The lines are 24 points high. Three of them are in the first text container, and the last is in the second.
+*/
+- (void)testAPointOutsideTheTextStaysInItsTextContainer
+{
+    [self layOutFourLines];
+    [self makeTheLinesTaller];
+
+    [self assertGlyph:13 fraction:1.0 atPoint:CGPointMake(0.0, 500.0) inTextContainer:firstContainer];
+    [self assertGlyph:14 fraction:0.0 atPoint:CGPointMake(0.0, -5.0) inTextContainer:secondContainer];
+    [self assertGlyph:17 fraction:1.0 atPoint:CGPointMake(0.0, 500.0) inTextContainer:secondContainer];
+}
+
 // MARK: - The text view
 
 /*
