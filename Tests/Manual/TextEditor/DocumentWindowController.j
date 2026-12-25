@@ -117,6 +117,7 @@ function compareZoomLevels(aLevel, anotherLevel)
     [super windowDidLoad];
 
     [[self window] setDelegate:self];
+    [self useSystemColors];
 
     /*
         Show a horizontal ruler above the text.
@@ -154,6 +155,34 @@ function compareZoomLevels(aLevel, anotherLevel)
         Editing switch. See toolbar:itemForItemIdentifier:... below.
     */
     [[[self window] toolbar] setDelegate:self];
+}
+
+/*!
+    Gives the document colours that follow the appearance: black text on
+    white in a light window, and white text on dark grey in a dark one.
+
+    A system colour such as [CPColor textColor] has a name, not a fixed
+    value. Its value is looked up when the text is drawn, so the document
+    needs no code of its own for a change between light and dark.
+
+    Interface Builder can set these colours too, but nib2cib stores a fixed
+    value in place of the name, so they are set here in code.
+
+    setTextColor: registers its change for Undo. A new document has nothing
+    to undo, so registration is turned off while the colours are set.
+*/
+- (void)useSystemColors
+{
+    var undoManager = [[self window] undoManager];
+
+    [undoManager disableUndoRegistration];
+
+    [textView setTextColor:[CPColor textColor]];
+    [textView setBackgroundColor:[CPColor textBackgroundColor]];
+    [textView setInsertionPointColor:[CPColor textInsertionPointColor]];
+    [textView setSelectedTextAttributes:@{CPBackgroundColorAttributeName: [CPColor selectedTextBackgroundColor]}];
+
+    [undoManager enableUndoRegistration];
 }
 
 /*!
