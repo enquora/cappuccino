@@ -319,6 +319,57 @@ var CPLayoutManagerTestDrawnLines = [];
     [self assert:18 equals:[layoutManager firstUnlaidCharacterIndex]];
 }
 
+// MARK: - The text container of a glyph
+
+/*
+    Asserts that a glyph is in aTextContainer, and that the effective range is that of all glyphs there.
+*/
+- (void)assertGlyphAtIndex:(unsigned)anIndex isInTextContainer:(CPTextContainer)aTextContainer withRange:(CPString)aRange withoutAdditionalLayout:(BOOL)flag
+{
+    var range = CPMakeRange(0, 0);
+
+    [self assert:aTextContainer same:[layoutManager textContainerForGlyphAtIndex:anIndex effectiveRange:range withoutAdditionalLayout:flag]];
+    [self assert:aRange equals:CPStringFromRange(range) message:@"glyph " + anIndex];
+}
+
+/*
+    The four lines are in the first text container. When they are 24 points high, the last one is in the second.
+*/
+- (void)testTheEffectiveRangeIsThatOfAllGlyphsInTheTextContainer
+{
+    [self layOutFourLines];
+    [self makeTheLinesTaller];
+
+    // The last layout.
+    [self assertGlyphAtIndex:0 isInTextContainer:firstContainer withRange:@"{0, 18}" withoutAdditionalLayout:YES];
+    [self assertGlyphAtIndex:14 isInTextContainer:firstContainer withRange:@"{0, 18}" withoutAdditionalLayout:YES];
+    [self assert:0 equals:[layoutManager firstUnlaidCharacterIndex] message:@"nothing has been laid out"];
+
+    // The new one.
+    [self assertGlyphAtIndex:0 isInTextContainer:firstContainer withRange:@"{0, 14}" withoutAdditionalLayout:NO];
+    [self assertGlyphAtIndex:5 isInTextContainer:firstContainer withRange:@"{0, 14}" withoutAdditionalLayout:NO];
+    [self assertGlyphAtIndex:13 isInTextContainer:firstContainer withRange:@"{0, 14}" withoutAdditionalLayout:NO];
+    [self assertGlyphAtIndex:14 isInTextContainer:secondContainer withRange:@"{14, 4}" withoutAdditionalLayout:NO];
+    [self assertGlyphAtIndex:17 isInTextContainer:secondContainer withRange:@"{14, 4}" withoutAdditionalLayout:NO];
+}
+
+/*
+    The third line begins at 8. It is in no text container while two lines are the maximum.
+*/
+- (void)testAGlyphThatIsNotLaidOutIsInNoTextContainer
+{
+    [self layOutFourLines];
+    [layoutManager removeTextContainerAtIndex:1];
+    [firstContainer setMaximumNumberOfLines:2];
+
+    [self assertGlyphAtIndex:7 isInTextContainer:firstContainer withRange:@"{0, 8}" withoutAdditionalLayout:NO];
+    [self assertNull:[layoutManager textContainerForGlyphAtIndex:8 effectiveRange:nil]];
+    [self assertNull:[layoutManager textContainerForGlyphAtIndex:8 effectiveRange:nil withoutAdditionalLayout:YES]];
+
+    [firstContainer setMaximumNumberOfLines:0];
+    [self assertGlyphAtIndex:8 isInTextContainer:firstContainer withRange:@"{0, 18}" withoutAdditionalLayout:NO];
+}
+
 // MARK: - What is laid out
 
 /*

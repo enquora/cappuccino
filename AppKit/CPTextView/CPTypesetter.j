@@ -461,9 +461,10 @@ var _CPTypesetterDecimalSeparator = function()
     _layoutManager = layoutManager;
     _textStorage = [_layoutManager textStorage];
 
-    // The text begins in the first container. Later lines continue in the container of the line there.
+    // The text begins in the first container. Later lines continue in the container of the line there, and text
+    // after the last line continues in the last container.
     _indexOfCurrentContainer = !glyphIndex ? 0 : MAX(0, [textContainers
-                                   indexOfObject:[_layoutManager textContainerForGlyphAtIndex:glyphIndex effectiveRange:nil withoutAdditionalLayout:YES]
+                                   indexOfObject:[_layoutManager textContainerForGlyphAtIndex:glyphIndex effectiveRange:nil withoutAdditionalLayout:YES] || [textContainers lastObject]
                                          inRange:CPMakeRange(0, textContainersCount)]);
 
     _currentTextContainer = textContainers[_indexOfCurrentContainer];

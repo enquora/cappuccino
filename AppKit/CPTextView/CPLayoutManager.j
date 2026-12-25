@@ -436,6 +436,15 @@ _oncontextmenuhandler = function () { return false; };
 {
     [self _ensureLayout];
 
+    return [self _rangeOfLinesInTextContainer:aTextContainer];
+}
+
+/* @ignore
+    Returns the range of the lines in a text container, and does not lay the text out. If there are none, the
+    location of the range is \c CPNotFound and its length is 0.
+*/
+- (CPRange)_rangeOfLinesInTextContainer:(CPTextContainer)aTextContainer
+{
     var range = nil,
         c = [_lineFragments count];
 
@@ -1394,6 +1403,19 @@ _oncontextmenuhandler = function () { return false; };
     return location;
 }
 
+/*!
+    Returns the text container in which a glyph is laid out.
+
+    2026-12-25: Problem: an application that went through the text one text container at a time got one line at a
+    time. For text that has no room in any text container, it got the last one. Cause: the range was that of the
+    line with the glyph, and the last text container stood in for a missing one.
+    @param index the index of the glyph
+    @param effectiveGlyphRange returns the range of all glyphs in this text container. May be \c nil.
+    @param flag if \c YES, the text is not laid out. If its layout is invalid, the text container and the range
+    are those of the last layout.
+    @return the text container, or \c nil if the glyph is not laid out, for example because it comes after the
+    maximum number of lines of the last text container. The range is not changed then.
+*/
 - (CPTextContainer)textContainerForGlyphAtIndex:(unsigned)index effectiveRange:(CPRangePointer)effectiveGlyphRange withoutAdditionalLayout:(BOOL)flag
 {
     if (!flag)
@@ -1401,20 +1423,24 @@ _oncontextmenuhandler = function () { return false; };
 
     var lineFragment = _objectWithLocationInRange(_lineFragments, index);
 
-    if (lineFragment)
-    {
-        if (effectiveGlyphRange)
-        {
-            effectiveGlyphRange.location = lineFragment._range.location;
-            effectiveGlyphRange.length = lineFragment._range.length;
-        }
+    if (!lineFragment)
+        return nil;
 
-        return lineFragment._textContainer;
+    if (effectiveGlyphRange)
+    {
+        var range = [self _rangeOfLinesInTextContainer:lineFragment._textContainer];
+
+        effectiveGlyphRange.location = range.location;
+        effectiveGlyphRange.length = range.length;
     }
 
-    return [_textContainers lastObject];
+    return lineFragment._textContainer;
 }
 
+/*!
+    Returns the text container in which a glyph is laid out, and lays the text out first if needed. See
+    \c -textContainerForGlyphAtIndex:effectiveRange:withoutAdditionalLayout:.
+*/
 - (CPTextContainer)textContainerForGlyphAtIndex:(unsigned)index effectiveRange:(CPRangePointer)effectiveGlyphRange
 {
     return [self textContainerForGlyphAtIndex:index effectiveRange:effectiveGlyphRange withoutAdditionalLayout:NO];
