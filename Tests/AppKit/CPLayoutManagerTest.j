@@ -404,9 +404,17 @@ var CPLayoutManagerTestSteps = [];
 */
 - (void)layOutFourLines
 {
+    [self layOutText:@"one\ntwo\nthree\nfour"];
+}
+
+/*
+    Lays out a text with lines that are 12 points high, in the two text containers of -layOutFourLines.
+*/
+- (void)layOutText:(CPString)aString
+{
     font._ascender = 8.0;
 
-    textStorage = [[CPTextStorage alloc] initWithString:@"one\ntwo\nthree\nfour" attributes:@{CPFontAttributeName: font}];
+    textStorage = [[CPTextStorage alloc] initWithString:aString attributes:@{CPFontAttributeName: font}];
     layoutManager = [[CPLayoutManager alloc] init];
     firstContainer = [[CPTextContainer alloc] initWithContainerSize:CGSizeMake(300.0, 50.0)];
     secondContainer = [[CPTextContainer alloc] initWithContainerSize:CGSizeMake(300.0, 50.0)];
@@ -850,6 +858,124 @@ var CPLayoutManagerTestSteps = [];
 
         [self assert:expectedLines[i] equals:lines message:@"height " + heights[i]];
     }
+}
+
+/*
+    Returns the glyph range of each line, its rectangle, and the rectangle around its glyphs.
+*/
+- (CPArray)placesOfLines
+{
+    return layoutManager._lineFragments.map(function(aLine)
+    {
+        return [CPStringFromRange([aLine range]),
+                CPStringFromRect([aLine fragmentRect]),
+                CPStringFromRect([aLine rectOfGlyphsInRange:[aLine range]])].join(" ");
+    });
+}
+
+/*
+    The layout ends, and the lines below are only moved, in two cases: a line looks as it did before, or the change
+    consists of one line break that was added or removed at the start of a line. In every case, the lines have to stand
+    where a layout of the whole text puts them.
+*/
+- (void)testTheLinesBelowAChangeStandWhereANewLayoutPutsThem
+{
+    var replace = function(aLocation, aLength, aString)
+        {
+            [textStorage replaceCharactersInRange:CPMakeRange(aLocation, aLength) withString:aString];
+        },
+        changes = {
+            "a letter is added": {
+                text: @"one\ntwo\nthree\nfour",
+                make: function() { replace(5, 0, @"x"); },
+                lines: [@"{0, 4}", @"{4, 5}", @"{9, 6}"]
+            },
+            "a line break is added before a line": {
+                text: @"one\ntwo\nthree\nfour",
+                make: function() { replace(4, 0, @"\n"); },
+                lines: [@"{0, 4}", @"{4, 1}"]
+            },
+            "a line break is removed before a line": {
+                text: @"one\n\ntwo\nthree\nfour",
+                make: function() { replace(4, 1, @""); },
+                lines: [@"{0, 4}", @"{4, 4}"]
+            },
+            "a line break and a letter are added": {
+                text: @"one\ntwo\nthree\nfour",
+                make: function() { replace(4, 0, @"\nx"); },
+                lines: [@"{0, 4}", @"{4, 1}", @"{5, 5}", @"{10, 6}", @"{16, 4}"]
+            },
+            "a line is removed": {
+                text: @"one\ntwo\nthree\nfour",
+                make: function() { replace(4, 4, @""); },
+                lines: [@"{0, 4}", @"{4, 6}", @"{10, 4}"]
+            },
+            "the first and the last line change": {
+                text: @"one\ntwo\nthree\nfour",
+                make: function()
+                {
+                    [textStorage beginEditing];
+                    replace(0, 1, @"O");
+                    replace(14, 1, @"F");
+                    [textStorage endEditing];
+                },
+                lines: [@"{0, 4}", @"{4, 4}", @"{8, 6}", @"{14, 4}"]
+            },
+            "all of the text is removed": {
+                text: @"one\ntwo\nthree\nfour",
+                make: function() { replace(0, 18, @""); },
+                lines: []
+            }
+        };
+
+    for (var name in changes)
+    {
+        var change = changes[name];
+
+        [self layOutText:change.text];
+        [self assert:change.lines equals:[self linesLaidOutAfter:change.make] message:name];
+
+        var places = [self placesOfLines];
+
+        // Lays out the whole text.
+        [layoutManager textContainerChangedGeometry:firstContainer];
+        [self assert:[self placesOfLines] equals:places message:name];
+    }
+}
+
+/*
+    In a browser, a page element shows the letters of a line until a new line replaces it. The lines that are only moved
+    keep their elements. Here objects stand in for the elements and for the page. Each has the text of its line as its
+    name.
+*/
+- (void)testOnlyTheLinesThatAreReplacedLeaveThePage
+{
+    var removedLines = [],
+        page = {removeChild: function(anElement) { removedLines.push(anElement.name); }};
+
+    [self layOutFourLines];
+
+    layoutManager._lineFragments.forEach(function(aLine)
+    {
+        var run = aLine._runs[0],
+            element = [[_CPTextRunElement alloc] initWithRun:run];
+
+        element._DOMElement = {name: [run string], parentNode: page, style: {top: CGRectGetMinY([aLine fragmentRect]) + "px"}};
+        element._isInPage = YES;
+        [run setElement:element];
+    });
+
+    // An empty line before "two". The first line is laid out again.
+    [textStorage replaceCharactersInRange:CPMakeRange(4, 0) withString:@"\n"];
+
+    var keptElements = layoutManager._lineFragments.slice(2).map(function(aLine) { return [aLine._runs[0] element]._DOMElement; });
+
+    [self assert:[@"one\n"] equals:removedLines];
+    [self assert:[@"two\n", @"three\n", @"four"] equals:keptElements.map(function(anElement) { return anElement.name; })];
+    [self assert:[@"24px", @"36px", @"48px"] equals:keptElements.map(function(anElement) { return anElement.style.top; })];
+
+    [textStorage replaceCharactersInRange:CPMakeRange(0, [textStorage length]) withString:@""];
+    [self assert:[@"one\n", @"two\n", @"three\n", @"four"] equals:removedLines];
 }
 
 // MARK: - After an exception

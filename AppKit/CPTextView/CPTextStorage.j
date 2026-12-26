@@ -353,6 +353,14 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
         [self processEditing];
 }
 
+/* @ignore
+    Returns whether a group of changes is open. The layout managers do not know of these changes yet.
+*/
+- (BOOL)_isEditing
+{
+    return _editCount > 0;
+}
+
 /*!
     Records a change of the text or its attributes. A method that changes the characters or the
     attributes sends this message after each change. Between \c -beginEditing and \c -endEditing the

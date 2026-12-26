@@ -233,10 +233,8 @@ var _CPTypesetterIsLineEnd = function(aCharCode)
 
     [self _useTextContainerAtIndex:[self _indexOfTextContainerForGlyphAtIndex:glyphIndex]];
 
-    // The indent of the line is added when it begins.
+    // The old line is there until the first new one is stored. The indent of the line is added when it begins.
     _lineOrigin = CGPointMake(0, glyphIndex > 0 ? CGRectGetMinY([_layoutManager lineFragmentRectForGlyphAtIndex:glyphIndex effectiveRange:nil]) : 0);
-
-    [_layoutManager _removeInvalidLineFragments];
 
     if (![_textStorage length])
         return;
@@ -894,11 +892,7 @@ var _CPTypesetterIsLineEnd = function(aCharCode)
 
     [self _truncateLineFragment:fragment];
 
-    // The first line of a layout has changed.
-    if (!_numberOfLineFragments)
-        return NO;
-
-    return [_layoutManager _rescuingInvalidFragmentsWasPossibleForGlyphRange:lineRange];
+    return [_layoutManager _keepOldLineFragmentsBelowLastLine];
 }
 
 /* @ignore
