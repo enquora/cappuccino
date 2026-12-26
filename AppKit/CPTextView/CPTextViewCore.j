@@ -38,13 +38,11 @@
 @import "CPTextContainer.j"
 @import "CPRulerView.j"
 
+@import "_CPCaret.j"
 @import "_CPRTFParser.j"
 @import "_CPRTFProducer.j"
 
-@class CPClipView;
 @class CPMenu;
-@class _CPTextBackgroundBox;
-@class _CPCaret;
 @class _CPNativeInputManager;
 
 @protocol CPTextViewDelegate <CPTextDelegate>
@@ -125,7 +123,7 @@ CPSelectByParagraph = 2;
     CGPoint                     _textContainerOrigin          @accessors(getter=textContainerOrigin);
     CGSize                      _minSize                      @accessors(property=minSize);
     CGSize                      _maxSize                      @accessors(property=maxSize);
-    CGSize                      _textContainerInset           @accessors(property=textContainerInset);
+    CGSize                      _textContainerInset           @accessors(getter=textContainerInset);
     CPColor                     _insertionPointColor          @accessors(property=insertionPointColor);
     CPColor                     _textColor                    @accessors(property=textColor);
     CPDictionary                _selectedTextAttributes       @accessors(property=selectedTextAttributes);
@@ -334,87 +332,6 @@ CPSelectByParagraph = 2;
     [[CPNotificationCenter defaultCenter] addObserver:self selector:@selector(_textAttachmentDidChangeSize:) name:_CPTextAttachmentDidChangeSizeNotification object:nil];
     [self _startObservingClipView];
     [self _addDelegateObservers];
-}
-
-- (void)_startObservingClipView
-{
-    if (!_observedClipView)
-        return;
-
-    var defaultCenter = [CPNotificationCenter defaultCenter];
-
-    [_observedClipView setPostsFrameChangedNotifications:YES];
-    [_observedClipView setPostsBoundsChangedNotifications:YES];
-
-    [defaultCenter addObserver:self
-                      selector:@selector(superviewFrameChanged:)
-                          name:CPViewFrameDidChangeNotification
-                        object:_observedClipView];
-
-    [defaultCenter addObserver:self
-                      selector:@selector(superviewBoundsChanged:)
-                          name:CPViewBoundsDidChangeNotification
-                        object:_observedClipView];
-}
-- (CGRect)exposedRect
-{
-    if (!_exposedRect)
-    {
-        var superview = [self superview];
-
-        if ([superview isKindOfClass:[CPClipView class]])
-            _exposedRect = [superview bounds];
-        else
-            _exposedRect = [self bounds];
-    }
-
-    return _exposedRect;
-}
-
-/*!
-    @ignore
-*/
-- (void)superviewBoundsChanged:(CPNotification)aNotification
-{
-    _exposedRect = nil;
-    [self setNeedsDisplay:YES];
-}
-
-/*!
-    @ignore
-*/
-- (void)superviewFrameChanged:(CPNotification)aNotification
-{
-    _exposedRect = nil;
-    [self sizeToFit];
-}
-
-- (void)viewWillMoveToSuperview:(CPView)aView
-{
-    if ([aView isKindOfClass:[CPClipView class]])
-        _observedClipView = aView;
-    else
-        [self _stopObservingClipView];
-
-    [super viewWillMoveToSuperview:aView];
-}
-
-- (void)_stopObservingClipView
-{
-    if (!_observedClipView)
-        return;
-
-    var defaultCenter = [CPNotificationCenter defaultCenter];
-
-    [defaultCenter removeObserver:self
-                             name:CPViewFrameDidChangeNotification
-                           object:_observedClipView];
-
-    [defaultCenter removeObserver:self
-                             name:CPViewBoundsDidChangeNotification
-                           object:_observedClipView];
-
-    _observedClipView = nil;
 }
 
 - (void)_windowDidResignKey:(CPNotification)aNotification
@@ -971,39 +888,6 @@ CPSelectByParagraph = 2;
     [self setNeedsDisplay:YES];
 }
 
-/* @ignore
-    Updates the ruler, which shows where the lines begin and end. The layout manager sends this message when the size
-    or the shape of the text container has changed, and the text is laid out again.
-
-    2026-12-24: Problem: after a change of width, the ruler showed the end of the lines where it had been before.
-    Cause: the markers were placed only after a change of the selection, the text or the paragraph style.
-*/
-- (void)_textContainerGeometryDidChange
-{
-    [self _updateRulerIfClient];
-}
-
-- (void)setTextContainerInset:(CGSize)aSize
-{
-    _textContainerInset = aSize;
-    [self invalidateTextContainerOrigin];
-
-    // A container that tracks the text view's size must shrink or grow with the new inset.
-    [_textContainer _fitToTextView];
-
-    // The lines start at another place, also in a container that keeps its size.
-    [self _updateRulerIfClient];
-}
-
-- (void)invalidateTextContainerOrigin
-{
-    _textContainerOrigin.x = _bounds.origin.x;
-    _textContainerOrigin.x += _textContainerInset.width;
-
-    _textContainerOrigin.y = _bounds.origin.y;
-    _textContainerOrigin.y += _textContainerInset.height;
-}
-
 - (void)doCommandBySelector:(SEL)aSelector
 {
     if (![self _sendDelegateDoCommandBySelector:aSelector])
@@ -1174,139 +1058,6 @@ CPSelectByParagraph = 2;
 }
 
 // MARK: -
-// MARK: Drawing methods
-
-/* @ignore
-    Views are laid out before any view is drawn. Text whose layout has been invalidated gets its new layout
-    here at the latest. It can change the height of the text view, and marks all of the text view for drawing.
-    Both would come too late in -drawRect:.
-*/
-- (void)layoutSubviews
-{
-    [super layoutSubviews];
-
-    [_layoutManager ensureLayoutForTextContainer:_textContainer];
-}
-
-- (void)drawInsertionPointInRect:(CGRect)aRect color:(CPColor)aColor turnedOn:(BOOL)flag
-{
-    [_caret setRect:aRect];
-
-    if (CPDOMAvailable)
-    {
-        _caret._caretDOM.style.backgroundColor = [_insertionPointColor cssString] || "black";
-    }
-
-    [_caret setVisibility:flag stop:NO];
-}
-
-- (void)displayRectIgnoringOpacity:(CGRect)aRect inContext:(CPGraphicsContext)aGraphicsContext
-{
-    /*
-        A text view draws with elements, and needs no canvas. A canvas has a maximum size, and a text view can be
-        taller. Only a layout manager that draws something itself needs one. The canvas stays, so it is also used if
-        the text view gets another layout manager.
-
-        The rectangle is cleared and drawn again. Its edges lie on whole points, because a pixel that is only partly
-        in it would become paler each time the insertion point blinks.
-    */
-    if (_graphicsContext || [_layoutManager _hasCustomDrawing])
-        [super displayRectIgnoringOpacity:CGRectIntegral(aRect) inContext:aGraphicsContext];
-    else if (![self isHidden])
-        [self drawRect:aRect];
-}
-
-/* @ignore
-    Returns whether the current graphics context is that of the text view. A text view that needs no canvas has none, and
-    there is no current one while it draws. If the context belongs to another view, that view draws the text for itself.
-*/
-- (BOOL)_ownsCurrentGraphicsContext
-{
-    return [CPGraphicsContext currentContext] === _graphicsContext;
-}
-
-/* @ignore
-    Has the layout manager draw the text in a rectangle: first the background and the selection, then the glyphs. It
-    always draws whole lines, because a subclass can draw where a line has no glyph, for example at its end.
-*/
-- (void)_drawTextInRect:(CGRect)aRect
-{
-    _usedBackgroundBoxCount = 0;
-
-    if (_layoutManager)
-    {
-        var context = [CPGraphicsContext currentContext],
-            exposedRect = [self exposedRect],
-            offsetX = -_textContainerOrigin.x,
-            offsetY = -_textContainerOrigin.y,
-
-            // Every pass draws all boxes in view. In a graphics context, what is outside of the rectangle stays.
-            backgroundRect = context ? CGRectIntersection(aRect, exposedRect) : exposedRect,
-            backgroundRange = [_layoutManager _rangeOfLinesInRect:CGRectOffset(backgroundRect, offsetX, offsetY) inTextContainer:_textContainer],
-            glyphRange = [_layoutManager _rangeOfLinesInRect:CGRectOffset(aRect, offsetX, offsetY) inTextContainer:_textContainer];
-
-        // A line can be higher than the rectangle. A translucent color would be drawn there a second time.
-        if (context)
-            CGContextClipToRect([context graphicsPort], aRect);
-
-        if (backgroundRange.length)
-            [_layoutManager drawBackgroundForGlyphRange:backgroundRange atPoint:_textContainerOrigin];
-
-        if (glyphRange.length)
-        {
-            [_layoutManager _beginDrawingLinesInGlyphRange:glyphRange];
-            [_layoutManager drawGlyphsForGlyphRange:glyphRange atPoint:_textContainerOrigin];
-            [_layoutManager _endDrawingLinesInGlyphRange:glyphRange];
-        }
-    }
-
-    // The boxes that are left over from the last pass.
-    for (var i = _usedBackgroundBoxCount; i < _backgroundBoxes.length; i++)
-        [_backgroundBoxes[i] removeFromTextView];
-
-    _backgroundBoxes.length = _usedBackgroundBoxCount;
-}
-
-/* @ignore
-    Fills rectangles behind the text without a graphics context. The boxes of the last pass are used again.
-*/
-- (void)_fillBackgroundRectArray:(CPArray)rectArray count:(unsigned)rectCount color:(CPColor)aColor
-{
-    for (var i = 0; i < rectCount; i++, _usedBackgroundBoxCount++)
-    {
-        if (_usedBackgroundBoxCount === _backgroundBoxes.length)
-            _backgroundBoxes.push([[_CPTextBackgroundBox alloc] initWithTextView:self]);
-
-        [_backgroundBoxes[_usedBackgroundBoxCount] setRect:rectArray[i] color:aColor];
-    }
-}
-
-/* @ignore
-    Returns the color behind the selected text. It is another one while the text view does not have the focus.
-*/
-- (CPColor)_selectionHighlightColor
-{
-    return [self _isFocused] ? [_selectedTextAttributes objectForKey:CPBackgroundColorAttributeName] : [CPColor _selectedTextBackgroundColorUnfocussed];
-}
-
-- (void)drawRect:(CGRect)aRect
-{
-    if (!CPDOMAvailable)
-        return;
-
-    [self _drawTextInRect:aRect];
-
-    if ([self shouldDrawInsertionPoint])
-    {
-        [self updateInsertionPointStateAndRestartTimer:NO];
-        [self drawInsertionPointInRect:_caret._rect color:_insertionPointColor turnedOn:_caret._drawCaret];
-    }
-    else
-        [_caret setVisibility:NO];
-}
-
-
-// MARK: -
 // MARK: Keyboard events
 
 - (void)keyDown:(CPEvent)event
@@ -1408,7 +1159,7 @@ CPSelectByParagraph = 2;
         [_CPNativeInputManager focusForClipboardOfTextView:self];
 
     [_CPNativeInputManager cancelCurrentInputSessionIfNeeded];
-    [_caret setVisibility:NO];
+    [_caret hide];
 
     var pressedLocation = [self _characterIndexFromEvent:event],
         extendsSelection = [event modifierFlags] & CPShiftKeyMask,
@@ -1561,92 +1312,6 @@ CPSelectByParagraph = 2;
         [_scrollingTimer invalidate];
         _scrollingTimer = nil;
     }
-}
-
-/* @ignore
-    Returns the index of the character whose position on screen stands for aLocation. That is the character
-    at aLocation. At the end of the text, and anywhere in text that is not laid out, it is the last character
-    that is laid out, and the insertion point stands after it.
-
-    2026-12-24: Problem: in text after the maximum number of lines of the text container, the insertion point
-    stood in the upper left corner of the text view, and the last line was not scrolled into view. Down went
-    to the end of the whole text, and Up did nothing. Cause: a character that is not laid out has an empty
-    rectangle at the origin, which was used as its position.
-*/
-- (int)_indexOfLaidOutCharacterAtLocation:(int)aLocation
-{
-    return MAX(0, MIN(aLocation, [self _endOfLaidOutText] - 1));
-}
-
-/* @ignore
-    Returns the location after the last character that has a line. Text without a line comes after the maximum
-    number of lines of the last text container. Text whose layout is invalid is laid out first, which the
-    method of the layout manager does not do.
-*/
-- (int)_endOfLaidOutText
-{
-    [_layoutManager ensureLayoutForTextContainer:_textContainer];
-
-    return [_layoutManager firstUnlaidCharacterIndex];
-}
-
-/* @ignore
-    Returns the column of aLocation: the distance of the insertion point from the left edge of the text
-    container.
-
-    2026-12-25: Problem: from the start of a line that was indented and centered or right-aligned, Up and Down
-    went to another column. From the end of the text they went one letter too far to the left, and from the empty
-    last line Up went to the end of the line above. After typing in a text view with a text container inset, they
-    went too far to the right. Cause: the column was the location of a character, which is relative to its line
-    for some characters and to the text container for others, or it was taken from the insertion point, which
-    includes the inset. At the end of the text the insertion point stands after the character that was used.
-*/
-- (float)_columnOfLocation:(int)aLocation
-{
-    if (![_layoutManager numberOfCharacters])
-        return 0.0;
-
-    if ([self _isOnEmptyLastLineAtLocation:aLocation])
-        return CGRectGetMinX([self _insertionPointRectOnEmptyLastLine]);
-
-    var range = CPMakeRange([self _indexOfLaidOutCharacterAtLocation:aLocation], 1),
-        rect = [_layoutManager boundingRectForGlyphRange:range inTextContainer:_textContainer];
-
-    return aLocation >= [self _endOfLaidOutText] ? CGRectGetMaxX(rect) : CGRectGetMinX(rect);
-}
-
-/* @ignore
-    Returns the rectangle of the insertion point on the empty line after a final line break, in the coordinate
-    system of the text container. Like text, the insertion point stands after the line fragment padding.
-*/
-- (CGRect)_insertionPointRectOnEmptyLastLine
-{
-    // Reading the rectangle of the empty line does not lay the text out.
-    [_layoutManager ensureLayoutForTextContainer:_textContainer];
-
-    var rect = [_layoutManager extraLineFragmentUsedRect];
-
-    rect.origin.x += [_textContainer lineFragmentPadding];
-    rect.size.width = 1.0;
-
-    return rect;
-}
-
-/* @ignore
-    Returns YES if aLocation is on the empty line after a final line break. This line has no characters. It
-    does not exist if the last text container already has its maximum number of lines.
-*/
-- (BOOL)_isOnEmptyLastLineAtLocation:(int)aLocation
-{
-    var length = [_layoutManager numberOfCharacters];
-
-    if (!length || aLocation < length || ![_textStorage _isLineEndAtIndex:length - 1])
-        return NO;
-
-    var lastContainer = [[_layoutManager textContainers] lastObject],
-        maximumNumberOfLines = [lastContainer maximumNumberOfLines];
-
-    return !maximumNumberOfLines || [_layoutManager _numberOfLinesInTextContainer:lastContainer] < maximumNumberOfLines;
 }
 
 /* @ignore
@@ -2614,201 +2279,6 @@ CPSelectByParagraph = 2;
     [_textStorage replaceCharactersInRange:aRange withString:aString];
 }
 
-- (void)setConstrainedFrameSize:(CGSize)desiredSize
-{
-    [self setFrameSize:desiredSize];
-}
-
-- (void)sizeToFit
-{
-    [self setFrameSize:[self frameSize]];
-}
-
-- (void)setBoundsSize:(CGSize)aSize
-{
-    _exposedRect = nil; // Clear the cached visible rect when bounds change
-    [super setBoundsSize:aSize];
-}
-
-- (void)setFrameSize:(CGSize)aSize
-{
-    _exposedRect = nil; // Clear the cached visible rect so it gets recalculated at the new size
-
-    var desiredSize = CGSizeCreateCopy(aSize);
-
-    // Without a layout manager there is no text to fit, and the text view takes the size it is given.
-    if (_layoutManager && (_isHorizontallyResizable || _isVerticallyResizable))
-    {
-        /*
-            2026-12-25: Problem: a text view that shares its text with others took the wrong height, and one that
-            is resized horizontally was too narrow for its text. Cause: the text was measured by the first and the
-            last characters of the whole text, which can be in another text container. The width left out the last
-            character and the line fragment padding. The used rectangle of a text container holds all its lines.
-        */
-        // Reading the used rectangle does not lay the text out.
-        [_layoutManager ensureLayoutForTextContainer:_textContainer];
-
-        // An empty text has no line. The layout manager gives a small rectangle for it.
-        var minSize = [self minSize],
-            maxSize = [self maxSize],
-            rect = [_layoutManager numberOfCharacters] ? [_layoutManager usedRectForTextContainer:_textContainer]
-                                                       : [_layoutManager boundingRectForGlyphRange:CPMakeRange(0, 0) inTextContainer:_textContainer];
-
-        if ([_layoutManager extraLineFragmentTextContainer] === _textContainer)
-            rect = CGRectUnion(rect, [_layoutManager extraLineFragmentUsedRect]);
-
-        if (_isHorizontallyResizable)
-        {
-            // The width of text is a fraction, and Apple's NSString documentation raises the size of text to whole
-            // points for a view.
-            desiredSize.width = CEIL(CGRectGetMaxX(rect) + 2 * _textContainerInset.width);
-
-            if (desiredSize.width < minSize.width)
-                desiredSize.width = minSize.width;
-            else if (desiredSize.width > maxSize.width)
-                desiredSize.width = maxSize.width;
-        }
-
-        if (_isVerticallyResizable)
-        {
-            /*
-                2026-12-23: The end of a text that began with a tall image could not be scrolled to.
-                The height was the distance from the first character to the last, as if the first
-                character stood at the top of the text. On a line with a tall image, a list item's
-                marker stands at the bottom of the line, so the view was too short by the height
-                above the marker. The height is now measured from the top of the text container.
-            */
-            desiredSize.height = CGRectGetMaxY(rect) + 2 * _textContainerInset.height;
-
-            if (desiredSize.height < minSize.height)
-                desiredSize.height = minSize.height;
-            else if (desiredSize.height > maxSize.height)
-                desiredSize.height = maxSize.height;
-        }
-    }
-
-    /*
-        2026-12-25: Problem: zoomed text did not wrap at the edge of the window. Its lines ran past it when
-        zoomed in, and a press below the text missed the text view when zoomed out. Cause: the text view was
-        made at least as large as the frame of the clip view. The visible part of the text view is the clip
-        view's bounds, which are smaller than its frame when zoomed in, and larger when zoomed out.
-    */
-    if ([[self superview] isKindOfClass:[CPClipView class]])
-    {
-        var visibleSize = [[self superview] boundsSize];
-
-        desiredSize.width = MAX(desiredSize.width, visibleSize.width);
-        desiredSize.height = MAX(desiredSize.height, visibleSize.height);
-    }
-
-    [super setFrameSize:desiredSize];
-}
-
-/* @ignore
-    Fits a text container that tracks the size of the text view, before observers learn of the new size.
-*/
-- (void)_frameSizeDidChange
-{
-    [_textContainer _fitToTextView];
-}
-
-- (void)scrollRangeToVisible:(CPRange)aRange
-{
-    var rect,
-        textEnd = [self _endOfLaidOutText];
-
-    // Text that is not laid out has no place of its own. The end of the last line is shown for it.
-    if (CPEmptyRange(aRange) || aRange.location >= textEnd)
-    {
-        if (aRange.location >= [_layoutManager numberOfCharacters] && [_layoutManager extraLineFragmentTextContainer])
-            rect = [self _insertionPointRectOnEmptyLastLine];
-        else
-        {
-            rect = [_layoutManager boundingRectForGlyphRange:CPMakeRange([self _indexOfLaidOutCharacterAtLocation:aRange.location], 1) inTextContainer:_textContainer];
-
-            if (aRange.location >= textEnd)
-                rect.origin.x = CGRectGetMaxX(rect);
-        }
-
-        rect.size.width = 1.0;
-    }
-    else
-    {
-        rect = [_layoutManager boundingRectForGlyphRange:aRange inTextContainer:_textContainer];
-    }
-
-    rect.origin.x += _textContainerOrigin.x;
-    rect.origin.y += _textContainerOrigin.y;
-
-    [self scrollRectToVisible:rect];
-}
-
-- (BOOL)shouldDrawInsertionPoint
-{
-    if (![self isEditable])
-        return NO;
-
-    return (_selectionRange.length === 0 && [self _isFocused] && !_placeholderString);
-}
-
-- (CPRect)_getCaretRect
-{
-    var numberOfGlyphs = [_layoutManager numberOfCharacters];
-
-    if (!numberOfGlyphs)
-    {
-        var font = [_typingAttributes objectForKey:CPFontAttributeName] || [self font];
-        // Like the empty line after text, the caret starts inside the line fragment padding.
-        return CGRectMake(MAX(1.0, [_textContainer lineFragmentPadding]), ([font ascender] - [font descender]) * 0.5 + _textContainerOrigin.y, 1, [font size]);
-    }
-
-    // cursor is at a newline character -> jump to next line
-    if ([self _isOnEmptyLastLineAtLocation:_selectionRange.location])
-    {
-        var rect = [self _insertionPointRectOnEmptyLastLine];
-
-        // At least 1 point in, so that the insertion point can be seen without padding.
-        rect.origin.x = MAX(1.0, rect.origin.x);
-
-        return rect;
-    }
-
-    var loc = [self _indexOfLaidOutCharacterAtLocation:_selectionRange.location],
-        caretRect = [_layoutManager boundingRectForGlyphRange:CPMakeRange(loc, 1) inTextContainer:_textContainer],
-        caretOffset = [_layoutManager _characterOffsetAtLocation:loc],
-        font = [_textStorage attribute:CPFontAttributeName atIndex:loc effectiveRange:nil] || [self font];
-
-    if (caretOffset > 0)
-    {
-        caretRect.origin.y += caretOffset;
-    }
-
-    // Set the caret height to match the size of the active font
-    caretRect.size.height = [font size];
-
-    // After the last character that is laid out, the insertion point stands at the right side of that character.
-    if (_selectionRange.location >= [self _endOfLaidOutText])
-        caretRect.origin.x += caretRect.size.width;
-
-    caretRect.origin.x += _textContainerOrigin.x;
-    caretRect.origin.y += _textContainerOrigin.y;
-
-    caretRect.size.width = MAX(1.0, caretRect.size.width);
-    caretRect.size.height = MAX(1.0, caretRect.size.height) + 2;
-
-    return caretRect;
-}
-- (void)updateInsertionPointStateAndRestartTimer:(BOOL)flag
-{
-    if (_selectionRange.length)
-        [_caret setVisibility:NO];
-
-    [_caret setRect:[self _getCaretRect]];
-
-    if (flag)
-        [_caret startBlinking];
-}
-
 - (void)draggingUpdated:(CPDraggingInfo)info
 {
     var point = [info draggingLocation],
@@ -2819,8 +2289,9 @@ CPSelectByParagraph = 2;
     if (CPLocationInRange(location, _selectionRange))
         return;
 
-    [_caret _drawCaretAtLocation:_movingSelection.location];
-    [_caret setVisibility:YES];
+    // FIXME: The origin of the text container is missing.
+    [_caret setRect:[self _insertionPointRectAtLocation:location]];
+    [_caret setVisible:YES];
 }
 
 // MARK: -
@@ -2833,7 +2304,7 @@ CPSelectByParagraph = 2;
 
     if ([pasteboard availableTypeFromArray:[_CPASPboardType]])
     {
-        [_caret setVisibility:NO];
+        [_caret hide];
 
         if (CPLocationInRange(_movingSelection.location, _selectionRange))
         {
@@ -4490,181 +3961,6 @@ var CPTextViewTextListStyles = {
 }
 
 @end
-
-/* @ignore
-    A filled rectangle behind the text of a text view: a part of a background color or of the selection. A box that
-    was added later is in front of the earlier ones.
-*/
-@implementation _CPTextBackgroundBox : CPObject
-{
-    DOMElement  _boxDOM;
-    CGRect      _rect;
-    CPString    _colorString;
-}
-
-- (id)initWithTextView:(CPTextView)aTextView
-{
-    if ((self = [super init]) && CPDOMAvailable)
-    {
-        _boxDOM = document.createElement("span");
-        _boxDOM.style.position = "absolute";
-        _boxDOM.style.visibility = "visible";
-        _boxDOM.style.padding = "0px";
-        _boxDOM.style.margin = "0px";
-        _boxDOM.style.whiteSpace = "pre";
-        _boxDOM.style.zIndex = -1000;
-        _boxDOM.oncontextmenu = _boxDOM.onmousedown = _boxDOM.onselectstart = function () { return false; };
-
-        aTextView._DOMElement.appendChild(_boxDOM);
-    }
-
-    return self;
-}
-
-- (void)removeFromTextView
-{
-    if (CPDOMAvailable)
-        _boxDOM.parentNode.removeChild(_boxDOM);
-}
-
-- (void)setRect:(CGRect)aRect color:(CPColor)aColor
-{
-    var colorString = [aColor cssString];
-
-    // A text view is drawn each time the insertion point blinks. The boxes are the same then.
-    if (_rect && CGRectEqualToRect(_rect, aRect) && _colorString === colorString)
-        return;
-
-    _rect = CGRectMakeCopy(aRect);
-    _colorString = colorString;
-
-    if (!CPDOMAvailable)
-        return;
-
-    _boxDOM.style.backgroundColor = colorString;
-    _boxDOM.style.left = _rect.origin.x + "px";
-    _boxDOM.style.top = _rect.origin.y + "px";
-    _boxDOM.style.width = _rect.size.width + "px";
-    _boxDOM.style.height = _rect.size.height + "px";
-}
-
-@end
-
-
-@implementation _CPCaret : CPObject
-{
-    BOOL        _drawCaret;
-    BOOL        _permanentlyVisible @accessors(property=permanentlyVisible);
-    CGRect      _rect;
-    CPTextView  _textView;
-    CPTimer     _caretTimer;
-    DOMElement  _caretDOM;
-}
-
-- (void)setRect:(CGRect)aRect
-{
-    _rect = CGRectCreateCopy(aRect);
-
-    if (CPDOMAvailable)
-    {
-        _caretDOM.style.left = (aRect.origin.x) + "px";
-        _caretDOM.style.top = (aRect.origin.y) + "px";
-        _caretDOM.style.height = (aRect.size.height) + "px";
-    }
-}
-
-- (id)initWithTextView:(CPTextView)aView
-{
-    if (self = [super init])
-    {
-        _textView = aView;
-
-        if (CPDOMAvailable)
-        {
-            var style;
-
-            if (!_caretDOM)
-            {
-                _caretDOM = document.createElement("span");
-                style = _caretDOM.style;
-                style.position = "absolute";
-                style.visibility = "visible";
-                style.padding = "0px";
-                style.margin = "0px";
-                style.whiteSpace = "pre";
-                style.backgroundColor = "black";
-                _caretDOM.style.width = "1px";
-                _caretDOM.style.zIndex = 10001;
-                _textView._DOMElement.appendChild(_caretDOM);
-            }
-        }
-    }
-
-    return self;
-}
-
-- (void)setVisibility:(BOOL)visibilityFlag stop:(BOOL)stopFlag
-{
-    if (CPDOMAvailable)
-    {
-        _caretDOM.style.visibility = visibilityFlag ? "visible" : "hidden";
-    }
-
-    if (!visibilityFlag && stopFlag)
-        [self stopBlinking];
-}
-
-- (void)setVisibility:(BOOL)visibilityFlag
-{
-    [self setVisibility:visibilityFlag stop:YES];
-}
-
-- (void)_blinkCaret:(CPTimer)aTimer
-{
-    _drawCaret = (!_drawCaret) || _permanentlyVisible;
-    [_textView setNeedsDisplayInRect:_rect];
-}
-
-- (void)startBlinking
-{
-    _drawCaret = YES;
-
-    if ([self isBlinking])
-        return;
-
-    _caretTimer = [CPTimer scheduledTimerWithTimeInterval:0.5 target:self selector:@selector(_blinkCaret:) userInfo:nil repeats:YES];
-}
-
-- (BOOL)isBlinking
-{
-    return [_caretTimer isValid];
-}
-
-- (void)stopBlinking
-{
-    _drawCaret = NO;
-
-    if (_caretTimer)
-    {
-        [_caretTimer invalidate];
-        _caretTimer = nil;
-    }
-}
-
-- (void)_drawCaretAtLocation:(int)aLoc
-{
-    var layoutManager = _textView._layoutManager,
-        index = [_textView _indexOfLaidOutCharacterAtLocation:aLoc],
-        rect = [layoutManager boundingRectForGlyphRange:CPMakeRange(index, 1) inTextContainer:_textView._textContainer];
-
-    if (aLoc >= [_textView _endOfLaidOutText])
-        rect.origin.x = CGRectGetMaxX(rect);
-
-    [self setRect:rect];
-}
-
-@end
-
 
 var _CPNativeInputField,
     _isComposing = NO; // Flag to track if an IME/dead key session is active.

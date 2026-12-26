@@ -2734,6 +2734,236 @@
     [self assert:660.0 + 2.0 * [textView textContainerInset].height equals:[textView frameSize].height];
 }
 
+/*
+    The text is 144 points wide with its padding and inset, and about 50 points high.
+*/
+- (void)testTheTextViewStaysWithinItsSizeLimits
+{
+    [self showFourLinesInWidth:300.0];
+    [textView setHorizontallyResizable:YES];
+
+    [textView setMinSize:CGSizeMake(400.0, 500.0)];
+    [textView setMaxSize:CGSizeMake(600.0, 700.0)];
+    [textView sizeToFit];
+    [self assert:CPStringFromSize(CGSizeMake(400.0, 500.0)) equals:CPStringFromSize([textView frameSize]) message:@"minimum"];
+
+    [textView setMinSize:CGSizeMakeZero()];
+    [textView setMaxSize:CGSizeMake(50.0, 20.0)];
+    [textView sizeToFit];
+    [self assert:CPStringFromSize(CGSizeMake(50.0, 20.0)) equals:CPStringFromSize([textView frameSize]) message:@"maximum"];
+
+    // A text view that does not follow its text takes the size it is given.
+    [textView setHorizontallyResizable:NO];
+    [textView setVerticallyResizable:NO];
+    [textView setFrameSize:CGSizeMake(70.0, 80.0)];
+    [self assert:CPStringFromSize(CGSizeMake(70.0, 80.0)) equals:CPStringFromSize([textView frameSize]) message:@"not resizable"];
+}
+
+// MARK: - The part in view
+
+- (void)testATextViewFillsTheClipViewThatItIsIn
+{
+    var clipView = [[CPClipView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 200.0)];
+
+    [textView setMinSize:CGSizeMakeZero()];
+    [clipView setDocumentView:textView];
+    [[theWindow contentView] addSubview:clipView];
+
+    [clipView setFrameSize:CGSizeMake(500.0, 400.0)];
+    [self assert:CPStringFromSize(CGSizeMake(500.0, 400.0)) equals:CPStringFromSize([textView frameSize])];
+
+    [[theWindow contentView] addSubview:textView];
+    [clipView setFrameSize:CGSizeMake(600.0, 700.0)];
+    [self assert:CPStringFromSize(CGSizeMake(500.0, 400.0)) equals:CPStringFromSize([textView frameSize]) message:@"after it has left the clip view"];
+}
+
+/*
+    Only the lines in this part are drawn.
+*/
+- (void)testThePartInViewFollowsTheClipView
+{
+    var clipView = [[CPClipView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 200.0)];
+
+    [textView setMinSize:CGSizeMake(0.0, 1000.0)];
+    [clipView setDocumentView:textView];
+    [[theWindow contentView] addSubview:clipView];
+    [textView sizeToFit];
+    [self assert:CPStringFromRect(CGRectMake(0.0, 0.0, 300.0, 200.0)) equals:CPStringFromRect([textView exposedRect])];
+
+    [clipView setBoundsOrigin:CGPointMake(0.0, 50.0)];
+    [self assert:CPStringFromRect(CGRectMake(0.0, 50.0, 300.0, 200.0)) equals:CPStringFromRect([textView exposedRect]) message:@"after scrolling"];
+
+    [clipView setFrameSize:CGSizeMake(300.0, 100.0)];
+    [self assert:CPStringFromRect(CGRectMake(0.0, 50.0, 300.0, 100.0)) equals:CPStringFromRect([textView exposedRect]) message:@"after a change of size"];
+}
+
+/*
+    The part in view is one line high, and first lies above or below the text that is to be shown.
+*/
+- (void)testScrollingShowsARangeOrAPlaceInTheText
+{
+    [self showString:@"one two three\nfour five six\n\nseven\n"];
+
+    var clipView = [[CPClipView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 12.0)],
+        emptyLastLine = [[textView layoutManager] extraLineFragmentRect],
+        ranges = [CPMakeRange(14, 4), CPMakeRange(14, 0), CPMakeRange(27, 0), CPMakeRange(28, 0), CPMakeRange(35, 0)],
+        expectedTops = [12.0, 12.0, 12.0, 24.0, CGRectGetMinY(emptyLastLine)],
+        tops = [0.0, 100.0];
+
+    [clipView setDocumentView:textView];
+    [[theWindow contentView] addSubview:clipView];
+
+    for (var i = 0; i < ranges.length; i++)
+    {
+        for (var j = 0; j < tops.length; j++)
+        {
+            [clipView setBoundsOrigin:CGPointMake(0.0, tops[j])];
+            [textView scrollRangeToVisible:ranges[i]];
+
+            [self assert:expectedTops[i] equals:[clipView bounds].origin.y message:CPStringFromRange(ranges[i]) + " from " + tops[j]];
+        }
+    }
+}
+
+/*
+    The part in view is 100 points wide. The insertion point is 1 point wide, and stands after an inset of 2 points, a
+    padding of 5 points and 33 letters of 10 points.
+*/
+- (void)testScrollingToTheEndOfALongLineShowsTheInsertionPoint
+{
+    [self showString:@"one two three four five six seven"];
+    [[textView textContainer] setContainerSize:CGSizeMake(1e7, 1e7)];
+    [textView setMaxSize:CGSizeMake(1e7, 1e7)];
+    [textView setHorizontallyResizable:YES];
+    [textView sizeToFit];
+
+    var clipView = [[CPClipView alloc] initWithFrame:CGRectMake(0.0, 0.0, 100.0, 12.0)];
+
+    [clipView setDocumentView:textView];
+    [[theWindow contentView] addSubview:clipView];
+    [textView scrollRangeToVisible:CPMakeRange(33, 0)];
+
+    [self assert:CPStringFromPoint(CGPointMake(238.0, 0.0)) equals:CPStringFromPoint([clipView bounds].origin)];
+}
+
+// MARK: - The insertion point
+
+/*
+    The lines are 12 points high and the letters 10 points wide. The text begins after an inset of 2 points and a
+    padding of 5 points. The insertion point is 2 points higher than the font size, which is 10.
+*/
+- (void)testTheInsertionPointStandsBeforeItsCharacter
+{
+    var locations = [0, 4, 13, 14, 27, 28, 29, 34],
+        lefts = [7.0, 47.0, 137.0, 7.0, 137.0, 7.0, 7.0, 57.0],
+        tops = [0.0, 0.0, 0.0, 12.0, 12.0, 24.0, 36.0, 36.0];
+
+    [self showFourLinesInWidth:300.0];
+
+    for (var i = 0; i < locations.length; i++)
+    {
+        [textView setSelectedRange:CPMakeRange(locations[i], 0)];
+
+        var rect = [textView _caretRect];
+
+        [self assert:CPStringFromPoint(CGPointMake(lefts[i], tops[i])) equals:CPStringFromPoint(rect.origin) message:@"at " + locations[i]];
+        [self assert:12.0 equals:CGRectGetHeight(rect) message:@"at " + locations[i]];
+    }
+}
+
+/*
+    In the first line, "two" is twice as large as the text around it. All letters of a line stand on the same baseline,
+    so the smaller ones begin 8 points lower.
+*/
+- (void)testTheInsertionPointHasTheHeightOfItsCharacter
+{
+    [self showFourLinesInWidth:300.0];
+
+    var largeFont = [CPFont fontWithName:@"CPTextViewTest" size:20.0];
+
+    largeFont._ascender = 16.0;
+    largeFont._descender = -4.0;
+    largeFont._lineHeight = 24.0;
+
+    [[textView textStorage] addAttribute:CPFontAttributeName value:largeFont range:CPMakeRange(4, 3)];
+
+    var locations = [0, 4, 7],
+        expectedTops = [8.0, 0.0, 8.0],
+        expectedHeights = [12.0, 22.0, 12.0];
+
+    for (var i = 0; i < locations.length; i++)
+    {
+        [textView setSelectedRange:CPMakeRange(locations[i], 0)];
+
+        var rect = [textView _caretRect];
+
+        [self assert:expectedTops[i] equals:CGRectGetMinY(rect) message:@"top at " + locations[i]];
+        [self assert:expectedHeights[i] equals:CGRectGetHeight(rect) message:@"height at " + locations[i]];
+    }
+}
+
+- (void)testTheInsertionPointIsDrawnOnlyWhereTextCanBeTyped
+{
+    [textView setSelectedRange:CPMakeRange(3, 0)];
+    [self assertFalse:[textView shouldDrawInsertionPoint] message:@"without the focus"];
+
+    [self putTextViewInKeyWindow];
+    [self assertTrue:[textView shouldDrawInsertionPoint] message:@"with the focus"];
+
+    [textView setSelectedRange:CPMakeRange(3, 6)];
+    [self assertFalse:[textView shouldDrawInsertionPoint] message:@"with a selection"];
+
+    [textView setSelectedRange:CPMakeRange(3, 0)];
+    [textView setEditable:NO];
+    [self assertFalse:[textView shouldDrawInsertionPoint] message:@"in text that cannot be edited"];
+}
+
+- (void)testTheInsertionPointBlinksOnlyWithTheFocusAndWithoutASelection
+{
+    var titledWindow = [self putTextViewInKeyWindow],
+        insertionPoint = textView._caret;
+
+    [self assertTrue:[insertionPoint isBlinking] message:@"with the focus"];
+
+    [textView setSelectedRange:CPMakeRange(3, 6)];
+    [self assertFalse:[insertionPoint isBlinking] message:@"with a selection"];
+
+    [textView setSelectedRange:CPMakeRange(3, 0)];
+    [self assertTrue:[insertionPoint isBlinking] message:@"without a selection"];
+
+    [titledWindow makeFirstResponder:nil];
+    [self assertFalse:[insertionPoint isBlinking] message:@"without the focus"];
+}
+
+/*
+    While a key is down, and for a second after it, the insertion point does not go out.
+*/
+- (void)testABlinkMarksOnlyThePlaceOfTheInsertionPointForDrawing
+{
+    [self showFourLinesInWidth:300.0];
+
+    var titledWindow = [self putTextViewInKeyWindow],
+        insertionPoint = textView._caret;
+
+    [textView setSelectedRange:CPMakeRange(14, 0)];
+    [self assertTrue:[insertionPoint isTurnedOn] message:@"at first"];
+
+    textView._dirtyRect = nil;
+    [insertionPoint _blinkCaret:nil];
+    [self assert:CPStringFromRect([textView _caretRect]) equals:CPStringFromRect(textView._dirtyRect)];
+    [self assertFalse:[insertionPoint isTurnedOn] message:@"after a blink"];
+
+    [insertionPoint setPermanentlyVisible:YES];
+
+    for (var i = 0; i < 2; i++)
+    {
+        [insertionPoint _blinkCaret:nil];
+        [self assertTrue:[insertionPoint isTurnedOn] message:@"while a key is down"];
+    }
+
+    [titledWindow makeFirstResponder:nil];
+}
+
 // MARK: - Zoomed text
 
 /*
@@ -2787,7 +3017,7 @@
 {
     [textView setSelectedRange:CPMakeRange(aCharacter, 0)];
 
-    return CPStringFromRect([textView _getCaretRect]);
+    return CPStringFromRect([textView _caretRect]);
 }
 
 /*
@@ -2800,7 +3030,7 @@
     [draggingInfo setDraggingLocation:[self windowPointOfCharacter:aCharacter]];
     [textView draggingUpdated:draggingInfo];
 
-    return CPStringFromRect(textView._caret._rect);
+    return CPStringFromRect([textView._caret rect]);
 }
 
 /*
@@ -2818,7 +3048,7 @@
     {
         [[textView textContainer] setLineFragmentPadding:paddings[i]];
 
-        [self assert:expectedDistances[i] equals:CGRectGetMinX([textView _getCaretRect]) message:@"padding " + paddings[i]];
+        [self assert:expectedDistances[i] equals:CGRectGetMinX([textView _caretRect]) message:@"padding " + paddings[i]];
     }
 }
 
@@ -2838,6 +3068,24 @@
     [self assert:[self insertionPointWhenDraggingToCharacter:27] equals:[self insertionPointWhenDraggingToCharacter:29]];
 }
 
+- (void)testTheInsertionPointForDraggedTextStandsOnTheEmptyLastLine
+{
+    [self showString:@"one\n"];
+
+    [self assert:[self insertionPointAtCharacter:4] equals:[self insertionPointWhenDraggingToCharacter:4]];
+}
+
+- (void)testUpAndDownDoNothingWithoutATextContainer
+{
+    textView = [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 300.0) textContainer:nil];
+    [[theWindow contentView] addSubview:textView];
+
+    [textView moveUp:nil];
+    [textView moveDown:nil];
+
+    [self assert:@"{0, 0}" equals:CPStringFromRange([textView selectedRange])];
+}
+
 /*
     "one two three" needs 130 points, and the line is shorter. The last letter is past the end of the line.
 */
@@ -2853,7 +3101,7 @@
     [[textView textStorage] addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(0, 34)];
 
     [self assert:[self insertionPointAtCharacter:12] equals:[self insertionPointAtCharacter:13]];
-    [self assert:endOfLine equals:CGRectGetMinX([textView _getCaretRect])];
+    [self assert:endOfLine equals:CGRectGetMinX([textView _caretRect])];
 }
 
 /*
@@ -2870,10 +3118,10 @@
     [[textView textStorage] addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(0, 34)];
 
     [self assert:[self insertionPointAtCharacter:11] equals:[self insertionPointAtCharacter:13]];
-    [self assert:endOfEllipsis equals:CGRectGetMinX([textView _getCaretRect])];
+    [self assert:endOfEllipsis equals:CGRectGetMinX([textView _caretRect])];
 
     [textView setSelectedRange:CPMakeRange(10, 0)];
-    [self assert:endOfEllipsis - 10.0 equals:CGRectGetMinX([textView _getCaretRect])];
+    [self assert:endOfEllipsis - 10.0 equals:CGRectGetMinX([textView _caretRect])];
 }
 
 /*

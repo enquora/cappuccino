@@ -410,12 +410,19 @@
 }
 
 /* @ignore
-    Returns the column that Up or Down goes to. Successive commands keep the column of the first one, also with
-    Shift. The first one takes the column of aLocation.
+    Returns the column that Up or Down goes to: a distance from the left edge of the text container. Successive commands
+    keep the column of the first one, also with Shift. The first one takes the place of the insertion point at aLocation.
+
+    2026-12-25: Problem: from the start of a line that was indented and centered or right-aligned, Up and Down
+    went to another column. From the end of the text they went one letter too far to the left, and from the empty
+    last line Up went to the end of the line above. After typing in a text view with a text container inset, they
+    went too far to the right. Cause: the column was the location of a character, which is relative to its line
+    for some characters and to the text container for others, or it was taken from the insertion point, which
+    includes the inset. At the end of the text the insertion point stands after the character that was used.
 */
 - (float)_columnForMovingFromLocation:(int)aLocation
 {
-    return _stickyXLocation === nil ? [self _columnOfLocation:aLocation] : _stickyXLocation;
+    return _stickyXLocation === nil ? CGRectGetMinX([self _insertionPointRectAtLocation:aLocation]) : _stickyXLocation;
 }
 
 /* @ignore
