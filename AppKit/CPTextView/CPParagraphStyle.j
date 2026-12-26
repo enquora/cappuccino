@@ -279,18 +279,33 @@ var _sharedDefaultParagraphStyle = nil;
 
 // MARK: - Equality
 
+/*!
+    Returns YES if both paragraph styles have the same value for every setting. Two text lists are the same only if
+    they are one object.
+
+    2026-12-25: Problem: a paragraph could lose its minimum line height, or the paragraph next to it could get it too.
+    The same was true of the maximum line height, the line height multiple, the space before the paragraph, the
+    writing direction and the default tab interval. Cause: these six settings were not compared. An attributed string
+    joins neighboring characters that have equal attributes, and only one of the two styles was left.
+*/
 - (BOOL)isEqual:(id)other
 {
     if (self === other) return YES;
     if (![other isKindOfClass:[CPParagraphStyle class]]) return NO;
-    
+
     return _lineSpacing === [other lineSpacing] &&
            _paragraphSpacing === [other paragraphSpacing] &&
+           _paragraphSpacingBefore === [other paragraphSpacingBefore] &&
            _alignment === [other alignment] &&
            _headIndent === [other headIndent] &&
            _tailIndent === [other tailIndent] &&
            _firstLineHeadIndent === [other firstLineHeadIndent] &&
+           _minimumLineHeight === [other minimumLineHeight] &&
+           _maximumLineHeight === [other maximumLineHeight] &&
+           _lineHeightMultiple === [other lineHeightMultiple] &&
            _lineBreakMode === [other lineBreakMode] &&
+           _baseWritingDirection === [other baseWritingDirection] &&
+           _defaultTabInterval === [other defaultTabInterval] &&
            [_tabStops isEqualToArray:[other tabStops]] &&
            _CPParagraphStyleTextListsAreIdentical(_textLists, [other textLists]);
 }
