@@ -127,7 +127,7 @@ var CPStringDrawingTestLetterWidth = 0.0,
 - (void)testTheWidthOfTextHasItsKerning
 {
     var font = [self fontWithSize:13.0],
-        wider = [_CPLineFragment _spacingForAttributes:@{CPKernAttributeName: 2.0}];
+        wider = [CPPlatformString _spacingForAttributes:@{CPKernAttributeName: 2.0}];
 
     CPStringDrawingTestLetterWidth = 10.25;
 

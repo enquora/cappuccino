@@ -85,7 +85,7 @@ CPCanvasStringSizingIsFunctional = NO;
     -sizeWithFont:inWidth:, which gives whole pixels for the size of a control. The browser draws text with exact
     widths, so each word added a difference of up to half a pixel.
 
-    @param aSpacing the CSS properties, see +[_CPLineFragment _spacingForAttributes:]. If it is \c nil, the string
+    @param aSpacing the CSS properties, see +[CPPlatformString _spacingForAttributes:]. If it is \c nil, the string
     is spaced as its font says.
 */
 - (float)_widthWithFont:(CPFont)aFont spacing:(JSObject)aSpacing

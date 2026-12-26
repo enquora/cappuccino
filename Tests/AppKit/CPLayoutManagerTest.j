@@ -54,7 +54,7 @@ var CPLayoutManagerTestLineColors = [];
 */
 @implementation _CPLayoutManagerTestColoredLineFragment : _CPLineFragment
 
-- (void)_drawLinesOfRun:(JSObject)aRun
+- (void)_drawLinesOfRun:(_CPTextRun)aRun
 {
     CPLayoutManagerTestLineColors.push([self _linesOfRun:aRun].map(function(aLine) { return aLine.properties.textDecorationColor; }).join(" "));
 }
@@ -1297,7 +1297,7 @@ var CPLayoutManagerTestSteps = [];
 
         for (var j = 0; j < lines.length; j++)
             for (var k = 0; k < lines[j].ranges.length; k++)
-                parts.push(run.string.substr(lines[j].ranges[k].location, lines[j].ranges[k].length));
+                parts.push([run string].substr(lines[j].ranges[k].location, lines[j].ranges[k].length));
     }
 
     return parts;
@@ -1790,7 +1790,7 @@ var CPLayoutManagerTestSteps = [];
     if (aLigatureStyle !== nil)
         [attributes setObject:aLigatureStyle forKey:CPLigatureAttributeName];
 
-    var spacing = [_CPLineFragment _spacingForAttributes:attributes];
+    var spacing = [CPPlatformString _spacingForAttributes:attributes];
 
     return spacing && [spacing.letterSpacing, spacing.fontKerning, spacing.fontVariantLigatures];
 }
@@ -1813,9 +1813,9 @@ var CPLayoutManagerTestSteps = [];
 */
 - (void)testAKerningOfZeroTurnsTheFontFeatureOff
 {
-    var off = [_CPLineFragment _spacingForAttributes:@{CPKernAttributeName: 0}],
-        wider = [_CPLineFragment _spacingForAttributes:@{CPKernAttributeName: 2.5}],
-        withoutLigatures = [_CPLineFragment _spacingForAttributes:@{CPLigatureAttributeName: 0}];
+    var off = [CPPlatformString _spacingForAttributes:@{CPKernAttributeName: 0}],
+        wider = [CPPlatformString _spacingForAttributes:@{CPKernAttributeName: 2.5}],
+        withoutLigatures = [CPPlatformString _spacingForAttributes:@{CPLigatureAttributeName: 0}];
 
     [self assert:@"\"kern\" 0" equals:off.fontFeatureSettings];
     [self assert:@"normal" equals:wider.fontFeatureSettings];
@@ -1884,7 +1884,7 @@ var CPLayoutManagerTestSteps = [];
             colors = [fragment _colorsOfRun:run];
 
         for (var j = 0; j < colors.length; j++)
-            parts.push(run.string.substr(colors[j].ranges[0].location, colors[j].ranges[0].length) + @" " + colors[j].properties.color);
+            parts.push([run string].substr(colors[j].ranges[0].location, colors[j].ranges[0].length) + @" " + colors[j].properties.color);
     }
 
     return parts;
@@ -2102,7 +2102,7 @@ var CPLayoutManagerTestSteps = [];
     {
         [fragment _linesOfRun:aRun].forEach(function(aLine)
         {
-            lines.push([aRun.string.substr(aLine.ranges[0].location, aLine.ranges[0].length),
+            lines.push([[aRun string].substr(aLine.ranges[0].location, aLine.ranges[0].length),
                         aLine.properties.textDecorationStyle,
                         aLine.properties.textDecorationColor]);
         });

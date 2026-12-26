@@ -92,7 +92,7 @@
         var runs = lineFragments[i]._runs;
 
         for (var j = 0; j < runs.length; j++)
-            text += runs[j].string;
+            text += [runs[j] string];
     }
 
     return text;

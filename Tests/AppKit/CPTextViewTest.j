@@ -1909,7 +1909,7 @@
     var lineFragments = [textView layoutManager]._lineFragments;
 
     for (var i = 0; i < lineFragments.length; i++)
-        lines.push(lineFragments[i]._runs[0].string);
+        lines.push([lineFragments[i]._runs[0] string]);
 
     [self assert:[@"zero and one two three\n", @"four five six\n", @"\n", @"eight"] equals:lines];
 }
@@ -1928,8 +1928,8 @@
 
     var firstRun = [textView layoutManager]._lineFragments[0]._runs[0];
 
-    [self assert:@"one" equals:firstRun.string];
-    [self assert:[CPColor redColor] equals:firstRun.color];
+    [self assert:@"one" equals:[firstRun string]];
+    [self assert:[CPColor redColor] equals:[firstRun color]];
 }
 
 /*

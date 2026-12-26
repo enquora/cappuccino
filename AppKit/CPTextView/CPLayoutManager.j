@@ -30,11 +30,10 @@
 @import "CPTypesetter.j"
 @import "CPFont.j"
 @import "CPCompatibility.j"
+@import "_CPTextRun.j"
 
 @global _MakeRangeFromAbs
 @global document
-@global CPBaselineOffsetAttributeName
-@global CPSuperscriptAttributeName
 @global CPTextStorageEditedCharacters
 
 @class CPTextContainer
@@ -78,14 +77,6 @@ _CPUnderlinePatternLengths[CPUnderlineStylePatternDot]        = [1.0, 1.0];
 _CPUnderlinePatternLengths[CPUnderlineStylePatternDash]       = [3.0, 3.0];
 _CPUnderlinePatternLengths[CPUnderlineStylePatternDashDot]    = [4.0, 2.0, 1.0, 2.0];
 _CPUnderlinePatternLengths[CPUnderlineStylePatternDashDotDot] = [4.0, 2.0, 1.0, 2.0, 1.0, 2.0];
-
-/*
-    The CSS values for the values of CPLigatureAttributeName other than 1, the default.
-*/
-var _CPLigatureCSSValues = {
-        0: "no-common-ligatures",
-        2: "common-ligatures discretionary-ligatures historical-ligatures"
-    };
 
 /*
     Returns the distance from the baseline up to the middle of a strikethrough.
@@ -1502,13 +1493,13 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     // The glyphs of one run have the same font and the same baseline.
     for (var i = 0; i < runs.length; i++)
     {
-        var range = CPIntersectionRange(runs[i]._range, aRange);
+        var range = CPIntersectionRange([runs[i] range], aRange);
 
         if (range.length)
             bottom = MIN(bottom, [self _descentAtLocation:range.location]);
     }
 
-    return (firstRun ? firstRun.baselineOffset : 0.0) - bottom;
+    return (firstRun ? [firstRun baselineOffset] : 0.0) - bottom;
 }
 
 /* @ignore
@@ -1518,9 +1509,9 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 - (float)_strikethroughOffsetOfGlyphsInRange:(CPRange)aRange
 {
     var lineFragment = _objectWithLocationInRange(_lineFragments, aRange.location),
-        run = lineFragment ? _objectsInRange(lineFragment._runs, aRange).find(function(aRun) { return aRun.font; }) : nil;
+        run = lineFragment ? _objectsInRange(lineFragment._runs, aRange).find(function(aRun) { return [aRun font]; }) : nil;
 
-    return run ? _CPStrikethroughOffsetForFont(run.font) : 0.0;
+    return run ? _CPStrikethroughOffsetForFont([run font]) : 0.0;
 }
 
 /* @ignore
@@ -2277,7 +2268,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
         location.x = CGRectGetMinX(frame) - CGRectGetMinX(lineFragment._fragmentRect);
 
     if (run)
-        location.y -= run.baselineOffset;
+        location.y -= [run baselineOffset];
 
     return location;
 }
@@ -2554,9 +2545,6 @@ var _objectsInRange = function(aList, aRange)
 {
     if (self = [super init])
     {
-        var effectiveRange = CPMakeRange(0,0),
-            location;
-
         _fragmentRect = CGRectMakeZero();
         _usedRect = CGRectMakeZero();
         _location = CGPointMakeZero();
@@ -2564,155 +2552,12 @@ var _objectsInRange = function(aList, aRange)
         _textContainer = aContainer;
         _isInvalid = NO;
         _isClipped = NO;
-        _runs = [];
+        _runs = [_CPTextRun runsForGlyphRange:_range textStorage:textStorage];
         _glyphsFrames = [];
         _glyphsOffsets = [];
-
-        for (location = aRange.location; location < CPMaxRange(aRange); location = CPMaxRange(effectiveRange))
-        {
-            var attributes = [textStorage attributesAtIndex:location effectiveRange:effectiveRange];
-
-            effectiveRange = attributes ? CPIntersectionRange(aRange, effectiveRange) : aRange;
-
-            var string = [[textStorage string] substringWithRange:effectiveRange],
-                paragraphStyle = [attributes objectForKey:CPParagraphStyleAttributeName] || [CPParagraphStyle defaultParagraphStyle],
-                currentLoc = effectiveRange.location,
-                strLen = string.length,
-                startIdx = 0;
-
-            // Each tab and each attachment has a run of its own. If one attachment stands twice in a row, both
-            // are in the same range of attributes.
-            for (var i = 0; i < strLen; i++)
-            {
-                var charCode = string.charCodeAt(i),
-                    isAttachment = charCode === CPAttachmentCharacter;
-
-                if (charCode !== 9 && !isAttachment)
-                    continue;
-
-                if (i > startIdx)
-                    _runs.push([self _runWithString:string.substring(startIdx, i)
-                                              range:CPMakeRange(currentLoc + startIdx, i - startIdx)
-                                         attributes:attributes
-                                        textStorage:textStorage]);
-
-                startIdx = i + 1;
-
-                if (isAttachment && [attributes objectForKey:_CPAttachmentInvisible])
-                    continue;
-
-                _runs.push({
-                    _range: CPMakeRange(currentLoc + i, 1),
-                    color: nil,
-                    font: nil,
-                    elem: nil,
-                    string: nil,
-                    view: isAttachment ? [attributes objectForKey:_CPAttachmentView] : nil,
-                    paragraphStyle: paragraphStyle,
-                    baselineOffset: 0.0,
-                    wordSpacing: 0.0
-                });
-            }
-
-            if (startIdx < strLen)
-                _runs.push([self _runWithString:string.substring(startIdx, strLen)
-                                          range:CPMakeRange(currentLoc + startIdx, strLen - startIdx)
-                                     attributes:attributes
-                                    textStorage:textStorage]);
-
-            if (!CPMaxRange(effectiveRange))
-                break;
-        }
     }
 
     return self;
-}
-
-/* @ignore
-    Returns the CSS properties for the kerning and the ligatures of text with these attributes, or \c nil if both
-    are those of the font. The typesetter measures the text with the same properties.
-
-    The value of CPKernAttributeName is added to the kerning of the font, in points. 0 turns that kerning off, which
-    is why text without the attribute is not the same. The value of CPLigatureAttributeName is 0 for no ligatures, 1
-    for the usual ones, which is the default, and 2 for all of them.
-
-    With another letter spacing than 0, browsers show the usual ligatures as separate letters.
-
-    2026-12-25
-    Problem: Safari 27.3.1 measured text with a kerning of 0 correctly, but drew it with the kerning of the font, if
-    the same text with kerning was drawn before.
-    Cause: WebKit keeps the widths and the shapes of texts for each font. Until its change of 2026-10-18 it did not
-    take font-kerning into account there, so both texts shared them (https://bugs.webkit.org/show_bug.cgi?id=327981).
-    It does take the font features into account, so the kerning is turned off there as well.
-*/
-+ (JSObject)_spacingForAttributes:(CPDictionary)someAttributes
-{
-    var kerning = [someAttributes objectForKey:CPKernAttributeName],
-        ligatureStyle = [someAttributes objectForKey:CPLigatureAttributeName],
-        hasKerning = typeof kerning === "number",
-        ligatures = _CPLigatureCSSValues[ligatureStyle];
-
-    if (!hasKerning && !ligatures)
-        return nil;
-
-    return {
-        letterSpacing: hasKerning ? kerning + "px" : "normal",
-        fontKerning: kerning === 0 ? "none" : "auto",
-        fontFeatureSettings: kerning === 0 ? "\"kern\" 0" : "normal",
-        fontVariantLigatures: ligatures || "normal"
-    };
-}
-
-/* @ignore
-    Returns the font in which text with these attributes is drawn, and how far it stands above the baseline of its
-    line. Superscript and subscript have a smaller font. They also have an offset of their own, which a baseline
-    offset in the attributes replaces.
-
-    The typesetter measures the text with this font, and the line fragment draws it with the same one.
-*/
-+ (JSObject)_fontAndBaselineOffsetForAttributes:(CPDictionary)someAttributes textStorage:(CPTextStorage)aTextStorage
-{
-    var font = [someAttributes objectForKey:CPFontAttributeName] || [aTextStorage font] || [CPFont systemFontOfSize:12.0],
-        baselineOffset = [someAttributes objectForKey:CPBaselineOffsetAttributeName],
-        superscript = [someAttributes objectForKey:CPSuperscriptAttributeName];
-
-    if (typeof baselineOffset !== "number")
-        baselineOffset = 0.0;
-
-    if (typeof superscript === "number" && superscript !== 0)
-    {
-        var size = [font size];
-
-        font = [CPFont _fontWithName:[font familyName] size:size * 0.65 bold:[font isBold] italic:[font isItalic]];
-
-        if (baselineOffset === 0.0)
-            baselineOffset = superscript > 0 ? size * 0.35 : -size * 0.15;
-    }
-
-    return {font: font, baselineOffset: baselineOffset};
-}
-
-/* @ignore
-    Returns a run that shows aString in place of the characters in aRange, which have these attributes.
-*/
-- (JSObject)_runWithString:(CPString)aString range:(CPRange)aRange attributes:(CPDictionary)attributes textStorage:(CPTextStorage)textStorage
-{
-    var placement = [_CPLineFragment _fontAndBaselineOffsetForAttributes:attributes textStorage:textStorage];
-
-    return {
-        _range: aRange,
-        color: [attributes objectForKey:CPForegroundColorAttributeName],
-        font: placement.font,
-        elem: nil,
-        string: aString,
-        paragraphStyle: [attributes objectForKey:CPParagraphStyleAttributeName] || [CPParagraphStyle defaultParagraphStyle],
-        colors: [],
-        lines: [],
-        shadow: [attributes objectForKey:CPShadowAttributeName],
-        spacing: [_CPLineFragment _spacingForAttributes:attributes],
-        baselineOffset: placement.baselineOffset,
-        wordSpacing: 0.0
-    };
 }
 
 - (void)setAdvancements:(CPArray)someAdvancements
@@ -2749,8 +2594,8 @@ var _objectsInRange = function(aList, aRange)
 
     for (var i = 0; i < count; i++)
     {
-        if (_runs[i]._range.location >= anIndex)
-            _runs[i].wordSpacing = aWidth;
+        if ([_runs[i] range].location >= anIndex)
+            [_runs[i] setWordSpacing:aWidth];
     }
 }
 
@@ -2761,9 +2606,11 @@ var _objectsInRange = function(aList, aRange)
     @param anEllipsis a run with the ellipsis and its attributes
     @param aWidth the room that the ellipsis takes
 */
-- (void)_replaceGlyphsInRange:(CPRange)aRange withEllipsis:(JSObject)anEllipsis width:(float)aWidth
+- (void)_replaceGlyphsInRange:(CPRange)aRange withEllipsis:(_CPTextRun)anEllipsis width:(float)aWidth
 {
     var index = aRange.location - _range.location,
+        font = [anEllipsis font],
+        baselineOffset = [anEllipsis baselineOffset],
         runs = [],
         count = _runs.length;
 
@@ -2773,13 +2620,13 @@ var _objectsInRange = function(aList, aRange)
         _glyphsFrames[index + i].size.width = 0.0;
 
     _glyphsFrames[index].size.width = aWidth;
-    _glyphsFrames[index]._descent = ([anEllipsis.font descender] || 0.0) + anEllipsis.baselineOffset;
-    _glyphsOffsets[index] = _location.y - ([anEllipsis.font ascender] || 0.0) - anEllipsis.baselineOffset;
+    _glyphsFrames[index]._descent = ([font descender] || 0.0) + baselineOffset;
+    _glyphsOffsets[index] = _location.y - ([font ascender] || 0.0) - baselineOffset;
 
     for (var i = 0; i < count; i++)
     {
         var run = _runs[i],
-            range = run._range,
+            range = [run range],
             missingPart = CPIntersectionRange(aRange, range);
 
         if (!missingPart.length)
@@ -2789,27 +2636,19 @@ var _objectsInRange = function(aList, aRange)
         }
 
         if (range.location < missingPart.location)
-            runs.push([self _partOfRun:run range:CPMakeRange(range.location, missingPart.location - range.location)]);
+            runs.push([run partForGlyphRange:CPMakeRange(range.location, missingPart.location - range.location)]);
 
-        // Like a tab, missing text has a run without a string. An attachment there has no view, so it does not show.
+        // The ellipsis takes the place of the first missing part.
         if (missingPart.location === aRange.location)
-            runs.push(Object.assign({}, anEllipsis, {_range: missingPart}));
+            runs.push([anEllipsis runForGlyphRange:missingPart]);
         else
-            runs.push(Object.assign({}, run, {_range: missingPart, string: nil, view: nil}));
+            runs.push([run missingPartForGlyphRange:missingPart]);
 
         if (CPMaxRange(missingPart) < CPMaxRange(range))
-            runs.push([self _partOfRun:run range:CPMakeRange(CPMaxRange(missingPart), CPMaxRange(range) - CPMaxRange(missingPart))]);
+            runs.push([run partForGlyphRange:CPMakeRange(CPMaxRange(missingPart), CPMaxRange(range) - CPMaxRange(missingPart))]);
     }
 
     _runs = runs;
-}
-
-/* @ignore
-    Returns a run with the text of aRun that is in aRange.
-*/
-- (JSObject)_partOfRun:(JSObject)aRun range:(CPRange)aRange
-{
-    return Object.assign({}, aRun, {_range: aRange, string: aRun.string.substr(aRange.location - aRun._range.location, aRange.length)});
 }
 
 /* @ignore
@@ -2837,25 +2676,6 @@ var _objectsInRange = function(aList, aRange)
 }
 
 /* @ignore
-    Returns the part of the string of a run that shows the glyphs in aRange, or \c nil if there is none. Tabs and
-    attachments have no string. An ellipsis stands for several characters, and is always shown as a whole.
-*/
-- (CPRange)_rangeInStringOfRun:(JSObject)aRun forGlyphRange:(CPRange)aRange
-{
-    var range = CPIntersectionRange(aRun._range, aRange);
-
-    if (!aRun.string || !range.length)
-        return nil;
-
-    if (aRun.string.length !== aRun._range.length)
-        return CPMakeRange(0, aRun.string.length);
-
-    range.location -= aRun._range.location;
-
-    return range;
-}
-
-/* @ignore
     Gives the glyphs in aRange a color and a shadow, where they are other ones than their runs have. These are temporary
     attributes, for which the text is not laid out again.
 */
@@ -2863,9 +2683,9 @@ var _objectsInRange = function(aList, aRange)
 {
     _objectsInRange(_runs, aRange).forEach(function(aRun)
     {
-        var range = [self _rangeInStringOfRun:aRun forGlyphRange:aRange];
+        var range = [aRun rangeInStringForGlyphRange:aRange];
 
-        if (range && (aColor !== aRun.color || aShadow !== aRun.shadow))
+        if (range && (aColor !== [aRun color] || aShadow !== [aRun shadow]))
             aRun.colors.push({color: aColor, shadow: aShadow, ranges: [range]});
     });
 }
@@ -2881,7 +2701,7 @@ var _objectsInRange = function(aList, aRange)
 {
     _objectsInRange(_runs, aRange).forEach(function(aRun)
     {
-        var range = [self _rangeInStringOfRun:aRun forGlyphRange:aRange];
+        var range = [aRun rangeInStringForGlyphRange:aRange];
 
         if (!range)
             return;
@@ -2979,13 +2799,13 @@ var _objectsInRange = function(aList, aRange)
     Returns the underlines and the strikethrough that were added to a run. Each is an object with the ranges of the
     text that it covers and the CSS properties that draw it. The colors are those of the current drawing appearance.
 */
-- (CPArray)_linesOfRun:(JSObject)aRun
+- (CPArray)_linesOfRun:(_CPTextRun)aRun
 {
     return aRun.lines.map(function(aLine)
     {
         return {
             ranges: aLine.ranges,
-            properties: [self _CSSPropertiesOfLine:aLine.name style:aLine.style font:aRun.font color:aLine.color offset:aLine.offset]
+            properties: [self _CSSPropertiesOfLine:aLine.name style:aLine.style font:[aRun font] color:aLine.color offset:aLine.offset]
         };
     });
 }
@@ -2994,16 +2814,16 @@ var _objectsInRange = function(aList, aRange)
     Returns the temporary colors and shadows that were added to a run, in the same way as \c -_linesOfRun:. What the
     run has itself is left out, because its element has it already.
 */
-- (CPArray)_colorsOfRun:(JSObject)aRun
+- (CPArray)_colorsOfRun:(_CPTextRun)aRun
 {
     return aRun.colors.map(function(aPart)
     {
         var properties = {};
 
-        if (aPart.color !== aRun.color)
+        if (aPart.color !== [aRun color])
             properties.color = [aPart.color cssString];
 
-        if (aPart.shadow !== aRun.shadow)
+        if (aPart.shadow !== [aRun shadow])
             properties.textShadow = [aPart.shadow cssString];
 
         return {ranges: aPart.ranges, properties: properties};
@@ -3014,7 +2834,7 @@ var _objectsInRange = function(aList, aRange)
     Returns everything that is drawn inside the element of a run. The colors come first, so the lines are inside their
     elements. A line without a color of its own takes that of the text around it.
 */
-- (CPArray)_partsOfRun:(JSObject)aRun
+- (CPArray)_partsOfRun:(_CPTextRun)aRun
 {
     return [self _colorsOfRun:aRun].concat([self _linesOfRun:aRun]);
 }
@@ -3023,7 +2843,7 @@ var _objectsInRange = function(aList, aRange)
     Writes the lines and the temporary colors of a run in its element, if they are not the ones that it shows. This is
     also the case if a color has another value in the current drawing appearance.
 */
-- (void)_updateLinesOfRun:(JSObject)aRun
+- (void)_updateLinesOfRun:(_CPTextRun)aRun
 {
     if (!aRun.elem)
         return;
@@ -3040,10 +2860,12 @@ var _objectsInRange = function(aList, aRange)
 /* @ignore
     Draws the lines and the temporary colors of a run in its element. They replace those that are there.
 */
-- (void)_drawLinesOfRun:(JSObject)aRun
+- (void)_drawLinesOfRun:(_CPTextRun)aRun
 {
+    var string = [aRun string];
+
     aRun.elem.textContent = "";
-    [self _appendText:aRun.string inRange:CPMakeRange(0, aRun.string.length) withLines:[self _partsOfRun:aRun] toElement:aRun.elem];
+    [self _appendText:string inRange:CPMakeRange(0, string.length) withLines:[self _partsOfRun:aRun] toElement:aRun.elem];
 }
 
 /* @ignore
@@ -3101,9 +2923,11 @@ var _objectsInRange = function(aList, aRange)
 
     for (var i = 0; i < l; i++)
     {
-        if (_runs[i].view && _runs[i].DOMactive)
+        var view = [_runs[i] attachmentView];
+
+        if (view && _runs[i].DOMactive)
         {
-            [_runs[i].view removeFromSuperview];
+            [view removeFromSuperview];
 
             // The view is shown again on another line, where it may have room.
             if (_isClipped)
@@ -3126,22 +2950,22 @@ var _objectsInRange = function(aList, aRange)
 /* @ignore
     Sets the CSS clip path of the text or the attachment of a run.
 */
-- (void)_setClipPath:(CPString)aClipPath ofRun:(JSObject)aRun
+- (void)_setClipPath:(CPString)aClipPath ofRun:(_CPTextRun)aRun
 {
     if (CPDOMAvailable)
-        (aRun.elem || aRun.view._DOMElement).style.clipPath = aClipPath;
+        (aRun.elem || [aRun attachmentView]._DOMElement).style.clipPath = aClipPath;
 }
 
 /* @ignore
     Gives the element of a run the colors that the text has in the current drawing appearance and theme.
 */
-- (void)_writeColorsOfRun:(JSObject)aRun
+- (void)_writeColorsOfRun:(_CPTextRun)aRun
 {
-    if (aRun.color)
-        aRun.elem.style.color = [aRun.color cssString];
+    if ([aRun color])
+        aRun.elem.style.color = [[aRun color] cssString];
 
-    if (aRun.shadow)
-        aRun.elem.style.textShadow = [aRun.shadow cssString];
+    if ([aRun shadow])
+        aRun.elem.style.textShadow = [[aRun shadow] cssString];
 }
 
 /* @ignore
@@ -3183,67 +3007,29 @@ var _objectsInRange = function(aList, aRange)
 
     _objectsInRange(_runs, aRange).forEach(function(aRun)
     {
-        var firstIndex = aRun._range.location - _range.location,
-            stringRange = [self _rangeInStringOfRun:aRun forGlyphRange:aRange];
+        var range = [aRun range],
+            firstIndex = range.location - _range.location,
+            stringRange = [aRun rangeInStringForGlyphRange:aRange],
+            view = [aRun attachmentView];
 
         if (stringRange)
         {
-            var baseline = top + _location.y - aRun.baselineOffset;
+            var positions = _glyphsFrames.slice(firstIndex, firstIndex + range.length).map(function(aFrame) { return aPoint.x + CGRectGetMinX(aFrame); });
 
-            aGraphicsPort.font = [aRun.font cssString];
-            aGraphicsPort.textAlign = "left";
-            aGraphicsPort.textBaseline = "alphabetic";
-
-            [self _partsOfRun:aRun drawnSeparatelyInRange:stringRange].forEach(function(aPart)
-            {
-                aGraphicsPort.fillText(aRun.string.substr(aPart.location, aPart.length),
-                                       aPoint.x + CGRectGetMinX(_glyphsFrames[firstIndex + aPart.location]),
-                                       baseline);
-            });
+            [aRun drawStringInRange:stringRange
+                        atPositions:positions
+                           baseline:top + _location.y - [aRun baselineOffset]
+                     inGraphicsPort:aGraphicsPort];
         }
-        else if (aRun.view && CPLocationInRange(aRun._range.location, aRange) && [image loadStatus] === CPImageLoadStatusCompleted)
+        else if (view && CPLocationInRange(range.location, aRange) && [image loadStatus] === CPImageLoadStatusCompleted)
         {
-            var size = [aRun.view frameSize];
+            var size = [view frameSize];
 
             CGContextDrawImage(aGraphicsPort, CGRectMake(aPoint.x + CGRectGetMinX(_glyphsFrames[firstIndex]), top + _glyphsOffsets[firstIndex], size.width, size.height), image);
         }
     });
 
     CGContextRestoreGState(aGraphicsPort);
-}
-
-/* @ignore
-    Returns the parts of the string of a run that are drawn one by one into a graphics port, each at the place of its
-    first glyph. A canvas draws a text with the kerning and the usual ligatures of its font. Not every browser can
-    change that, or make the spaces wider. So with a kerning of its own or without ligatures, each character is a part,
-    and in a justified line each word is.
-*/
-- (CPArray)_partsOfRun:(JSObject)aRun drawnSeparatelyInRange:(CPRange)aRange
-{
-    var spacing = aRun.spacing,
-        parts = [];
-
-    if (spacing && (spacing.letterSpacing !== "normal" || spacing.fontVariantLigatures === _CPLigatureCSSValues[0]))
-    {
-        for (var location = aRange.location; location < CPMaxRange(aRange); location = CPMaxRange(parts[parts.length - 1]))
-            parts.push(CPIntersectionRange([aRun.string rangeOfComposedCharacterSequenceAtIndex:location], aRange));
-
-        return parts;
-    }
-
-    if (aRun.wordSpacing)
-    {
-        var words = /\S+/g,
-            text = aRun.string.substr(aRange.location, aRange.length),
-            word;
-
-        while ((word = words.exec(text)))
-            parts.push(CPMakeRange(aRange.location + word.index, word[0].length));
-
-        return parts;
-    }
-
-    return [aRange];
 }
 
 /* @ignore
@@ -3260,12 +3046,12 @@ var _objectsInRange = function(aList, aRange)
 
     _objectsInRange(_runs, aRange).forEach(function(aRun)
     {
-        if (![self _rangeInStringOfRun:aRun forGlyphRange:aRange])
+        if (![aRun rangeInStringForGlyphRange:aRange])
             return;
 
-        var range = CPIntersectionRange(aRun._range, aRange),
+        var range = CPIntersectionRange([aRun range], aRange),
             firstIndex = range.location - _range.location,
-            geometry = [self _geometryOfLine:aLine style:aStyle font:aRun.font offset:anOffset],
+            geometry = [self _geometryOfLine:aLine style:aStyle font:[aRun font] offset:anOffset],
             thickness = geometry.thickness,
             // A solid line is one dash without an end.
             lengths = geometry.patternLengths || [Infinity],
@@ -3315,23 +3101,24 @@ var _objectsInRange = function(aList, aRange)
 
     for (var i = 0; i < c; i++)
     {
-        var run = runs[i];
+        var run = runs[i],
+            view = [run attachmentView];
 
         if (!run.elem && textView && CPRectIntersectsRect([textView exposedRect], _fragmentRect))
         {
-            run.elem = [self createDOMElementWithText:run.string andFont:run.font andColor:run.color];
+            run.elem = [self createDOMElementWithText:[run string] andFont:[run font] andColor:[run color]];
 
             if (run.elem)
             {
-                if (run.wordSpacing)
-                    run.elem.style.wordSpacing = run.wordSpacing + "px";
+                if ([run wordSpacing])
+                    run.elem.style.wordSpacing = [run wordSpacing] + "px";
 
-                if (run.spacing)
-                    Object.assign(run.elem.style, run.spacing);
+                if ([run spacing])
+                    Object.assign(run.elem.style, [run spacing]);
 
                 // The lines that the browser draws are inside this element, so they have the shadow too.
-                if (run.shadow)
-                    run.elem.style.textShadow = [run.shadow cssString];
+                if ([run shadow])
+                    run.elem.style.textShadow = [[run shadow] cssString];
 
                 // A new element has no lines yet, see -_updateLinesOfRun:.
                 run.shownLines = "";
@@ -3356,7 +3143,7 @@ var _objectsInRange = function(aList, aRange)
         if (!_glyphsFrames)
             continue;
 
-        var loc = run._range.location - _range.location;
+        var loc = [run range].location - _range.location;
 
         // Safety bounds check to protect against uninitialized/empty glyph frames or offsets
         if (loc < 0 || loc >= _glyphsFrames.length || !_glyphsFrames[loc] || !_glyphsOffsets || loc >= _glyphsOffsets.length)
@@ -3372,7 +3159,7 @@ var _objectsInRange = function(aList, aRange)
         orig.y = _glyphsFrames[loc].origin.y + aPoint.y + _glyphsOffsets[loc];
 
         // Without a text view there is nothing that could show an attachment.
-        if (run.elem || (run.view && textView))
+        if (run.elem || (view && textView))
         {
             if (run.elem)
             {
@@ -3380,8 +3167,8 @@ var _objectsInRange = function(aList, aRange)
                 run.elem.style.top = (orig.y) + "px";
             }
 
-            if (run.view)
-                [run.view setFrameOrigin:orig];
+            if (view)
+                [view setFrameOrigin:orig];
 
             /*
                 Cuts the run off where the line ends. The other sides are 1em further out, because parts of a
@@ -3393,8 +3180,8 @@ var _objectsInRange = function(aList, aRange)
 
             if (!run.DOMactive)
             {
-                if (run.view)
-                    [textView addSubview:run.view];
+                if (view)
+                    [textView addSubview:view];
 
                 if (run.elem)
                     textView._DOMElement.appendChild(run.elem);
@@ -3419,23 +3206,11 @@ var _objectsInRange = function(aList, aRange)
 
     for (var i = 0; i < l; i++)
     {
-        if (newFragmentRuns[i].string !== oldFragmentRuns[i].string)
-            return NO;
-
         if (!_RectEqualToRectHorizontally(newLineFragment._fragmentRect, _fragmentRect) ||
             !_RectEqualToRectHorizontally(newLineFragment._usedRect, _usedRect))
             return NO;
 
-        if (newFragmentRuns[i].color !== oldFragmentRuns[i].color || 
-            newFragmentRuns[i].font !== oldFragmentRuns[i].font ||
-            newFragmentRuns[i].wordSpacing !== oldFragmentRuns[i].wordSpacing ||
-            newFragmentRuns[i].baselineOffset !== oldFragmentRuns[i].baselineOffset)
-            return NO;
-
-        var oldStyle = oldFragmentRuns[i].paragraphStyle || [CPParagraphStyle defaultParagraphStyle],
-            newStyle = newFragmentRuns[i].paragraphStyle || [CPParagraphStyle defaultParagraphStyle];
-
-        if (![oldStyle isEqual:newStyle])
+        if (![oldFragmentRuns[i] isVisuallyIdenticalToRun:newFragmentRuns[i]])
             return NO;
     }
 
@@ -3453,18 +3228,20 @@ var _objectsInRange = function(aList, aRange)
 
     for (var i = 0; i < l; i++)
     {
-        _runs[i]._range.location += rangeOffset;
+        [_runs[i] moveByGlyphs:rangeOffset];
 
         if (verticalOffset)
         {
+            var view = [_runs[i] attachmentView];
+
             // An attachment view is moved through setFrameOrigin:, which also moves it on the
             // screen. Changing its frame directly would leave it in place, because the next draw's
             // setFrameOrigin: would then find it already at the new origin and do nothing.
-            if (_runs[i].view)
+            if (view)
             {
-                var viewOrigin = [_runs[i].view frameOrigin];
+                var viewOrigin = [view frameOrigin];
 
-                [_runs[i].view setFrameOrigin:CGPointMake(viewOrigin.x, viewOrigin.y + verticalOffset)];
+                [view setFrameOrigin:CGPointMake(viewOrigin.x, viewOrigin.y + verticalOffset)];
             }
 
             // A span that has been placed moves with its line. One that has not is placed when drawn.

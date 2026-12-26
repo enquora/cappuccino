@@ -975,7 +975,7 @@ var CPTypesetterTestMaximumLineCount = 20;
         text = @"";
 
     for (var i = 0; i < runs.length; i++)
-        text += runs[i].string || @"";
+        text += [runs[i] string] || @"";
 
     return text.replace(/\n/g, "");
 }
@@ -1114,7 +1114,7 @@ var CPTypesetterTestMaximumLineCount = 20;
 
     for (var i = 0; i < runs.length; i++)
     {
-        if (runs[i].view)
+        if ([runs[i] attachmentView])
             count++;
     }
 
@@ -1208,9 +1208,9 @@ var CPTypesetterTestMaximumLineCount = 20;
 
     var runs = [self runsOfLineAtIndex:0];
 
-    [self assert:[[self lettersWithCount:20], [self lettersWithCount:8], @"…"] equals:[runs[0].string, runs[1].string, runs[2].string]];
-    [self assertTrue:![runs[0].color isEqual:[CPColor redColor]]];
-    [self assertTrue:[runs[2].color isEqual:[CPColor redColor]]];
+    [self assert:[[self lettersWithCount:20], [self lettersWithCount:8], @"…"] equals:[[runs[0] string], [runs[1] string], [runs[2] string]]];
+    [self assertTrue:![[runs[0] color] isEqual:[CPColor redColor]]];
+    [self assertTrue:[[runs[2] color] isEqual:[CPColor redColor]]];
 }
 
 /*
@@ -1699,8 +1699,8 @@ var CPTypesetterTestMaximumLineCount = 20;
     [self assert:[285.0, 10.0] equals:[self extentOfCharacterAtIndex:6]];
 
     // In a browser, each run is an element, which widens its spaces itself.
-    [self assert:[@"a b", @"c d "] equals:[runs[0].string, runs[2].string]];
-    [self assert:[0.0, 204.0] equals:[runs[0].wordSpacing, runs[2].wordSpacing]];
+    [self assert:[@"a b", @"c d "] equals:[[runs[0] string], [runs[2] string]]];
+    [self assert:[0.0, 204.0] equals:[[runs[0] wordSpacing], [runs[2] wordSpacing]]];
 
     // With the view, the line is 100 points wide and has two spaces.
     [self layOutString:@"a b" + _CPAttachmentCharacterAsString + @"c d " + word
@@ -1760,6 +1760,26 @@ var CPTypesetterTestMaximumLineCount = 20;
     [self assert:@"" equals:[self textShownOnLineAtIndex:0]];
     [self assert:2 equals:[self numberOfViewsOnLineAtIndex:0]];
     [self assert:[45.0, 40.0] equals:[self extentOfCharacterAtIndex:1]];
+}
+
+/*
+    The image of a dragged selection holds whole lines, in which everything that is not selected is invisible. Such
+    an attachment keeps its room, so the letters after it stay in their place.
+*/
+- (void)testAnInvisibleAttachmentKeepsItsRoom
+{
+    [self makeLettersTenPointsWide];
+    [self layOutString:@"a" + _CPAttachmentCharacterAsString + @"b"
+           attachments:[[self viewWithSize:CGSizeMake(100.0, 50.0)]]
+                 style:[self styleWithAlignment:CPLeftTextAlignment]];
+
+    [self assert:1 equals:[self numberOfViewsOnLineAtIndex:0]];
+
+    [textStorage addAttribute:_CPAttachmentInvisible value:YES range:CPMakeRange(1, 1)];
+
+    [self assert:0 equals:[self numberOfViewsOnLineAtIndex:0]];
+    [self assert:@"ab" equals:[self textShownOnLineAtIndex:0]];
+    [self assert:[115.0, 10.0] equals:[self extentOfCharacterAtIndex:2]];
 }
 
 /*
@@ -1959,7 +1979,7 @@ var CPTypesetterTestMaximumLineCount = 20;
     for (var i = 0; i < 3; i++)
     {
         var message = @"index " + i,
-            runFont = runs[i].font;
+            runFont = [runs[i] font];
 
         [self assert:expectedExtents[i] equals:[self extentOfCharacterAtIndex:i] message:message];
         [self assertTrue:(runFont === expectedFonts[i]) message:message + @", the font"];

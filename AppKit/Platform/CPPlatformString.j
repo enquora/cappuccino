@@ -40,12 +40,22 @@
 
 // --- begin AppKit/Platform/DOM/CPPlatformString.j (inlined; file removed to resolve capp-build basename clash) ---
 @global document
+@global CPKernAttributeName
+@global CPLigatureAttributeName
 
 var DOMFixedWidthSpanElement    = nil,
     DOMFlexibleWidthSpanElement = nil,
     DOMMetricsDivElement        = nil,
     DOMMetricsImgElement        = nil,
     DefaultFont                 = nil;
+
+/*
+    The CSS values for the values of CPLigatureAttributeName other than 1, the default.
+*/
+var _CPLigatureCSSValues = {
+        0: "no-common-ligatures",
+        2: "common-ligatures discretionary-ligatures historical-ligatures"
+    };
 
 @implementation CPPlatformString : CPBasePlatformString
 {
@@ -197,9 +207,44 @@ var DOMFixedWidthSpanElement    = nil,
 }
 
 /* @ignore
+    Returns the CSS properties for the kerning and the ligatures of text with these attributes, or \c nil if both
+    are those of the font. The text is measured and drawn with the same properties.
+
+    The value of CPKernAttributeName is added to the kerning of the font, in points. 0 turns that kerning off, which
+    is why text without the attribute is not the same. The value of CPLigatureAttributeName is 0 for no ligatures, 1
+    for the usual ones, which is the default, and 2 for all of them.
+
+    With another letter spacing than 0, browsers show the usual ligatures as separate letters.
+
+    2026-12-25
+    Problem: Safari 27.3.1 measured text with a kerning of 0 correctly, but drew it with the kerning of the font, if
+    the same text with kerning was drawn before.
+    Cause: WebKit keeps the widths and the shapes of texts for each font. Until its change of 2026-10-18 it did not
+    take font-kerning into account there, so both texts shared them (https://bugs.webkit.org/show_bug.cgi?id=327981).
+    It does take the font features into account, so the kerning is turned off there as well.
+*/
++ (JSObject)_spacingForAttributes:(CPDictionary)someAttributes
+{
+    var kerning = [someAttributes objectForKey:CPKernAttributeName],
+        ligatureStyle = [someAttributes objectForKey:CPLigatureAttributeName],
+        hasKerning = typeof kerning === "number",
+        ligatures = _CPLigatureCSSValues[ligatureStyle];
+
+    if (!hasKerning && !ligatures)
+        return nil;
+
+    return {
+        letterSpacing: hasKerning ? kerning + "px" : "normal",
+        fontKerning: kerning === 0 ? "none" : "auto",
+        fontFeatureSettings: kerning === 0 ? "\"kern\" 0" : "normal",
+        fontVariantLigatures: ligatures || "normal"
+    };
+}
+
+/* @ignore
     Returns the exact width of a string on one line, with this kerning and these ligatures.
-    @param aSpacing the CSS properties, see +[_CPLineFragment _spacingForAttributes:]. If it is \c nil, the string
-    is spaced as its font says.
+    @param aSpacing the CSS properties, see \c +_spacingForAttributes:. If it is \c nil, the string is spaced as its
+    font says.
 */
 + (float)_widthOfString:(CPString)aString withFont:(CPFont)aFont spacing:(JSObject)aSpacing
 {

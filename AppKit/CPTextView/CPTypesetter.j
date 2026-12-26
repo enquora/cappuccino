@@ -30,6 +30,8 @@
 @import "CPTextStorage.j"
 @import "CPTextAttachment.j"
 @import "CPFont.j"
+@import "CPPlatformString.j"
+@import "_CPTextRun.j"
 @import "_CPTypesetterLine.j"
 
 // forward declare these classes for type matching
@@ -436,8 +438,8 @@ var _CPTypesetterIsLineEnd = function(aCharCode)
 
     _rightMargin = tailIndent > 0.0 ? tailIndent : _containerWidth + tailIndent;
 
-    var placement = [_CPLineFragment _fontAndBaselineOffsetForAttributes:_currentAttributes textStorage:_textStorage],
-        spacing = [_CPLineFragment _spacingForAttributes:_currentAttributes],
+    var placement = [_CPTextRun fontAndBaselineOffsetForAttributes:_currentAttributes textStorage:_textStorage],
+        spacing = [CPPlatformString _spacingForAttributes:_currentAttributes],
         fontAscent = [placement.font ascender] || 0.0,
         fontDescent = [placement.font descender] || 0.0;
 
@@ -1015,7 +1017,7 @@ var _CPTypesetterIsLineEnd = function(aCharCode)
 
     var line = _string.substring(lineStart, lineEnd),
         missingRange = CPMakeRange(lineStart, lineEnd - lineStart),
-        ellipsis = [self _ellipsisForGlyphAtIndex:lineStart inLineFragment:aFragment],
+        ellipsis = [self _ellipsisForGlyphAtIndex:lineStart],
         keptWidth = 0.0,
         countAtStart = 0,
         countAtEnd = 0;
@@ -1034,7 +1036,7 @@ var _CPTypesetterIsLineEnd = function(aCharCode)
             break;
 
         var range = CPMakeRange(rangeStart, rangeEnd - rangeStart),
-            rangeEllipsis = isAtStart ? [self _ellipsisForGlyphAtIndex:rangeStart inLineFragment:aFragment] : ellipsis,
+            rangeEllipsis = isAtStart ? [self _ellipsisForGlyphAtIndex:rangeStart] : ellipsis,
             width = keptWidth;
 
         for (var i = 0; i < characterRange.length; i++)
@@ -1068,14 +1070,14 @@ var _CPTypesetterIsLineEnd = function(aCharCode)
 /* @ignore
     Returns an ellipsis with the attributes of the character that it replaces, and its width.
 */
-- (JSObject)_ellipsisForGlyphAtIndex:(unsigned)anIndex inLineFragment:(_CPLineFragment)aFragment
+- (JSObject)_ellipsisForGlyphAtIndex:(unsigned)anIndex
 {
-    var run = [aFragment _runWithString:CPTypesetterEllipsis
-                                  range:CPMakeRange(anIndex, 1)
-                             attributes:[_textStorage attributesAtIndex:anIndex effectiveRange:nil]
-                            textStorage:_textStorage];
+    var run = [[_CPTextRun alloc] initWithString:CPTypesetterEllipsis
+                                           range:CPMakeRange(anIndex, 1)
+                                      attributes:[_textStorage attributesAtIndex:anIndex effectiveRange:nil]
+                                     textStorage:_textStorage];
 
-    return {run: run, width: [CPTypesetterEllipsis _widthWithFont:run.font spacing:run.spacing]};
+    return {run: run, width: [CPTypesetterEllipsis _widthWithFont:[run font] spacing:[run spacing]]};
 }
 
 @end

@@ -797,7 +797,7 @@ var descriptionOfAttachments = function(aText)
     var runs = layoutManager._lineFragments[0]._runs;
 
     for (var i = 0; i < runs.length; i++)
-        laidOutText += runs[i].string;
+        laidOutText += [runs[i] string];
 
     [self assert:@"one two!" equals:laidOutText];
 }

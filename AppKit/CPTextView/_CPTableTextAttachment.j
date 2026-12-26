@@ -135,9 +135,9 @@
                 var rc = runs.length;
                 for (var j = 0; j < rc; j++)
                 {
-                    if (runs[j].view === self)
+                    if ([runs[j] attachmentView] === self)
                     {
-                        return runs[j]._range;
+                        return [runs[j] range];
                     }
                 }
             }
