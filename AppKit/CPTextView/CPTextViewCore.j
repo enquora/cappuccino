@@ -122,7 +122,7 @@ CPSelectByParagraph = 2;
     CPColor                     _insertionPointColor          @accessors(property=insertionPointColor);
     CPColor                     _textColor                    @accessors(property=textColor);
     CPDictionary                _selectedTextAttributes       @accessors(property=selectedTextAttributes);
-    CPDictionary                _typingAttributes             @accessors(property=typingAttributes);
+    CPDictionary                _typingAttributes             @accessors(getter=typingAttributes);
     CPFont                      _font;
     CPLayoutManager             _layoutManager                @accessors(getter=layoutManager);
     CPRange                     _selectionRange               @accessors(getter=selectedRange);
@@ -371,6 +371,21 @@ CPSelectByParagraph = 2;
         _CPPasteboardWriteStringToSystemClipboard([pasteboard stringForType:CPStringPboardType], "CPTextView");
 }
 
+- (void)cut:(id)sender
+{
+    // From a key equivalent, the browser's cut event copies and deletes the selection.
+    if ([self _isKeyboardClipboardAction:sender])
+        return;
+
+    var selectedRange = [self selectedRange];
+
+    if (selectedRange.length < 1)
+        return;
+
+    [self copy:sender];
+    [self deleteBackward:sender handleSmart:_previousSelectionGranularity];
+}
+
 - (void)_pasteString:(id)stringForPasting
 {
     if (!stringForPasting)
@@ -593,166 +608,6 @@ CPSelectByParagraph = 2;
 
 
 // MARK: -
-// MARK: Undo redo methods
-
-- (void)undo:(id)sender
-{
-    if (_allowsUndo)
-        [[[self window] undoManager] undo];
-}
-
-- (void)redo:(id)sender
-{
-    if (_allowsUndo)
-        [[[self window] undoManager] redo];
-}
-
-/*
-    @ignore
-    Returns the undo manager that records the text view's changes, or nil when allowsUndo is NO,
-    so that a text view that does not allow undo registers nothing.
-*/
-- (CPUndoManager)_registeringUndoManager
-{
-    return _allowsUndo ? [[self window] undoManager] : nil;
-}
-
-/*!
-    A text view that does not allow undo does not respond to \c -undo: or \c -redo:, so those
-    actions continue along the responder chain to the window, as in Cocoa.
-*/
-- (BOOL)respondsToSelector:(SEL)aSelector
-{
-    if (!_allowsUndo && (aSelector === @selector(undo:) || aSelector === @selector(redo:)))
-        return NO;
-
-    return [super respondsToSelector:aSelector];
-}
-
-/*!
-    Validates the Undo and Redo items as the window does: they are enabled only when the undo
-    manager has a change to undo or redo, and a menu item's title names the change.
-    \c -copy: is enabled when text is selected, and \c -cut: and \c -delete: when text is selected
-    and editable. The paste, alignment and underline actions and \c -changeFont: are enabled in
-    editable text.
-    For \c -toggleRuler:, the item's title becomes "Hide Ruler" or "Show Ruler" to reflect the
-    ruler's visibility, and the item is enabled only when the text view uses a ruler and lies
-    in a scroll view. \c -copyRuler: is enabled in rich text, and \c -pasteRuler: in editable
-    rich text when the ruler pasteboard holds a ruler. \c -changeTextList: is enabled in editable
-    rich text, and its item is checked when it shows the list style at the selection.
-    \c -insertImage: is enabled in editable rich text.
-    \c -copyFont: is enabled in rich text, and
-    \c -pasteFont: in editable rich text when the font pasteboard holds a style. The superscript,
-    subscript and baseline actions are enabled in editable rich text. Every other item is enabled.
-    @param anItem the item to validate
-    @return \c YES if the item should be enabled
-*/
-- (BOOL)validateUserInterfaceItem:(id /*<CPValidatedUserInterfaceItem>*/)anItem
-{
-    var action = [anItem action];
-
-    /*
-        2026-11-25: The window validates the Undo and Redo items, so their titles name the
-        change here too. This method enabled them but left the titles "Undo" and "Redo".
-    */
-    if (action === @selector(undo:) || action === @selector(redo:))
-        return [[self window] validateUserInterfaceItem:anItem];
-
-    /*
-        2026-12-23: Cut, Paste, Delete, the alignments and Underline were enabled in text that
-        cannot be edited, and Cut, Copy and Delete without a selection. The method did not name
-        these actions, and it enables every action that it does not name. The font manager asks
-        about -changeFont: to validate the Font menu's items.
-
-        AppKit also disables Paste when the pasteboard holds nothing that the text view can read.
-        A web page cannot look at the system clipboard while a menu opens, so Paste is enabled in
-        all editable text.
-    */
-    if (action === @selector(copy:))
-        return _selectionRange.length > 0;
-
-    if (action === @selector(cut:) || action === @selector(delete:))
-        return [self isEditable] && _selectionRange.length > 0;
-
-    if (action === @selector(paste:) || action === @selector(pasteAsPlainText:) || action === @selector(changeFont:) ||
-        action === @selector(alignLeft:) || action === @selector(alignCenter:) || action === @selector(alignRight:) ||
-        action === @selector(alignJustified:))
-        return [self isEditable];
-
-    /*
-        2026-12-26: Problem: the Underline item was not checked for underlined text. Cause: this method
-        enabled the item without setting its state.
-    */
-    if (action === @selector(underline:))
-    {
-        if ([anItem respondsToSelector:@selector(setState:)])
-            [anItem setState:[self _isUnderlinedAtSelectionStart] ? CPOnState : CPOffState];
-
-        return [self isEditable];
-    }
-
-    // Baseline changes apply only to editable rich text.
-    if (action === @selector(superscript:) || action === @selector(subscript:) || action === @selector(unscript:) ||
-        action === @selector(raiseBaseline:) || action === @selector(lowerBaseline:))
-        return [self isEditable] && [self isRichText];
-
-    // As in Cocoa, rulers can be copied and pasted only in rich text.
-    if (action === @selector(copyRuler:))
-        return [self isRichText];
-
-    if (action === @selector(pasteRuler:))
-        return [self isRichText] && [self isEditable] && !![[CPPasteboard pasteboardWithName:CPRulerPboard] availableTypeFromArray:[CPRulerPboardType]];
-
-    // Images can be inserted only in editable rich text.
-    if (action === @selector(insertImage:))
-        return [self isEditable] && [self isRichText];
-
-    // Lists apply only to editable rich text. The item for the list style at the selection is checked.
-    if (action === @selector(changeTextList:))
-    {
-        if ([anItem respondsToSelector:@selector(setState:)])
-            [anItem setState:[self _textListStyleMatchesItem:anItem] ? CPOnState : CPOffState];
-
-        return [self isEditable] && [self isRichText];
-    }
-
-    /*
-        Bold and italic apply only to editable rich text. As in AppKit's Font menu, the item is
-        checked when the text at the start of the selection has the trait.
-    */
-    if (action === @selector(bold:) || action === @selector(italic:))
-    {
-        if ([anItem respondsToSelector:@selector(setState:)])
-        {
-            var font = [self _fontAtSelectionStart],
-                hasTrait = action === @selector(bold:) ? [font isBold] : [font isItalic];
-
-            [anItem setState:hasTrait ? CPOnState : CPOffState];
-        }
-
-        return [self isEditable] && [self isRichText];
-    }
-
-    // As in Cocoa, styles can be copied and pasted only in rich text.
-    if (action === @selector(copyFont:))
-        return [self isRichText];
-
-    if (action === @selector(pasteFont:))
-        return [self isRichText] && [self isEditable] && !![[CPPasteboard pasteboardWithName:CPFontPboard] availableTypeFromArray:[CPFontPboardType]];
-
-    if (action === @selector(toggleRuler:))
-    {
-        if ([anItem respondsToSelector:@selector(setTitle:)])
-            [anItem setTitle:[self isRulerVisible] ? @"Hide Ruler" : @"Show Ruler"];
-
-        return _usesRuler && !![self enclosingScrollView];
-    }
-
-    return YES;
-}
-
-
-// MARK: -
 // MARK: Accessors
 
 - (CPString)stringValue
@@ -877,169 +732,6 @@ CPSelectByParagraph = 2;
         [super doCommandBySelector:aSelector];
 }
 
-- (void)didChangeText
-{
-    [[CPNotificationCenter defaultCenter] postNotificationName:CPTextDidChangeNotification object:self];
-}
-
-- (BOOL)_didBeginEditing
-{
-    if (_firstResponderButNotEditingYet)
-    {
-        if ([self _sendDelegateTextShouldBeginEditing])
-        {
-            [[CPNotificationCenter defaultCenter] postNotificationName:CPTextDidBeginEditingNotification object:self];
-            _firstResponderButNotEditingYet = NO;
-        } else
-            return NO;
-    }
-
-    return YES;
-}
-
-- (BOOL)shouldChangeTextInRange:(CPRange)aRange replacementString:(CPString)aString
-{
-    // Without a text storage there is no text to change.
-    if (![self isEditable] || !_textStorage)
-        return NO;
-
-    return [self _sendDelegateShouldChangeTextInRange:aRange replacementString:aString];
-}
-
-
-// MARK: -
-// MARK: Insert characters methods
-
-- (void)_fixupReplaceForRange:(CPRange)aRange
-{
-    var previousSelectionRange = CPMakeRangeCopy(_selectionRange);
-
-    [self setSelectedRange:aRange];
-    [self sizeToFit];
-    [self scrollRangeToVisible:_selectionRange];
-    [self setNeedsDisplay:YES];
-
-    /*
-        An undone or redone change may alter the attributes even when the selection stays the same.
-
-        2026-12-23: Problem: the text typed after Undo had the undone alignment. Cause: the typing
-        attributes follow the selection only when it changes.
-    */
-    if (_placeholderString == nil && CPEqualRanges(previousSelectionRange, _selectionRange))
-        [self setTypingAttributes:[self _typingAttributesForSelectionRange:_selectionRange]];
-
-    [self updateRuler];
-}
-
-/* @ignore
-    Replaces text and registers the reverse, so that undoing it registers redo. The markers of the
-    lists around the text are a step of their own, see -_replaceTextListMarkers:.
-*/
-- (void)_replaceCharactersInRange:(CPRange)aRange withAttributedString:(CPAttributedString)aString selectionRange:(CPRange)selectionRange
-{
-    [self _registerUndoOfReplacingRange:aRange withAttributedString:aString selectionRange:_selectionRange];
-
-    [_textStorage replaceCharactersInRange:aRange withAttributedString:aString];
-    [self _fixupReplaceForRange:selectionRange];
-}
-
-/* @ignore
-    Registers the reverse of a change that is about to replace the characters in aRange with aString.
-    Undo selects aSelectionRange.
-
-    All characters of a paragraph have the paragraph style of the first one. A change that joins the end
-    of a paragraph to another paragraph can therefore change the style of that end, although it is not
-    in aRange. Undo then replaces the end of the paragraph too, and so gives it its style back.
-*/
-- (void)_registerUndoOfReplacingRange:(CPRange)aRange withAttributedString:(CPAttributedString)aString selectionRange:(CPRange)aSelectionRange
-{
-    var restyledLength = [self _restyledLengthAfterReplacingRange:aRange withAttributedString:aString];
-
-    [[[self _registeringUndoManager] prepareWithInvocationTarget:self]
-                _replaceCharactersInRange:CPMakeRange(aRange.location, [aString length] + restyledLength)
-                     withAttributedString:[_textStorage attributedSubstringFromRange:CPMakeRange(aRange.location, aRange.length + restyledLength)]
-                           selectionRange:CPMakeRangeCopy(aSelectionRange)];
-}
-
-/* @ignore
-    Returns how many characters after aRange get another paragraph style if aString replaces the
-    characters in aRange: all of them up to the end of their paragraph, or 0.
-*/
-- (unsigned)_restyledLengthAfterReplacingRange:(CPRange)aRange withAttributedString:(CPAttributedString)aString
-{
-    var end = CPMaxRange(aRange);
-
-    if (end >= [_textStorage length])
-        return 0;
-
-    // Find the first character of the paragraph that the characters after aRange will belong to.
-    var text = aString,
-        start = [aString _paragraphRangeForIndex:[aString length]].location;
-
-    if (start === 0)
-    {
-        var paragraphStart = [_textStorage _paragraphRangeForIndex:aRange.location].location;
-
-        if (paragraphStart < aRange.location)
-        {
-            text = _textStorage;
-            start = paragraphStart;
-        }
-    }
-
-    // They begin a paragraph themselves, and keep their style.
-    if (text === aString && start === [aString length])
-        return 0;
-
-    var newStyle = [text attribute:CPParagraphStyleAttributeName atIndex:start effectiveRange:nil],
-        oldStyle = [_textStorage attribute:CPParagraphStyleAttributeName atIndex:end effectiveRange:nil];
-
-    if (newStyle == oldStyle || [newStyle isEqual:oldStyle])
-        return 0;
-
-    return CPMaxRange([_textStorage _paragraphRangeForIndex:end]) - end;
-}
-
-- (void)insertText:(CPString)aString
-{
-    var isAttributed = [aString isKindOfClass:CPAttributedString],
-        string = isAttributed ? [aString string]:aString;
-
-    if (![self _didBeginEditing] || ![self shouldChangeTextInRange:CPMakeRangeCopy(_selectionRange) replacementString:string])
-        return;
-
-    if (!isAttributed)
-        aString = [[CPAttributedString alloc] initWithString:aString attributes:_typingAttributes];
-    else if (![self isRichText])
-        aString = [[CPAttributedString alloc] initWithString:string attributes:_typingAttributes];
-    else
-        [self _prepareTextAttachmentsInAttributedString:aString];
-
-    [self _insertAttributedString:aString inRange:CPMakeRangeCopy(_selectionRange) insertionPoint:_selectionRange.location + [aString length]];
-}
-
-/* @ignore
-    Replaces aRange with aString, after the delegate has allowed the change, and moves the insertion
-    point to aLocation, a place in the changed text. Then the markers of the lists around the change
-    are filled in, and the insertion point keeps its place among the letters.
-*/
-- (void)_insertAttributedString:(CPAttributedString)aString inRange:(CPRange)aRange insertionPoint:(unsigned)aLocation
-{
-    [[self _registeringUndoManager] setActionName:@"Replace/insert text"];
-    [self _registerUndoOfReplacingRange:aRange withAttributedString:aString selectionRange:_selectionRange];
-
-    [self willChangeValueForKey:@"objectValue"];
-    [_textStorage replaceCharactersInRange:CPMakeRangeCopy(aRange) withAttributedString:aString];
-    [self didChangeValueForKey:@"objectValue"];
-    [self _continuouslyReverseSetBinding];
-
-    [self _setSelectedRange:CPMakeRange(aLocation, 0) affinity:0 stillSelecting:NO overwriteTypingAttributes:NO];
-    [self _updateTextListMarkersAroundRange:CPMakeRange(aRange.location, [aString length])];
-    [self didChangeText];
-    [self sizeToFit];
-    [self scrollRangeToVisible:_selectionRange];
-}
-
 // MARK: -
 // MARK: Keyboard events
 
@@ -1075,334 +767,10 @@ CPSelectByParagraph = 2;
     return YES;
 }
 
-/* @ignore
-    Returns where the Delete key begins to delete from aLocation. That is the start of the character before it.
-    In the scripts from Armenian to Limbu, among them Hebrew, Arabic, Hindi and Thai, a character is typed mark
-    by mark, and Delete removes only the last mark. Korean letters are in this range, but make up one syllable.
-    Apple has these rules in CFString.c, under kCFStringBackwardDeletionCluster, and WebKit uses them.
-*/
-- (int)_startOfDeletionBeforeLocation:(int)aLocation
-{
-    var string = [_textStorage string],
-        characterStart = [_textStorage _locationOfCharacterFromLocation:aLocation direction:-1];
-
-    for (var location = aLocation - 1; location > characterStart; location--)
-    {
-        var code = string.charCodeAt(location);
-
-        if (code >= 0x0530 && code < 0x1950 && !(code >= 0x1100 && code < 0x1200))
-            return location;
-    }
-
-    return characterStart;
-}
-
-/* @ignore
-    Deletes the text between the insertion point and aLocation. If text is selected, only that is
-    deleted, as NSTextSelectionNavigation.h describes for deletions.
-
-    2026-12-23: Problem: the commands that delete a word, or up to the end of a line or paragraph,
-    deleted other text than they should: the character before the insertion point at the end of
-    the text, or the space next to a selected word. Cause: they extended the selection and then
-    sent Backspace, which deletes one character when nothing is selected. The delegate was also
-    told of that selection, and it stayed if the delegate refused the deletion.
-*/
-- (void)_deleteToLocation:(int)aLocation
-{
-    if (![self isSelectable] || ![self isEditable])
-        return;
-
-    if (_selectionRange.length)
-    {
-        [self deleteBackward:self];
-        return;
-    }
-
-    var range = [self _rangeOfWholeCharactersInRange:_MakeRangeFromAbs(_selectionRange.location, aLocation)];
-
-    // Undo selects the text that it brings back.
-    [self _deleteForRange:range selectionRangeAfterUndo:range];
-}
-
-/* @ignore
-    Deletes the text up to anEnd, the end of the line or paragraph, or the line break if the
-    insertion point is already there. WebKit describes this in EditorCommand.cpp.
-*/
-- (void)_deleteToEnd:(int)anEnd
-{
-    var isAtEnd = anEnd === _selectionRange.location && anEnd < [_layoutManager numberOfCharacters];
-
-    [self _deleteToLocation:isAtEnd ? anEnd + 1 : anEnd];
-}
-
-- (void)deleteToEndOfParagraph:(id)sender
-{
-    [self _deleteToEnd:[_textStorage _endOfParagraphAtLocation:_selectionRange.location]];
-}
-
-- (void)deleteToBeginningOfParagraph:(id)sender
-{
-    [self _deleteToLocation:[_textStorage _paragraphRangeForIndex:_selectionRange.location].location];
-}
-
-- (void)deleteToBeginningOfLine:(id)sender
-{
-    [self _deleteToLocation:[self _startOfLineAtLocation:_selectionRange.location]];
-}
-
-- (void)deleteToEndOfLine:(id)sender
-{
-    [self _deleteToEnd:[self _endOfLineAtLocation:_selectionRange.location]];
-}
-
-- (void)deleteWordBackward:(id)sender
-{
-    [self _deleteToLocation:[_textStorage _locationOfWordFromLocation:_selectionRange.location direction:-1]];
-}
-
-- (void)deleteWordForward:(id)sender
-{
-    [self _deleteToLocation:[_textStorage _locationOfWordFromLocation:_selectionRange.location direction:1]];
-}
-
-- (void)_deleteForRange:(CPRange)changedRange
-{
-    [self _deleteForRange:changedRange selectionRangeAfterUndo:_selectionRange];
-}
-
-- (void)_deleteForRange:(CPRange)changedRange selectionRangeAfterUndo:(CPRange)aSelectionRange
-{
-    /*
-        2026-12-23: Problem: Backspace at the start of the text, or forward delete at its end,
-        cleared what could be redone. Cause: a deletion of nothing was registered for undo and
-        announced as a change.
-    */
-    if (!changedRange.length)
-        return;
-
-    if (![self _didBeginEditing] || ![self shouldChangeTextInRange:changedRange replacementString:@""])
-        return;
-
-    changedRange = CPIntersectionRange(CPMakeRange(0, [_layoutManager numberOfCharacters]), changedRange);
-
-    [self _registerUndoOfReplacingRange:changedRange
-                   withAttributedString:[[CPAttributedString alloc] initWithString:@""]
-                         selectionRange:aSelectionRange];
-
-    [self willChangeValueForKey:@"objectValue"];
-    [_textStorage deleteCharactersInRange:CPMakeRangeCopy(changedRange)];
-    [self didChangeValueForKey:@"objectValue"];
-    [self _continuouslyReverseSetBinding];
-
-    [self setSelectedRange:CPMakeRange(changedRange.location, 0)];
-    [self _updateTextListMarkersAroundRange:CPMakeRange(changedRange.location, 0)];
-    [self didChangeText];
-    [self sizeToFit];
-    [self scrollRangeToVisible:CPMakeRange(changedRange.location, 0)];
-}
-
 - (void)cancelOperation:(id)sender
 {
     [_CPNativeInputManager cancelCurrentInputSessionIfNeeded];  // handle ESC during native input
 }
-
-- (void)deleteBackward:(id)sender handleSmart:(BOOL)handleSmart
-{
-    var changedRange;
-
-    if (CPEmptyRange(_selectionRange) && _selectionRange.location > 0)
-        changedRange = _MakeRangeFromAbs([self _startOfDeletionBeforeLocation:_selectionRange.location], _selectionRange.location);
-    else
-        changedRange = _selectionRange;
-
-    // smart delete
-    if (handleSmart &&
-        changedRange.location > 0 && [_textStorage _isSpaceOrLineEndAtIndex:_selectionRange.location - 1] &&
-        changedRange.location < [[self string] length] && [_textStorage _isSpaceOrLineEndAtIndex:CPMaxRange(changedRange)])
-        changedRange.length++;
-
-    [self _deleteForRange:changedRange];
-}
-
-- (void)deleteBackward:(id)sender
-{
-    if ([self _deleteBackwardInTextList])
-        return;
-
-    [self deleteBackward:self handleSmart:[self _shouldUseSmartPasting] && _selectionRange.length > 0];
-}
-
-- (void)deleteForward:(id)sender
-{
-    var changedRange;
-
-    if (CPEmptyRange(_selectionRange) && _selectionRange.location < [_layoutManager numberOfCharacters])
-        changedRange = _MakeRangeFromAbs(_selectionRange.location, [_textStorage _locationOfCharacterFromLocation:_selectionRange.location direction:1]);
-    else
-        changedRange = _selectionRange;
-
-    [self _deleteForRange:changedRange];
-}
-
-- (void)cut:(id)sender
-{
-    // From a key equivalent, the browser's cut event copies and deletes the selection.
-    if ([self _isKeyboardClipboardAction:sender])
-        return;
-
-    var selectedRange = [self selectedRange];
-
-    if (selectedRange.length < 1)
-        return;
-
-    [self copy:sender];
-    [self deleteBackward:sender handleSmart:_previousSelectionGranularity];
-}
-
-- (void)insertLineBreak:(id)sender
-{
-    [self insertText:@"\n"];
-    // make sure that the return key is "swallowed" and the default button not triggered as is the case in cocoa
-    [[self window] _temporarilyDisableKeyEquivalentForDefaultButton];
-}
-
-- (void)insertTab:(id)sender
-{
-    if ([self _insertTabInTextList])
-        return;
-
-    [self insertText:@"\t"];
-}
-
-/*!
-    Shift-Tab in a list item returns the item to the enclosing list. Elsewhere it moves to the
-    previous key view.
-    @param sender the object requesting this
-*/
-- (void)insertBacktab:(id)sender
-{
-    if ([self _insertBacktabInTextList])
-        return;
-
-    [[self window] selectPreviousKeyView:self];
-}
-
-/*
-    @ignore
-    As in Cocoa, an editable text view takes the Tab key and inserts a tab character.
-    Control-Tab still moves to the next key view.
-*/
-- (BOOL)_wantsTabKey
-{
-    return [self isEditable];
-}
-
-- (void)insertTabIgnoringFieldEditor:(id)sender
-{
-    [self insertTab:sender];
-}
-
-- (void)insertNewlineIgnoringFieldEditor:(id)sender
-{
-    [self insertLineBreak:sender];
-}
-
-- (void)insertNewline:(id)sender
-{
-    if ([self _insertNewlineInTextList])
-    {
-        [[self window] _temporarilyDisableKeyEquivalentForDefaultButton];
-        return;
-    }
-
-    [self insertLineBreak:sender];
-}
-
-/* @ignore
-    Returns the typing attributes for a selection, as in Cocoa: those of the first character of
-    a selection, or of the character before an insertion point. At the start of a paragraph the
-    insertion point takes the attributes of the paragraph's first character, so that it keeps
-    the paragraph's own style. At the end of the text it takes those of the last character.
-*/
-- (CPDictionary)_typingAttributesForSelectionRange:(CPRange)aRange
-{
-    var length = [_textStorage length],
-        index = aRange.location;
-
-    if (!length)
-        return [_typingAttributes copy];
-
-    if (!aRange.length && index > 0)
-    {
-        var isParagraphStart = [_textStorage _paragraphRangeForIndex:index].location === index;
-
-        if (!isParagraphStart || index >= length)
-            index--;
-    }
-
-    return [_textStorage attributesAtIndex:MIN(index, length - 1) effectiveRange:nil];
-}
-
-- (void)_enrichEssentialTypingAttributes:(CPDictionary)attributes
-{
-    if (![attributes containsKey:CPFontAttributeName])
-        [attributes setObject:[self font] forKey:CPFontAttributeName];
-
-    if (![attributes containsKey:CPForegroundColorAttributeName])
-        [attributes setObject:[self textColor] forKey:CPForegroundColorAttributeName];
-}
-
-- (void)setTypingAttributes:(CPDictionary)attributes
-{
-    if (!attributes)
-        attributes = [CPDictionary dictionary];
-
-    if ([self _delegateRespondsToShouldChangeTypingAttributesToAttributes])
-    {
-        /*
-            2026-12-23: Problem: with a delegate that returns the attributes it is given, changing
-            the typing attributes could change text elsewhere. Cause: the attributes at the
-            selection are the text's own dictionary, and it was kept. In canonical AppKit the
-            typing attributes are a copy, see NSTextView.h.
-        */
-        _typingAttributes = [[self _sendDelegateShouldChangeTypingAttributes:_typingAttributes toAttributes:[attributes copy]] copy];
-    }
-    else
-    {
-        _typingAttributes = [attributes copy];
-
-        [self _enrichEssentialTypingAttributes:_typingAttributes];
-    }
-
-    // SYNCHRONIZE ACTIVE PARAGRAPH MARKERS ON TYPING ATTRIBUTES CHANGE
-    [self updateRuler];
-    [self updateFontPanel];
-
-    [self _updateColorPanelWithColor:[_typingAttributes objectForKey:CPForegroundColorAttributeName]];
-
-    [[CPNotificationCenter defaultCenter] postNotificationName:CPTextViewDidChangeTypingAttributesNotification object:self];
-
-    // We always clear the saved selection range from the last mouse down event here.
-    // This is normally done in mouseUp: but this is if that event was never sent.
-    _mouseDownOldSelection = nil;
-}
-
-- (CPDictionary)_attributesForFontPanel
-{
-    // The font panel shows the font that typing would use: that of the first selected character,
-    // or of the character before the insertion point.
-    var attributes = [[self _typingAttributesForSelectionRange:_selectionRange] mutableCopy];
-
-    [self _enrichEssentialTypingAttributes:attributes];
-
-    return attributes;
-}
-
-- (void)delete:(id)sender
-{
-    [self deleteBackward:sender];
-}
-
 
 // MARK: -
 // MARK: Font methods
@@ -1959,7 +1327,7 @@ CPSelectByParagraph = 2;
 {
     var paragraphsRange = [_textStorage _paragraphRangeForRange:_selectionRange];
 
-    if (![self _didBeginEditing] || ![self shouldChangeTextInRange:CPMakeRangeCopy(paragraphsRange) replacementString:nil])
+    if (![self _shouldBeginChangingTextInRange:paragraphsRange replacementString:nil])
         return;
 
     var typingStyle;
@@ -2017,7 +1385,7 @@ CPSelectByParagraph = 2;
 
 - (void)underline:(id)sender
 {
-    if (![self _didBeginEditing] || ![self shouldChangeTextInRange:_selectionRange replacementString:nil])
+    if (![self _shouldBeginChangingTextInRange:_selectionRange replacementString:nil])
         return;
 
     var isUnderlined = [self _isUnderlinedAtSelectionStart];
@@ -2033,11 +1401,6 @@ CPSelectByParagraph = 2;
         [_typingAttributes setObject:isUnderlined ? CPUnderlineStyleNone : CPUnderlineStyleSingle forKey:CPUnderlineStyleAttributeName];
 
     [_layoutManager textStorage:_textStorage edited:0 range:CPMakeRangeCopy(_selectionRange) changeInLength:0 invalidatedRange:CPMakeRangeCopy(_selectionRange)];
-}
-
-- (void)replaceCharactersInRange:(CPRange)aRange withString:(CPString)aString
-{
-    [_textStorage replaceCharactersInRange:aRange withString:aString];
 }
 
 - (BOOL)isSelectable
@@ -2941,7 +2304,7 @@ var CPTextViewTextListStyles = {
 */
 - (void)_setTextLists:(CPArray)listsForParagraphs forParagraphsInRange:(CPRange)aParagraphsRange paragraphStyle:(CPParagraphStyle)aParagraphStyle
 {
-    if (![self _didBeginEditing] || ![self shouldChangeTextInRange:aParagraphsRange replacementString:nil])
+    if (![self _shouldBeginChangingTextInRange:aParagraphsRange replacementString:nil])
         return;
 
     var result = [[CPAttributedString alloc] initWithString:@""],
@@ -3117,7 +2480,7 @@ var CPTextViewTextListStyles = {
         return YES;
     }
 
-    if (![self _didBeginEditing] || ![self shouldChangeTextInRange:CPMakeRangeCopy(_selectionRange) replacementString:@"\n"])
+    if (![self _shouldBeginChangingTextInRange:_selectionRange replacementString:@"\n"])
         return YES;
 
     var attributes = [_typingAttributes mutableCopy];

@@ -490,15 +490,111 @@
 }
 
 /*
-    Returns the state of the Underline item when its menu opens.
+    Paste Ruler and Paste Style also need something to paste.
 */
-- (int)stateOfUnderlineItem
+- (void)testWhichActionsNeedRichText
 {
-    var item = [[CPMenuItem alloc] initWithTitle:@"Underline" action:@selector(underline:) keyEquivalent:@""];
+    var changeStyles = [@selector(superscript:), @selector(subscript:), @selector(unscript:), @selector(raiseBaseline:),
+                        @selector(lowerBaseline:), @selector(bold:), @selector(italic:), @selector(changeTextList:),
+                        @selector(insertImage:), @selector(pasteRuler:), @selector(pasteFont:)],
+        copyStyles = [@selector(copyRuler:), @selector(copyFont:)],
+        settings = [YES, NO];
+
+    [textView setRichText:YES];
+    [textView copyRuler:nil];
+    [textView copyFont:nil];
+
+    for (var i = 0; i < settings.length; i++)
+    {
+        for (var j = 0; j < settings.length; j++)
+        {
+            [textView setRichText:settings[i]];
+            [textView setEditable:settings[j]];
+
+            [self assertActions:changeStyles areEnabled:settings[i] && settings[j]];
+            [self assertActions:copyStyles areEnabled:settings[i]];
+            [self assertActions:[@selector(selectAll:)] areEnabled:YES];
+        }
+    }
+}
+
+/*
+    Returns the state of an item with the action when its menu opens.
+*/
+- (int)stateOfItemWithAction:(SEL)anAction
+{
+    var item = [[CPMenuItem alloc] initWithTitle:@"" action:anAction keyEquivalent:@""];
 
     [textView validateUserInterfaceItem:item];
 
     return [item state];
+}
+
+- (int)stateOfUnderlineItem
+{
+    return [self stateOfItemWithAction:@selector(underline:)];
+}
+
+/*
+    The first word is bold, the second one is italic, and the third one is neither.
+*/
+- (void)testBoldAndItalicAreCheckedForTheStartOfTheSelection
+{
+    var selections = [CPMakeRange(0, 7), CPMakeRange(4, 9), CPMakeRange(8, 5)],
+        boldStates = [CPOnState, CPOffState, CPOffState],
+        italicStates = [CPOffState, CPOnState, CPOffState];
+
+    [textView setRichText:YES];
+    [textView setString:@"one two three"];
+    [[textView textStorage] addAttribute:CPFontAttributeName value:[CPFont boldFontWithName:@"Arial" size:12.0] range:CPMakeRange(0, 3)];
+    [[textView textStorage] addAttribute:CPFontAttributeName value:[CPFont fontWithName:@"Arial" size:12.0 italic:YES] range:CPMakeRange(4, 3)];
+
+    for (var i = 0; i < selections.length; i++)
+    {
+        [textView setSelectedRange:selections[i]];
+
+        [self assert:boldStates[i] equals:[self stateOfItemWithAction:@selector(bold:)] message:@"Bold, selection " + i];
+        [self assert:italicStates[i] equals:[self stateOfItemWithAction:@selector(italic:)] message:@"Italic, selection " + i];
+    }
+}
+
+- (void)testTheRulerItemSaysWhatItDoes
+{
+    var item = [[CPMenuItem alloc] initWithTitle:@"" action:@selector(toggleRuler:) keyEquivalent:@""],
+        scrollView = [[CPScrollView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 100.0)];
+
+    [self assertFalse:[textView validateUserInterfaceItem:item] message:@"without a scroll view"];
+
+    [scrollView setDocumentView:textView];
+    [self assertTrue:[textView validateUserInterfaceItem:item] message:@"in a scroll view"];
+    [self assert:@"Show Ruler" equals:[item title]];
+
+    [textView setRulerVisible:YES];
+    [self assertTrue:[textView validateUserInterfaceItem:item] message:@"with the ruler in view"];
+    [self assert:@"Hide Ruler" equals:[item title]];
+
+    [textView setUsesRuler:NO];
+    [self assertFalse:[textView validateUserInterfaceItem:item] message:@"without the use of rulers"];
+    [self assert:@"Show Ruler" equals:[item title]];
+}
+
+/*
+    A menu item has a state and a title. Other objects that send an action may have neither.
+*/
+- (void)testAnItemWithoutAStateAndATitleIsValidated
+{
+    var item = [[_CPTextViewTestItem alloc] init],
+        scrollView = [[CPScrollView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 100.0)],
+        actions = [@selector(underline:), @selector(bold:), @selector(italic:), @selector(changeTextList:), @selector(toggleRuler:)];
+
+    [scrollView setDocumentView:textView];
+    [textView setRichText:YES];
+
+    for (var i = 0; i < actions.length; i++)
+    {
+        [item setAction:actions[i]];
+        [self assertTrue:[textView validateUserInterfaceItem:item] message:CPStringFromSelector(actions[i])];
+    }
 }
 
 - (void)testUnderlineIsCheckedForUnderlinedText
@@ -2486,6 +2582,169 @@
     [self assertTrue:[undoManager canRedo]];
 }
 
+// MARK: - Typing and deleting
+
+/*
+    Each line has the selection, the change and the result. Undo brings back the text and the selection, and Redo the
+    result.
+*/
+- (void)testUndoAndRedoOfTypingAndDeleting
+{
+    var undoManager = [theWindow undoManager],
+        typeLetter = function() { [textView insertText:@"x"]; },
+        deleteBackward = function() { [textView deleteBackward:nil]; },
+        deleteForward = function() { [textView deleteForward:nil]; },
+        deleteSelection = function() { [textView delete:nil]; },
+        changes = [
+            [CPMakeRange(5, 0), typeLetter, @"one txwo three/four five six//seven {6, 0}"],
+            [CPMakeRange(4, 3), typeLetter, @"one x three/four five six//seven {5, 0}"],
+            [CPMakeRange(5, 0), deleteBackward, @"one wo three/four five six//seven {4, 0}"],
+            [CPMakeRange(4, 3), deleteBackward, @"one  three/four five six//seven {4, 0}"],
+            [CPMakeRange(5, 0), deleteForward, @"one to three/four five six//seven {5, 0}"],
+            [CPMakeRange(4, 3), deleteForward, @"one  three/four five six//seven {4, 0}"],
+            [CPMakeRange(4, 3), deleteSelection, @"one  three/four five six//seven {4, 0}"]
+        ];
+
+    for (var i = 0; i < changes.length; i++)
+    {
+        [self setFourLines];
+        [textView setSelectedRange:CPMakeRangeCopy(changes[i][0])];
+        [undoManager removeAllActions];
+
+        changes[i][1]();
+        [self assert:changes[i][2] equals:[self textAndSelection] message:@"change " + i];
+
+        [undoManager undo];
+        [self assert:@"one two three/four five six//seven " + CPStringFromRange(changes[i][0]) equals:[self textAndSelection] message:@"Undo of change " + i];
+
+        [undoManager redo];
+        [self assert:changes[i][2] equals:[self textAndSelection] message:@"Redo of change " + i];
+    }
+}
+
+- (void)testTheCommandsThatInsertATabOrALineBreak
+{
+    var tabCommands = [@selector(insertTab:), @selector(insertTabIgnoringFieldEditor:)],
+        lineBreakCommands = [@selector(insertNewline:), @selector(insertLineBreak:), @selector(insertNewlineIgnoringFieldEditor:)];
+
+    for (var i = 0; i < tabCommands.length; i++)
+        [self assert:@"one \t three/four five six//seven {5, 0}" equals:[self textAfter:tabCommands[i] withSelection:CPMakeRange(4, 3)] message:CPStringFromSelector(tabCommands[i])];
+
+    for (var i = 0; i < lineBreakCommands.length; i++)
+        [self assert:@"one / three/four five six//seven {5, 0}" equals:[self textAfter:lineBreakCommands[i] withSelection:CPMakeRange(4, 3)] message:CPStringFromSelector(lineBreakCommands[i])];
+}
+
+- (void)testInsertedTextKeepsItsAttributesOnlyInRichText
+{
+    var settings = [YES, NO];
+
+    for (var i = 0; i < settings.length; i++)
+    {
+        [textView setRichText:settings[i]];
+        [textView setString:@"one two"];
+        [textView setSelectedRange:CPMakeRange(4, 0)];
+        [textView insertText:[[CPAttributedString alloc] initWithString:@"red " attributes:@{CPForegroundColorAttributeName: [CPColor redColor]}]];
+
+        [self assert:@"one red two {8, 0}" equals:[self textAndSelection]];
+        [self assert:settings[i] equals:!![[self colorOfCharacterAtIndex:4] isEqual:[CPColor redColor]] message:settings[i] ? @"rich text" : @"plain text"];
+    }
+}
+
+/*
+    Superscript applies to the letters that are typed next, until the insertion point goes elsewhere or text is deleted.
+*/
+- (void)testTheTypingAttributesStayWhileTypingAndFollowTheTextAfterADeletion
+{
+    [self setFourLines];
+    [textView setSelectedRange:CPMakeRange(5, 0)];
+    [textView superscript:nil];
+
+    [textView insertText:@"x"];
+    [self assert:1 equals:[[textView textStorage] attribute:CPSuperscriptAttributeName atIndex:5 effectiveRange:nil]];
+    [self assert:1 equals:[[textView typingAttributes] objectForKey:CPSuperscriptAttributeName] message:@"after typing"];
+
+    [textView deleteBackward:nil];
+    [self assertTrue:([[textView typingAttributes] objectForKey:CPSuperscriptAttributeName] == nil) message:@"after deleting"];
+}
+
+- (void)testAnObserverIsToldOfEachChangeOnce
+{
+    var observer = [[_CPTextViewTestObserver alloc] init];
+
+    [textView setString:@"one two"];
+    [textView setSelectedRange:CPMakeRange(7, 0)];
+    [textView addObserver:observer forKeyPath:@"objectValue" options:CPKeyValueObservingOptionNew context:nil];
+
+    [textView insertText:@"x"];
+    [textView deleteBackward:nil];
+    [textView deleteWordBackward:nil];
+    [textView removeObserver:observer forKeyPath:@"objectValue"];
+
+    [self assert:[@"one twox", @"one two", @"one "] equals:[observer values]];
+}
+
+- (void)testADelegateThatRefusesAnInsertionLeavesTheTextAndTheSelection
+{
+    var delegate = [[_CPTextViewTestRefusingDelegate alloc] init],
+        undoManager = [theWindow undoManager];
+
+    [self setFourLines];
+    [textView setSelectedRange:CPMakeRange(4, 3)];
+    [undoManager removeAllActions];
+    [textView setDelegate:delegate];
+    [textView insertText:@"x"];
+
+    [self assert:[@"{4, 3}"] equals:[delegate refusedRanges]];
+    [self assert:0 equals:[delegate selectionChangeCount]];
+    [self assert:@"one two three/four five six//seven {4, 3}" equals:[self textAndSelection]];
+    [self assertFalse:[undoManager canUndo]];
+}
+
+/*
+    The delegate is asked before the first change after the text view became first responder.
+*/
+- (void)testNothingChangesIfTheDelegateDoesNotLetEditingBegin
+{
+    var commands = [@selector(insertTab:), @selector(deleteBackward:), @selector(deleteForward:), @selector(deleteWordBackward:)];
+
+    [self setFourLines];
+    [textView setSelectedRange:CPMakeRange(5, 0)];
+    [textView setDelegate:[[_CPTextViewTestIdleDelegate alloc] init]];
+    [theWindow makeFirstResponder:textView];
+
+    for (var i = 0; i < commands.length; i++)
+    {
+        [textView performSelector:commands[i] withObject:nil];
+        [self assert:@"one two three/four five six//seven {5, 0}" equals:[self textAndSelection] message:CPStringFromSelector(commands[i])];
+    }
+
+    [theWindow makeFirstResponder:nil];
+}
+
+/*
+    Only one line is in view, at first the first one. The change is in the second line.
+*/
+- (void)testTypingAndDeletingScrollToTheInsertionPoint
+{
+    [self showFourLinesInWidth:300.0];
+
+    var clipView = [[CPClipView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 12.0)],
+        commands = [@selector(insertTab:), @selector(deleteBackward:), @selector(deleteForward:), @selector(deleteToEndOfParagraph:)];
+
+    [clipView setDocumentView:textView];
+    [[theWindow contentView] addSubview:clipView];
+
+    for (var i = 0; i < commands.length; i++)
+    {
+        [self setFourLines];
+        [textView setSelectedRange:CPMakeRange(20, 0)];
+        [clipView setBoundsOrigin:CGPointMake(0.0, 0.0)];
+        [textView performSelector:commands[i] withObject:nil];
+
+        [self assert:12.0 equals:[clipView bounds].origin.y message:CPStringFromSelector(commands[i])];
+    }
+}
+
 // MARK: - Spaces around pasted and deleted words
 
 /*
@@ -2568,6 +2827,60 @@
             [self assert:deletions[j][1] equals:[self textAndSelection]];
         }
     }
+}
+
+- (void)testUndoOfADeletedWordBringsItsSpaceBack
+{
+    var undoManager = [theWindow undoManager];
+
+    [self copyWord:@"x"];
+    [self setFourLines];
+    [textView setSelectedRange:CPMakeRange(4, 3)];
+    [undoManager removeAllActions];
+
+    [textView deleteBackward:nil];
+    [self assert:@"one three/four five six//seven {4, 0}" equals:[self textAndSelection]];
+
+    [undoManager undo];
+    [self assert:@"one two three/four five six//seven {4, 4}" equals:[self textAndSelection]];
+}
+
+/*
+    The delegate is asked for the word and its space, and refuses. Then the text cannot be edited at all.
+*/
+- (void)testAWordThatIsNotDeletedStaysSelectedWithoutItsSpace
+{
+    var delegate = [[_CPTextViewTestRefusingDelegate alloc] init];
+
+    [self copyWord:@"x"];
+    [self setFourLines];
+    [textView setSelectedRange:CPMakeRange(4, 3)];
+    [textView setDelegate:delegate];
+
+    [textView deleteBackward:nil];
+    [self assert:[@"{4, 4}"] equals:[delegate refusedRanges]];
+    [self assert:@"one two three/four five six//seven {4, 3}" equals:[self textAndSelection]];
+
+    [textView setEditable:NO];
+    [textView deleteBackward:nil];
+    [self assert:@"one two three/four five six//seven {4, 3}" equals:[self textAndSelection] message:@"in text that cannot be edited"];
+}
+
+/*
+    A double-click selects a word, and a drag selects letters.
+*/
+- (void)testACutWordTakesTheSpaceBehindItAlong
+{
+    [self showFourLinesInWidth:300.0];
+
+    [self assert:@"{4, 3}" equals:[self selectionAfterPressingAt:[5] modifierFlags:0 clickCount:2]];
+    [textView cut:nil];
+    [self assert:@"one three/four five six//seven {4, 0}" equals:[self textAndSelection]];
+
+    [self setFourLines];
+    [self assert:@"{4, 3}" equals:[self selectionAfterPressingAt:[4, 7] modifierFlags:0]];
+    [textView cut:nil];
+    [self assert:@"one  three/four five six//seven {4, 0}" equals:[self textAndSelection]];
 }
 
 // MARK: - Carriage returns
@@ -4203,6 +4516,51 @@
 - (void)textViewDidChangeSelection:(CPNotification)aNotification
 {
     selectionChangeCount++;
+}
+
+@end
+
+/*
+    Does not let editing begin.
+*/
+@implementation _CPTextViewTestIdleDelegate : CPObject
+
+- (BOOL)textShouldBeginEditing:(CPText)aTextObject
+{
+    return NO;
+}
+
+@end
+
+/*
+    Writes down each new value that it is told of.
+*/
+@implementation _CPTextViewTestObserver : CPObject
+{
+    CPArray values @accessors;
+}
+
+- (id)init
+{
+    if (self = [super init])
+        values = [];
+
+    return self;
+}
+
+- (void)observeValueForKeyPath:(CPString)aKeyPath ofObject:(id)anObject change:(CPDictionary)aChange context:(id)aContext
+{
+    values.push([aChange objectForKey:CPKeyValueChangeNewKey]);
+}
+
+@end
+
+/*
+    Sends an action, and has neither a state nor a title.
+*/
+@implementation _CPTextViewTestItem : CPObject
+{
+    SEL action @accessors;
 }
 
 @end
