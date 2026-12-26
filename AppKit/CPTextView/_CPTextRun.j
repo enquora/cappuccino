@@ -29,6 +29,7 @@
 @import "CPPlatformString.j"
 @import "CPText.j"
 @import "CPTextStorage.j"
+@import "_CPTextDecoration.j"
 
 /* @ignore
     A part of a line that is shown as one piece: text with the same attributes, a tab, or an attachment.
@@ -52,9 +53,11 @@
     BOOL                _drawsEachCharacter;                                                // see -_rangesDrawnSeparatelyInRange:
     float               _wordSpacing        @accessors(property=wordSpacing);               // the width that a justified line adds to each space
 
-    // What is drawn with the text, and the page element that shows it. The line fragment looks after these.
-    CPArray             colors;
-    CPArray             lines;
+    // What is drawn with the text, see -removeDecorationsAndColors.
+    CPArray             _decorations        @accessors(readonly, property=decorations);
+    CPArray             _temporaryColors    @accessors(readonly, property=temporaryColors); // objects with a color, a shadow and ranges of the string
+
+    // The page element that shows the run. The line fragment looks after it.
     CPString            shownLines;
     DOMElement          elem;
     BOOL                DOMactive;
@@ -139,8 +142,8 @@
         _baselineOffset = 0.0;
         _wordSpacing = 0.0;
         _drawsEachCharacter = NO;
-        colors = [];
-        lines = [];
+        _decorations = [];
+        _temporaryColors = [];
     }
 
     return self;
@@ -288,6 +291,50 @@
            _wordSpacing === aRun._wordSpacing &&
            _baselineOffset === aRun._baselineOffset &&
            [_paragraphStyle isEqual:aRun._paragraphStyle];
+}
+
+// MARK: -
+// MARK: Decorations and temporary colors
+
+/* @ignore
+    Forgets the underlines, the strikethrough and the temporary colors, before the text is drawn again.
+*/
+- (void)removeDecorationsAndColors
+{
+    _decorations = [];
+    _temporaryColors = [];
+}
+
+/* @ignore
+    Adds an underline or a strikethrough to the glyphs in aRange, as far as they are text. A tab and an attachment have
+    no line.
+*/
+- (void)addDecoration:(_CPTextDecoration)aDecoration inGlyphRange:(CPRange)aRange
+{
+    var range = [self rangeInStringForGlyphRange:aRange];
+
+    if (!range)
+        return;
+
+    var lastDecoration = _decorations[_decorations.length - 1];
+
+    // A line by word is added once for each word.
+    if (lastDecoration && [lastDecoration isVisuallyIdenticalToDecoration:aDecoration] && range.location >= CPMaxRange([[lastDecoration ranges] lastObject]))
+        [lastDecoration ranges].push(range);
+    else
+        _decorations.push([aDecoration decorationWithRange:range]);
+}
+
+/* @ignore
+    Gives the glyphs in aRange a color and a shadow, if they are other ones than the run has. These are temporary
+    attributes, for which the text is not laid out again.
+*/
+- (void)addTemporaryColor:(CPColor)aColor shadow:(CPShadow)aShadow inGlyphRange:(CPRange)aRange
+{
+    var range = [self rangeInStringForGlyphRange:aRange];
+
+    if (range && (aColor !== _color || aShadow !== _shadow))
+        _temporaryColors.push({color: aColor, shadow: aShadow, ranges: [range]});
 }
 
 // MARK: -

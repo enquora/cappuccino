@@ -30,6 +30,7 @@
 @import "CPTypesetter.j"
 @import "CPFont.j"
 @import "CPCompatibility.j"
+@import "_CPTextDecoration.j"
 @import "_CPTextRun.j"
 
 @global _MakeRangeFromAbs
@@ -54,12 +55,6 @@ function _RectEqualToRectHorizontally(lhsRect, rhsRect)
 _oncontextmenuhandler = function () { return false; };
 
 /*
-    The bits of an underline style that hold the line and the pattern.
-*/
-var _CPUnderlineLineMask    = 0x000F,
-    _CPUnderlinePatternMask = 0x0F00;
-
-/*
     The CSS styles of the patterns that CSS has.
 */
 var _CPUnderlineCSSStyles = {};
@@ -67,24 +62,6 @@ var _CPUnderlineCSSStyles = {};
 _CPUnderlineCSSStyles[CPUnderlineStylePatternSolid] = "solid";
 _CPUnderlineCSSStyles[CPUnderlineStylePatternDot]   = "dotted";
 _CPUnderlineCSSStyles[CPUnderlineStylePatternDash]  = "dashed";
-
-/*
-    The lengths of the dashes, the dots and the gaps after them, as multiples of the thickness of the line.
-*/
-var _CPUnderlinePatternLengths = {};
-
-_CPUnderlinePatternLengths[CPUnderlineStylePatternDot]        = [1.0, 1.0];
-_CPUnderlinePatternLengths[CPUnderlineStylePatternDash]       = [3.0, 3.0];
-_CPUnderlinePatternLengths[CPUnderlineStylePatternDashDot]    = [4.0, 2.0, 1.0, 2.0];
-_CPUnderlinePatternLengths[CPUnderlineStylePatternDashDotDot] = [4.0, 2.0, 1.0, 2.0, 1.0, 2.0];
-
-/*
-    Returns the distance from the baseline up to the middle of a strikethrough.
-*/
-var _CPStrikethroughOffsetForFont = function(aFont)
-{
-    return [aFont ascender] / 3.0;
-};
 
 /*
     Sets the shadow of a text in a graphics port. A transformation does not change a shadow, neither in AppKit nor on a
@@ -1329,9 +1306,9 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
         if (graphicsPort)
             [aFragment _drawGlyphsInRange:glyphRange withAttributes:attributes atPoint:aPoint inGraphicsPort:graphicsPort];
         else
-            [aFragment _addColor:[attributes objectForKey:CPForegroundColorAttributeName]
-                          shadow:[attributes objectForKey:CPShadowAttributeName]
-                    toGlyphRange:glyphRange];
+            [aFragment _addTemporaryColor:[attributes objectForKey:CPForegroundColorAttributeName]
+                                   shadow:[attributes objectForKey:CPShadowAttributeName]
+                             inGlyphRange:glyphRange];
 
         if (underlineStyle)
             [self underlineGlyphRange:glyphRange
@@ -1402,8 +1379,8 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 */
 - (void)drawUnderlineForGlyphRange:(CPRange)glyphRange underlineType:(CPUnderlineStyle)underlineVal baselineOffset:(float)baselineOffset lineFragmentRect:(CGRect)lineRect lineFragmentGlyphRange:(CPRange)lineGlyphRange containerOrigin:(CGPoint)containerOrigin
 {
-    // Without an offset, the line is at the usual place below the letters.
-    [self _drawLine:"underline" style:underlineVal colorAttribute:CPUnderlineColorAttributeName offset:nil inGlyphRange:glyphRange atPoint:containerOrigin];
+    // The line begins just below the baseline, however deep the glyphs are.
+    [self _drawDecoration:[_CPTextDecoration underlineWithStyle:underlineVal] inGlyphRange:glyphRange atPoint:containerOrigin];
 }
 
 /*!
@@ -1445,7 +1422,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 */
 - (void)drawStrikethroughForGlyphRange:(CPRange)glyphRange strikethroughType:(CPUnderlineStyle)strikethroughVal baselineOffset:(float)baselineOffset lineFragmentRect:(CGRect)lineRect lineFragmentGlyphRange:(CPRange)lineGlyphRange containerOrigin:(CGPoint)containerOrigin
 {
-    [self _drawLine:"line-through" style:strikethroughVal colorAttribute:CPStrikethroughColorAttributeName offset:baselineOffset inGlyphRange:glyphRange atPoint:containerOrigin];
+    [self _drawDecoration:[_CPTextDecoration strikethroughWithStyle:strikethroughVal offset:baselineOffset] inGlyphRange:glyphRange atPoint:containerOrigin];
 }
 
 /* @ignore
@@ -1511,17 +1488,16 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     var lineFragment = _objectWithLocationInRange(_lineFragments, aRange.location),
         run = lineFragment ? _objectsInRange(lineFragment._runs, aRange).find(function(aRun) { return [aRun font]; }) : nil;
 
-    return run ? _CPStrikethroughOffsetForFont([run font]) : 0.0;
+    return run ? [_CPTextDecoration strikethroughOffsetForFont:[run font]] : 0.0;
 }
 
 /* @ignore
     Draws an underline or a strikethrough of the glyphs in aRange, which are on one line. It has the color that the
     first glyph has for this line. In a text view, the line becomes a part of the elements that show the glyphs.
 */
-- (void)_drawLine:(CPString)aLine style:(CPUnderlineStyle)aStyle colorAttribute:(CPString)aName offset:(float)anOffset inGlyphRange:(CPRange)aRange atPoint:(CGPoint)aPoint
+- (void)_drawDecoration:(_CPTextDecoration)aDecoration inGlyphRange:(CPRange)aRange atPoint:(CGPoint)aPoint
 {
-    // A pattern alone is not a line, nor is a style of a subclass.
-    if (!(aStyle & _CPUnderlineLineMask))
+    if (![aDecoration hasLine])
         return;
 
     var lineFragment = _objectWithLocationInRange(_lineFragments, aRange.location);
@@ -1532,17 +1508,12 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     var attributes = [self _drawingAttributesAtIndex:aRange.location effectiveRange:nil],
         graphicsPort = [self _graphicsPortForTextContainer:lineFragment._textContainer];
 
+    [aDecoration setColor:[attributes objectForKey:[aDecoration colorAttributeName]]];
+
     if (graphicsPort)
-        [lineFragment _drawLine:aLine
-                          style:aStyle
-                 colorAttribute:aName
-                         offset:anOffset
-                   inGlyphRange:aRange
-                 withAttributes:attributes
-                        atPoint:aPoint
-                 inGraphicsPort:graphicsPort];
+        [lineFragment _drawDecoration:aDecoration inGlyphRange:aRange withAttributes:attributes atPoint:aPoint inGraphicsPort:graphicsPort];
     else
-        [lineFragment _addLine:aLine style:aStyle color:[attributes objectForKey:aName] offset:anOffset toGlyphRange:aRange];
+        [lineFragment _addDecoration:aDecoration inGlyphRange:aRange];
 }
 
 /* @ignore
@@ -1555,11 +1526,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 {
     [self _lineFragmentsInViewWithGlyphRange:aRange].forEach(function(aFragment)
     {
-        aFragment._runs.forEach(function(aRun)
-        {
-            aRun.colors = [];
-            aRun.lines = [];
-        });
+        aFragment._runs.forEach(function(aRun) { [aRun removeDecorationsAndColors]; });
     });
 }
 
@@ -2676,69 +2643,19 @@ var _objectsInRange = function(aList, aRange)
 }
 
 /* @ignore
-    Gives the glyphs in aRange a color and a shadow, where they are other ones than their runs have. These are temporary
-    attributes, for which the text is not laid out again.
+    Gives the glyphs in aRange a color and a shadow, see \c -[_CPTextRun addTemporaryColor:shadow:inGlyphRange:].
 */
-- (void)_addColor:(CPColor)aColor shadow:(CPShadow)aShadow toGlyphRange:(CPRange)aRange
+- (void)_addTemporaryColor:(CPColor)aColor shadow:(CPShadow)aShadow inGlyphRange:(CPRange)aRange
 {
-    _objectsInRange(_runs, aRange).forEach(function(aRun)
-    {
-        var range = [aRun rangeInStringForGlyphRange:aRange];
-
-        if (range && (aColor !== [aRun color] || aShadow !== [aRun shadow]))
-            aRun.colors.push({color: aColor, shadow: aShadow, ranges: [range]});
-    });
+    _objectsInRange(_runs, aRange).forEach(function(aRun) { [aRun addTemporaryColor:aColor shadow:aShadow inGlyphRange:aRange]; });
 }
 
 /* @ignore
-    Adds an underline or a strikethrough to the glyphs in aRange, as far as they are text. Tabs and attachments have
-    no line.
-    @param aLine the CSS name of the line: "underline" or "line-through"
-    @param aColor the color of the line. If it is \c nil, the line has the color of the text.
-    @param anOffset the distance from the baseline up to a strikethrough, or \c nil for an underline
+    Adds an underline or a strikethrough to the glyphs in aRange, see \c -[_CPTextRun addDecoration:inGlyphRange:].
 */
-- (void)_addLine:(CPString)aLine style:(CPUnderlineStyle)aStyle color:(CPColor)aColor offset:(float)anOffset toGlyphRange:(CPRange)aRange
+- (void)_addDecoration:(_CPTextDecoration)aDecoration inGlyphRange:(CPRange)aRange
 {
-    _objectsInRange(_runs, aRange).forEach(function(aRun)
-    {
-        var range = [aRun rangeInStringForGlyphRange:aRange];
-
-        if (!range)
-            return;
-
-        var lastLine = aRun.lines[aRun.lines.length - 1];
-
-        // A line by word has a message for each word.
-        if (lastLine && lastLine.name === aLine && lastLine.style === aStyle && lastLine.color === aColor && lastLine.offset === anOffset &&
-            range.location >= CPMaxRange(lastLine.ranges[lastLine.ranges.length - 1]))
-            lastLine.ranges.push(range);
-        else
-            aRun.lines.push({name: aLine, style: aStyle, color: aColor, offset: anOffset, ranges: [range]});
-    });
-}
-
-/* @ignore
-    Returns the measures of a line below or through text with this font: whether it is double, its thickness, its top as
-    the distance from the top of the letters, and the lengths of its dashes and gaps, as multiples of the thickness. A
-    solid line has no such lengths. The second line of a double one is twice the thickness further down.
-    @param aLine the CSS name of the line: "underline" or "line-through"
-    @param anOffset the distance from the baseline up to the middle of a strikethrough. If it is \c nil, the line is
-    at the usual place.
-*/
-- (JSObject)_geometryOfLine:(CPString)aLine style:(CPUnderlineStyle)aStyle font:(CPFont)aFont offset:(float)anOffset
-{
-    var isDouble = (aStyle & CPUnderlineStyleDouble) === CPUnderlineStyleDouble,
-        thickness = MAX(1.0, ROUND([aFont size] / 16.0)) * (aStyle & CPUnderlineStyleThick ? 2.0 : 1.0),
-        height = isDouble ? 3.0 * thickness : thickness,
-        offset = anOffset === nil ? _CPStrikethroughOffsetForFont(aFont) : anOffset;
-
-    // An underline begins just below the baseline. The offset of a strikethrough is that of its middle.
-    return {
-        isDouble: isDouble,
-        thickness: thickness,
-        top: aLine === "underline" ? ROUND([aFont ascender]) + CEIL(thickness / 2.0) : ROUND([aFont ascender] - offset - height / 2.0),
-        patternLengths: _CPUnderlinePatternLengths[aStyle & _CPUnderlinePatternMask]
-    };
+    _objectsInRange(_runs, aRange).forEach(function(aRun) { [aRun addDecoration:aDecoration inGlyphRange:aRange]; });
 }
 
 /* @ignore
@@ -2747,30 +2664,25 @@ var _objectsInRange = function(aList, aRange)
     The browser draws the lines that CSS has a style for, and leaves a gap where a letter reaches down through an
     underline. CSS has no dashes with dots, no double line with a pattern, and no place for a strikethrough other than
     the usual one. These lines are drawn as a background, which has no such gaps and is behind the letters.
-    @param aLine the CSS name of the line: "underline" or "line-through"
-    @param aColor the color of the line. If it is \c nil, the line has the color of the text.
-    @param anOffset the distance from the baseline up to the middle of a strikethrough. If it is \c nil, the line is
-    at the usual place.
 */
-- (JSObject)_CSSPropertiesOfLine:(CPString)aLine style:(CPUnderlineStyle)aStyle font:(CPFont)aFont color:(CPColor)aColor offset:(float)anOffset
+- (JSObject)_CSSPropertiesOfDecoration:(_CPTextDecoration)aDecoration font:(CPFont)aFont
 {
-    var geometry = [self _geometryOfLine:aLine style:aStyle font:aFont offset:anOffset],
-        isDouble = geometry.isDouble,
-        thickness = geometry.thickness,
-        top = geometry.top,
-        pattern = aStyle & _CPUnderlinePatternMask,
+    var isDouble = [aDecoration isDouble],
+        thickness = [aDecoration thicknessForFont:aFont],
+        top = [aDecoration topForFont:aFont],
+        pattern = [aDecoration pattern],
         lineStyle = isDouble ? (pattern ? nil : "double") : _CPUnderlineCSSStyles[pattern],
-        color = aColor ? [aColor cssString] : "currentColor";
+        color = [aDecoration color] ? [[aDecoration color] cssString] : "currentColor";
 
-    if (lineStyle && (anOffset === nil || anOffset === _CPStrikethroughOffsetForFont(aFont)))
+    if (lineStyle && [aDecoration isAtUsualPlaceForFont:aFont])
         return {
-            textDecorationLine: aLine,
+            textDecorationLine: [aDecoration isStrikethrough] ? "line-through" : "underline",
             textDecorationStyle: lineStyle,
-            textDecorationThickness: aStyle & CPUnderlineStyleThick ? thickness + "px" : "auto",
+            textDecorationThickness: [aDecoration isThick] ? thickness + "px" : "auto",
             textDecorationColor: color
         };
 
-    var lengths = geometry.patternLengths || [1.0],
+    var lengths = [aDecoration patternLengths] || [1.0],
         stops = [],
         x = 0.0;
 
@@ -2801,12 +2713,9 @@ var _objectsInRange = function(aList, aRange)
 */
 - (CPArray)_linesOfRun:(_CPTextRun)aRun
 {
-    return aRun.lines.map(function(aLine)
+    return [aRun decorations].map(function(aDecoration)
     {
-        return {
-            ranges: aLine.ranges,
-            properties: [self _CSSPropertiesOfLine:aLine.name style:aLine.style font:[aRun font] color:aLine.color offset:aLine.offset]
-        };
+        return {ranges: [aDecoration ranges], properties: [self _CSSPropertiesOfDecoration:aDecoration font:[aRun font]]};
     });
 }
 
@@ -2816,7 +2725,7 @@ var _objectsInRange = function(aList, aRange)
 */
 - (CPArray)_colorsOfRun:(_CPTextRun)aRun
 {
-    return aRun.colors.map(function(aPart)
+    return [aRun temporaryColors].map(function(aPart)
     {
         var properties = {};
 
@@ -2848,7 +2757,8 @@ var _objectsInRange = function(aList, aRange)
     if (!aRun.elem)
         return;
 
-    var shownLines = aRun.colors.length || aRun.lines.length ? JSON.stringify([self _partsOfRun:aRun]) : "";
+    var parts = [self _partsOfRun:aRun],
+        shownLines = parts.length ? JSON.stringify(parts) : "";
 
     if (shownLines === (aRun.shownLines || ""))
         return;
@@ -3035,12 +2945,9 @@ var _objectsInRange = function(aList, aRange)
 /* @ignore
     Draws an underline or a strikethrough of the glyphs in aRange into a graphics port, as far as they are text. All of
     the glyphs have the same attributes.
-    @param aLine the CSS name of the line: "underline" or "line-through"
-    @param aName the name of the attribute with the color of the line. Without it, the line has the color of the text.
-    @param anOffset the distance from the baseline up to a strikethrough, or \c nil for an underline
     @param aPoint the origin of the text container in the graphics port
 */
-- (void)_drawLine:(CPString)aLine style:(CPUnderlineStyle)aStyle colorAttribute:(CPString)aName offset:(float)anOffset inGlyphRange:(CPRange)aRange withAttributes:(CPDictionary)someAttributes atPoint:(CGPoint)aPoint inGraphicsPort:(CGContext)aGraphicsPort
+- (void)_drawDecoration:(_CPTextDecoration)aDecoration inGlyphRange:(CPRange)aRange withAttributes:(CPDictionary)someAttributes atPoint:(CGPoint)aPoint inGraphicsPort:(CGContext)aGraphicsPort
 {
     var rects = [];
 
@@ -3050,34 +2957,17 @@ var _objectsInRange = function(aList, aRange)
             return;
 
         var range = CPIntersectionRange([aRun range], aRange),
-            firstIndex = range.location - _range.location,
-            geometry = [self _geometryOfLine:aLine style:aStyle font:[aRun font] offset:anOffset],
-            thickness = geometry.thickness,
-            // A solid line is one dash without an end.
-            lengths = geometry.patternLengths || [Infinity],
-            x = aPoint.x + CGRectGetMinX(_glyphsFrames[firstIndex]),
-            end = aPoint.x + CGRectGetMaxX(_glyphsFrames[firstIndex + range.length - 1]),
-            // Between two points, a line would be blurred.
-            y = ROUND(aPoint.y + CGRectGetMinY(_fragmentRect) + _glyphsOffsets[firstIndex] + geometry.top);
+            firstIndex = range.location - _range.location;
 
-        // Dashes and gaps take turns.
-        for (var i = 0; x < end; x += lengths[i] * thickness, i = (i + 1) % lengths.length)
-        {
-            if (i % 2)
-                continue;
-
-            var width = MIN(lengths[i] * thickness, end - x);
-
-            rects.push(CGRectMake(x, y, width, thickness));
-
-            if (geometry.isDouble)
-                rects.push(CGRectMake(x, y + 2.0 * thickness, width, thickness));
-        }
+        rects = rects.concat([aDecoration rectsFrom:aPoint.x + CGRectGetMinX(_glyphsFrames[firstIndex])
+                                                 to:aPoint.x + CGRectGetMaxX(_glyphsFrames[firstIndex + range.length - 1])
+                                                top:aPoint.y + CGRectGetMinY(_fragmentRect) + _glyphsOffsets[firstIndex]
+                                               font:[aRun font]]);
     });
 
     CGContextSaveGState(aGraphicsPort);
     [self _clipToMarginAtPoint:aPoint inGraphicsPort:aGraphicsPort];
-    CGContextSetFillColor(aGraphicsPort, [someAttributes objectForKey:aName] || [someAttributes objectForKey:CPForegroundColorAttributeName] || [CPColor blackColor]);
+    CGContextSetFillColor(aGraphicsPort, [aDecoration color] || [someAttributes objectForKey:CPForegroundColorAttributeName] || [CPColor blackColor]);
     _CPSetShadowOfText(aGraphicsPort, [someAttributes objectForKey:CPShadowAttributeName]);
     CGContextFillRects(aGraphicsPort, rects, rects.length);
     CGContextRestoreGState(aGraphicsPort);

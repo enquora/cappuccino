@@ -1319,7 +1319,7 @@ var CPLayoutManagerTestSteps = [];
 {
     [self layOutFourLines];
 
-    return [layoutManager._lineFragments[0] _CSSPropertiesOfLine:"underline" style:aStyle font:font color:nil offset:nil];
+    return [layoutManager._lineFragments[0] _CSSPropertiesOfDecoration:[_CPTextDecoration underlineWithStyle:aStyle] font:font];
 }
 
 /*
@@ -1643,8 +1643,14 @@ var CPLayoutManagerTestSteps = [];
     [self layOutFourLines];
 
     var fragment = layoutManager._lineFragments[0],
-        singleLine = [fragment _CSSPropertiesOfLine:"line-through" style:CPUnderlineStyleSingle | CPUnderlineStylePatternDashDot font:font color:nil offset:nil],
-        doubleLine = [fragment _CSSPropertiesOfLine:"line-through" style:CPUnderlineStyleDouble | CPUnderlineStylePatternDot font:font color:[CPColor redColor] offset:nil];
+        offset = [_CPTextDecoration strikethroughOffsetForFont:font],
+        singleDecoration = [_CPTextDecoration strikethroughWithStyle:CPUnderlineStyleSingle | CPUnderlineStylePatternDashDot offset:offset],
+        doubleDecoration = [_CPTextDecoration strikethroughWithStyle:CPUnderlineStyleDouble | CPUnderlineStylePatternDot offset:offset];
+
+    [doubleDecoration setColor:[CPColor redColor]];
+
+    var singleLine = [fragment _CSSPropertiesOfDecoration:singleDecoration font:font],
+        doubleLine = [fragment _CSSPropertiesOfDecoration:doubleDecoration font:font];
 
     [self assert:@"0px 5px" equals:singleLine.backgroundPosition];
     [self assert:@"0px 4px, 0px 6px" equals:doubleLine.backgroundPosition];
@@ -2852,14 +2858,14 @@ var CPLayoutManagerTestSteps = [];
 
     [self assert:[@"one {5, 8}"] equals:otherPort.texts];
     [self assert:1 equals:otherPort.fills.length];
-    [self assert:0 equals:run.lines.length];
+    [self assert:0 equals:[run decorations].length];
 
     textView._graphicsContext = [CPGraphicsContext graphicsContextWithGraphicsPort:ownPort flipped:YES];
     [self drawInGraphicsContext:textView._graphicsContext with:function() { [textView _drawTextInRect:[textView bounds]]; }];
 
     [self assert:0 equals:ownPort.texts.length];
     [self assert:0 equals:ownPort.fills.length];
-    [self assert:1 equals:run.lines.length];
+    [self assert:1 equals:[run decorations].length];
 }
 
 /*
