@@ -1780,4 +1780,172 @@ var CPTypesetterTestMaximumLineCount = 20;
     }
 }
 
+// MARK: Tab stops
+
+- (CPParagraphStyle)styleWithTabStopOfType:(CPTabStopType)aType location:(float)aLocation
+{
+    var style = [self styleWithAlignment:CPLeftTextAlignment];
+
+    [style setTabStops:[[[CPTextTab alloc] initWithType:aType location:aLocation]]];
+
+    return style;
+}
+
+/*
+    The stop is at 100 points, which is 105 with the line fragment padding. Four letters are 40 points wide.
+*/
+- (void)testTextIsCenteredOnACenterTabStop
+{
+    [self makeLettersTenPointsWide];
+    [self layOutString:@"aa\taaaa" attachments:[] style:[self styleWithTabStopOfType:CPCenterTabStopType location:100.0]];
+
+    [self assert:[[25.0, 60.0], [85.0, 10.0], [115.0, 10.0]]
+          equals:[[self extentOfCharacterAtIndex:2], [self extentOfCharacterAtIndex:3], [self extentOfCharacterAtIndex:6]]];
+}
+
+/*
+    The separator is the one of the user's locale. A number without a separator ends at the stop.
+*/
+- (void)testTheDecimalSeparatorStandsAtADecimalTabStop
+{
+    var separator = (1.5).toLocaleString().charAt(1);
+
+    [self makeLettersTenPointsWide];
+    [self layOutString:@"\t12" + separator + @"5\n\t125"
+           attachments:[]
+                 style:[self styleWithTabStopOfType:CPDecimalTabStopType location:100.0]];
+
+    [self assert:[[85.0, 10.0], [105.0, 10.0]] equals:[[self extentOfCharacterAtIndex:1], [self extentOfCharacterAtIndex:3]]];
+    [self assert:[[75.0, 10.0], [95.0, 10.0]] equals:[[self extentOfCharacterAtIndex:7], [self extentOfCharacterAtIndex:9]]];
+}
+
+/*
+    The first tab goes to the stop at 30 points, and the others to 50 and to 100.
+*/
+- (void)testATabPastTheLastTabStopGoesToTheNextDefaultInterval
+{
+    var style = [self styleWithTabStopOfType:CPLeftTabStopType location:30.0];
+
+    [style setDefaultTabInterval:50.0];
+
+    [self makeLettersTenPointsWide];
+    [self layOutString:@"\ta\ta\ta" attachments:[] style:style];
+
+    [self assert:[[35.0, 10.0], [55.0, 10.0], [105.0, 10.0]]
+          equals:[[self extentOfCharacterAtIndex:1], [self extentOfCharacterAtIndex:3], [self extentOfCharacterAtIndex:5]]];
+}
+
+// MARK: Paragraphs
+
+/*
+    The first line begins at 300 points, and the margin is at 290. The line end of the empty paragraph has no room
+    there. The paragraph after it still begins with the indent of a first line, and not with that of the others.
+*/
+- (void)testAParagraphAfterAnEmptyOneWithoutRoomHasTheIndentOfItsFirstLine
+{
+    var style = [self styleWithFirstLineHeadIndent:300.0 headIndent:20.0 tailIndent:0.0];
+
+    [self layOutString:@"\na" attachments:[] style:style];
+
+    [self assertRange:CPMakeRange(0, 1) ofLineFragmentAtIndex:0];
+    [self assert:305.0 equals:[self originOfLineFragmentAtIndex:1].x];
+}
+
+// MARK: Lines with several fonts
+
+/*
+    Fonts are shared, so these have a name of their own.
+*/
+- (CPFont)fontOfSize:(float)aSize ascender:(float)anAscender descender:(float)aDescender
+{
+    var font = [CPFont fontWithName:@"CPTypesetterTest" size:aSize];
+
+    font._ascender = anAscender;
+    font._descender = aDescender;
+    font._lineHeight = anAscender - aDescender;
+
+    return font;
+}
+
+- (CPArray)heightAndBaselineOfLineAtIndex:(unsigned)anIndex
+{
+    return [CGRectGetHeight([layoutManager lineFragmentRectForGlyphAtIndex:anIndex effectiveRange:nil]),
+            [layoutManager locationForGlyphAtIndex:anIndex].y];
+}
+
+/*
+    The larger text does not fit on the first line. That line is as high as it is without the larger text. The first
+    mode breaks it at the space, and the second one before the first character that does not fit.
+*/
+- (void)testALineThatBreaksBeforeLargerTextKeepsItsHeight
+{
+    var modes = [CPLineBreakByWordWrapping, CPLineBreakByCharWrapping],
+        texts = [[self lettersWithCount:20] + @" ", [self lettersWithCount:29]],
+        expectedRanges = [[@"{0, 21}", @"{21, 10}"], [@"{0, 29}", @"{29, 10}"]],
+        smallFont = [self fontOfSize:10.0 ascender:8.0 descender:-2.0],
+        largeFont = [self fontOfSize:20.0 ascender:16.0 descender:-4.0];
+
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < modes.length; i++)
+    {
+        var length = texts[i].length,
+            message = @"mode " + modes[i];
+
+        [self layOutString:texts[i] lineBreakMode:modes[i]];
+        [textStorage addAttribute:CPFontAttributeName value:smallFont range:CPMakeRange(0, length)];
+
+        var expected = [self heightAndBaselineOfLineAtIndex:0];
+
+        [self layOutString:texts[i] + [self lettersWithCount:10] lineBreakMode:modes[i]];
+        [textStorage addAttribute:CPFontAttributeName value:smallFont range:CPMakeRange(0, length)];
+        [textStorage addAttribute:CPFontAttributeName value:largeFont range:CPMakeRange(length, 10)];
+
+        var secondLine = [self heightAndBaselineOfLineAtIndex:length];
+
+        [self assert:expectedRanges[i] equals:[self rangesOfLineFragments] message:message];
+        [self assert:expected equals:[self heightAndBaselineOfLineAtIndex:0] message:message];
+        [self assertTrue:(secondLine[0] > expected[0]) message:message + @", the second line is higher"];
+        [self assertTrue:(secondLine[1] > expected[1]) message:message + @", the second line has a lower baseline"];
+    }
+}
+
+/*
+    Here each letter is as wide as its font is large. The typesetter measures the text, and the run draws it. Both
+    have to use the same smaller font, and the same distance from the baseline of the line at 8.5 points.
+*/
+- (void)testSuperscriptAndSubscriptAreDrawnAsTheyWereMeasured
+{
+    var font = [self fontOfSize:10.0 ascender:8.0 descender:-2.0],
+        scriptFont = [self fontOfSize:6.5 ascender:5.0 descender:-1.5],
+        expectedExtents = [[5.0, 10.0], [15.0, 6.5], [21.5, 6.5]],
+        expectedFonts = [font, scriptFont, scriptFont],
+        expectedBaselines = [8.5, 5.0, 10.0];
+
+    measuringMethod = class_replaceMethod([CPString class], @selector(_widthWithFont:spacing:), function(aReceiver, aSelector, aFont, aSpacing)
+    {
+        return [aFont size] * aReceiver.length;
+    });
+
+    [self layOutString:@"aaa" lineBreakMode:CPLineBreakByWordWrapping];
+    [textStorage addAttribute:CPFontAttributeName value:font range:CPMakeRange(0, 3)];
+    [textStorage addAttribute:CPSuperscriptAttributeName value:1 range:CPMakeRange(1, 1)];
+    [textStorage addAttribute:CPSuperscriptAttributeName value:-1 range:CPMakeRange(2, 1)];
+
+    var runs = [self runsOfLineAtIndex:0];
+
+    for (var i = 0; i < 3; i++)
+    {
+        var message = @"index " + i,
+            runFont = runs[i].font;
+
+        [self assert:expectedExtents[i] equals:[self extentOfCharacterAtIndex:i] message:message];
+        [self assertTrue:(runFont === expectedFonts[i]) message:message + @", the font"];
+
+        // The upper edge of the letter with its ascender, and the baseline that the run draws on.
+        [self assert:expectedBaselines[i] equals:[layoutManager _characterOffsetAtLocation:i] + [runFont ascender] message:message];
+        [self assert:expectedBaselines[i] equals:[layoutManager locationForGlyphAtIndex:i].y message:message];
+    }
+}
+
 @end

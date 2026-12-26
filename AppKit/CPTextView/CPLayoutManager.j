@@ -2008,9 +2008,16 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
         [[aContainer textView] sizeToFit];
 }
 
-- (void)_appendNewLineFragmentInTextContainer:(CPTextContainer)aTextContainer forGlyphRange:(CPRange)glyphRange
+/* @ignore
+    Adds a line fragment for the characters in glyphRange after the existing ones, and returns it.
+*/
+- (_CPLineFragment)_appendNewLineFragmentInTextContainer:(CPTextContainer)aTextContainer forGlyphRange:(CPRange)glyphRange
 {
-    _lineFragments.push([[_lineFragmentFactory alloc] initWithRange:glyphRange textContainer:aTextContainer textStorage:_textStorage]);
+    var fragment = [[_lineFragmentFactory alloc] initWithRange:glyphRange textContainer:aTextContainer textStorage:_textStorage];
+
+    _lineFragments.push(fragment);
+
+    return fragment;
 }
 
 - (void)setTextContainer:(CPTextContainer)aTextContainer forGlyphRange:(CPRange)glyphRange
@@ -2657,43 +2664,45 @@ var _objectsInRange = function(aList, aRange)
 }
 
 /* @ignore
+    Returns the font in which text with these attributes is drawn, and how far it stands above the baseline of its
+    line. Superscript and subscript have a smaller font. They also have an offset of their own, which a baseline
+    offset in the attributes replaces.
+
+    The typesetter measures the text with this font, and the line fragment draws it with the same one.
+*/
++ (JSObject)_fontAndBaselineOffsetForAttributes:(CPDictionary)someAttributes textStorage:(CPTextStorage)aTextStorage
+{
+    var font = [someAttributes objectForKey:CPFontAttributeName] || [aTextStorage font] || [CPFont systemFontOfSize:12.0],
+        baselineOffset = [someAttributes objectForKey:CPBaselineOffsetAttributeName],
+        superscript = [someAttributes objectForKey:CPSuperscriptAttributeName];
+
+    if (typeof baselineOffset !== "number")
+        baselineOffset = 0.0;
+
+    if (typeof superscript === "number" && superscript !== 0)
+    {
+        var size = [font size];
+
+        font = [CPFont _fontWithName:[font familyName] size:size * 0.65 bold:[font isBold] italic:[font isItalic]];
+
+        if (baselineOffset === 0.0)
+            baselineOffset = superscript > 0 ? size * 0.35 : -size * 0.15;
+    }
+
+    return {font: font, baselineOffset: baselineOffset};
+}
+
+/* @ignore
     Returns a run that shows aString in place of the characters in aRange, which have these attributes.
 */
 - (JSObject)_runWithString:(CPString)aString range:(CPRange)aRange attributes:(CPDictionary)attributes textStorage:(CPTextStorage)textStorage
 {
-    var font = [attributes objectForKey:CPFontAttributeName] || [textStorage font] || [CPFont systemFontOfSize:12.0],
-        baselineOffset = [attributes objectForKey:CPBaselineOffsetAttributeName],
-        superscript = [attributes objectForKey:CPSuperscriptAttributeName];
-
-    if (baselineOffset === nil || baselineOffset === undefined || typeof baselineOffset !== "number")
-        baselineOffset = 0.0;
-
-    if (superscript === nil || superscript === undefined || typeof superscript !== "number")
-        superscript = 0;
-
-    if (superscript !== 0)
-    {
-        var size = [font size],
-            scaledSize = size * 0.65,
-            fontName = [font familyName],
-            isBold = [font isBold],
-            isItalic = [font isItalic];
-
-        font = [CPFont _fontWithName:fontName size:scaledSize bold:isBold italic:isItalic];
-
-        if (baselineOffset === 0.0)
-        {
-            if (superscript > 0)
-                baselineOffset = size * 0.35;
-            else
-                baselineOffset = -size * 0.15;
-        }
-    }
+    var placement = [_CPLineFragment _fontAndBaselineOffsetForAttributes:attributes textStorage:textStorage];
 
     return {
         _range: aRange,
         color: [attributes objectForKey:CPForegroundColorAttributeName],
-        font: font,
+        font: placement.font,
         elem: nil,
         string: aString,
         paragraphStyle: [attributes objectForKey:CPParagraphStyleAttributeName] || [CPParagraphStyle defaultParagraphStyle],
@@ -2701,7 +2710,7 @@ var _objectsInRange = function(aList, aRange)
         lines: [],
         shadow: [attributes objectForKey:CPShadowAttributeName],
         spacing: [_CPLineFragment _spacingForAttributes:attributes],
-        baselineOffset: baselineOffset,
+        baselineOffset: placement.baselineOffset,
         wordSpacing: 0.0
     };
 }
