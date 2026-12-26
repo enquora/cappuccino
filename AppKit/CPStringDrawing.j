@@ -30,6 +30,7 @@
 
 var CPStringSizeWithFontInWidthCache = [],
     CPStringSizeWithFontHeightCache = [],
+    CPStringWidthCache = Object.create(null),   // widths by font, spacing and string, see -_widthWithFont:spacing:
     CPStringSizeMeasuringContext;
 
 CPCanvasStringSizingIsFunctional = NO;
@@ -76,17 +77,36 @@ CPCanvasStringSizingIsFunctional = NO;
     }
 }
 
-- (CGSize)sizeWithFont:(CPFont)aFont inWidth:(float)aWidth
-{
-    return [self _sizeWithFont:aFont inWidth:aWidth spacing:nil];
-}
-
 /* @ignore
-    Returns the size of the string with this kerning and these ligatures.
+    Returns the width of the string on one line in the text system, with this kerning and these ligatures.
+
+    2026-12-25: Problem: the insertion point and the highlight moved away from the letters along a line, and the ends
+    of justified and right-aligned lines did not stand below each other. Cause: the typesetter used
+    -sizeWithFont:inWidth:, which gives whole pixels for the size of a control. The browser draws text with exact
+    widths, so each word added a difference of up to half a pixel.
+
     @param aSpacing the CSS properties, see +[_CPLineFragment _spacingForAttributes:]. If it is \c nil, the string
     is spaced as its font says.
 */
-- (CGSize)_sizeWithFont:(CPFont)aFont inWidth:(float)aWidth spacing:(JSObject)aSpacing
+- (float)_widthWithFont:(CPFont)aFont spacing:(JSObject)aSpacing
+{
+    if (!CPDOMAvailable) return 0.0;
+
+    // The string can contain any character, so it comes last.
+    var key = [[aFont cssString], aSpacing ? Object.values(aSpacing).join("_") : "", self].join("\n"),
+        width = CPStringWidthCache[key];
+
+    if (width === undefined)
+        width = CPStringWidthCache[key] = [CPPlatformString _widthOfString:self withFont:aFont spacing:aSpacing];
+
+    return width;
+}
+
+/*!
+    Returns the size of the string in whole pixels, as the size of a view.
+    @param aWidth the width at which the string wraps. Without it, the string is on one line.
+*/
+- (CGSize)sizeWithFont:(CPFont)aFont inWidth:(float)aWidth
 {
     var size;
 
@@ -100,16 +120,13 @@ CPCanvasStringSizingIsFunctional = NO;
         var cssString = [aFont cssString],
             cacheKey = cssString + '_' + (aWidth ? aWidth : '0');
 
-        if (aSpacing)
-            cacheKey += '_' + Object.values(aSpacing).join('_');
-
         size = sizeCacheForFont[cacheKey];
 
         if (size !== undefined && sizeCacheForFont.hasOwnProperty(cacheKey))
             return CGSizeMakeCopy(size);
 
-        if (!CPCanvasStringSizingIsFunctional || aWidth || aSpacing)
-            size = [CPPlatformString _sizeOfString:self withFont:aFont forWidth:aWidth spacing:aSpacing];
+        if (!CPCanvasStringSizingIsFunctional || aWidth)
+            size = [CPPlatformString sizeOfString:self withFont:aFont forWidth:aWidth];
         else
         {
             if (CPPlatformHasBug(CPTextSizingAlwaysNeedsSetFontBug) || CPStringSizeMeasuringContext.font !== cssString)

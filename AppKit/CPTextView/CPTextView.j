@@ -3455,7 +3455,9 @@ Sets the selection to a range of characters in response to user action.
 
         if (_isHorizontallyResizable)
         {
-            desiredSize.width = CGRectGetMaxX(rect) + 2 * _textContainerInset.width;
+            // The width of text is a fraction, and Apple's NSString documentation raises the size of text to whole
+            // points for a view.
+            desiredSize.width = CEIL(CGRectGetMaxX(rect) + 2 * _textContainerInset.width);
 
             if (desiredSize.width < minSize.width)
                 desiredSize.width = minSize.width;

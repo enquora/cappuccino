@@ -183,20 +183,57 @@ var DOMFixedWidthSpanElement    = nil,
     return position;
 }
 
-+ (CGSize)sizeOfString:(CPString)aString withFont:(CPFont)aFont forWidth:(float)aWidth
-{
-    return [self _sizeOfString:aString withFont:aFont forWidth:aWidth spacing:nil];
-}
-
-/* @ignore
-    Returns the size of a string with this kerning and these ligatures.
-    @param aSpacing the CSS properties, see +[_CPLineFragment _spacingForAttributes:]. If it is \c nil, the string
-    is spaced as its font says.
+/*!
+    Returns the size of a string in whole pixels, as the size of a view.
+    @param aWidth the width at which the string wraps. Without it, the string is on one line.
 */
-+ (CGSize)_sizeOfString:(CPString)aString withFont:(CPFont)aFont forWidth:(float)aWidth spacing:(JSObject)aSpacing
++ (CGSize)sizeOfString:(CPString)aString withFont:(CPFont)aFont forWidth:(float)aWidth
 {
     if (!CPDOMAvailable) return CGSizeMakeZero();
 
+    var span = [self _measuringElementWithString:aString font:aFont width:aWidth];
+
+    return CGSizeMake(span.clientWidth, span.clientHeight);
+}
+
+/* @ignore
+    Returns the exact width of a string on one line, with this kerning and these ligatures.
+    @param aSpacing the CSS properties, see +[_CPLineFragment _spacingForAttributes:]. If it is \c nil, the string
+    is spaced as its font says.
+*/
++ (float)_widthOfString:(CPString)aString withFont:(CPFont)aFont spacing:(JSObject)aSpacing
+{
+    if (!CPDOMAvailable) return 0.0;
+
+    var span = [self _measuringElementWithString:aString font:aFont width:nil];
+
+    if (aSpacing)
+        Object.assign(span.style, aSpacing);
+
+    /*
+        2026-12-25: clientWidth is rounded to a whole pixel, see
+        https://developer.mozilla.org/en-US/docs/Web/API/Element/clientWidth.
+
+        WebKit lays out in units of 1/64 of a pixel (LayoutUnit.h), but in a zoomed page the width that it returns is
+        divided by the zoom. A multiple of 1/64 is an exact binary number, so sums of widths are exact too. Text then
+        fits in a line that is as wide as the text.
+    */
+    var width = ROUND(span.getBoundingClientRect().width * 64.0) / 64.0;
+
+    // The element measures every string, so the next one has to find it without the spacing.
+    if (aSpacing)
+        for (var property in aSpacing)
+            span.style[property] = "";
+
+    return width;
+}
+
+/* @ignore
+    Returns the element that measures text, with this string in it.
+    @param aWidth the width at which the string wraps. Without it, the string is on one line.
+*/
++ (DOMElement)_measuringElementWithString:(CPString)aString font:(CPFont)aFont width:(float)aWidth
+{
     if (!DOMFixedWidthSpanElement)
         [self createDOMElements];
 
@@ -214,22 +251,12 @@ var DOMFixedWidthSpanElement    = nil,
     if (span.style.font !== effectiveFontCSSString)
         span.style.font = effectiveFontCSSString;
 
-    if (aSpacing)
-        Object.assign(span.style, aSpacing);
-
     if (CPFeatureIsCompatible(CPJavaScriptInnerTextFeature))
         span.innerText = aString;
     else if (CPFeatureIsCompatible(CPJavaScriptTextContentFeature))
         span.textContent = aString;
 
-    var size = CGSizeMake(span.clientWidth, span.clientHeight);
-
-    // The element measures every string, so the next one has to find it without the spacing.
-    if (aSpacing)
-        for (var property in aSpacing)
-            span.style[property] = "";
-
-    return size;
+    return span;
 }
 
 + (CPDictionary)metricsOfFont:(CPFont)aFont

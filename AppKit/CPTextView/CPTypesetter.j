@@ -447,18 +447,7 @@ var _CPTypesetterDecimalSeparator = function()
                              attributes:[_textStorage attributesAtIndex:anIndex effectiveRange:nil]
                             textStorage:_textStorage];
 
-    return {run: run, width: [self _widthOfString:CPTypesetterEllipsis font:run.font spacing:run.spacing]};
-}
-
-/* @ignore
-    Returns the width of a string on one line, with the kerning and the ligatures that the line fragment draws.
-*/
-- (float)_widthOfString:(CPString)aString font:(CPFont)aFont spacing:(JSObject)aSpacing
-{
-    if (aSpacing)
-        return [aString _sizeWithFont:aFont inWidth:NULL spacing:aSpacing].width;
-
-    return [aString sizeWithFont:aFont inWidth:NULL].width;
+    return {run: run, width: [CPTypesetterEllipsis _widthWithFont:run.font spacing:run.spacing]};
 }
 
 - (void)layoutGlyphsInLayoutManager:(CPLayoutManager)layoutManager
@@ -681,7 +670,7 @@ var _CPTypesetterDecimalSeparator = function()
         // Text past the end of a clipped line takes no room, so it is not measured. It can be very long.
         var clipsLine = _lineBreakMode === CPLineBreakByClipping,
             truncatesLine = [self _truncatesLine],
-            rangeWidth = clipsLine && _isLineTooLong ? prevRangeWidth : [self _widthOfString:theString.substr(measuringRange.location, measuringRange.length) font:currentFont spacing:currentSpacing] + currentAnchor;
+            rangeWidth = clipsLine && _isLineTooLong ? prevRangeWidth : [theString.substr(measuringRange.location, measuringRange.length) _widthWithFont:currentFont spacing:currentSpacing] + currentAnchor;
 
         switch (currentCharCode)
         {
@@ -789,7 +778,7 @@ var _CPTypesetterDecimalSeparator = function()
                     }
 
                     if (segmentString.length > 0)
-                        nextSegmentWidth = [self _widthOfString:segmentString font:currentFont spacing:currentSpacing];
+                        nextSegmentWidth = [segmentString _widthWithFont:currentFont spacing:currentSpacing];
 
                     var tabLocation = [nextTab location],
                         tabAlignment = [nextTab alignment];
@@ -800,7 +789,7 @@ var _CPTypesetterDecimalSeparator = function()
                         // As in Cocoa, the first decimal separator of the user's locale starts at the stop.
                         // A segment without one ends at the stop, like a right tab.
                         var separatorIndex = segmentString.indexOf(_CPTypesetterDecimalSeparator()),
-                            widthBeforeSeparator = separatorIndex === -1 ? nextSegmentWidth : [self _widthOfString:segmentString.substring(0, separatorIndex) font:currentFont spacing:currentSpacing];
+                            widthBeforeSeparator = separatorIndex === -1 ? nextSegmentWidth : [segmentString.substring(0, separatorIndex) _widthWithFont:currentFont spacing:currentSpacing];
 
                         rangeWidth = (tabLocation - widthBeforeSeparator) - lineOrigin.x;
                     }
@@ -838,10 +827,16 @@ var _CPTypesetterDecimalSeparator = function()
                 wrapRange._height = _lineHeight;
                 wrapRange._base = _lineBase;
                 
+                /*
+                    2026-12-25: Problem: with some fonts, the insertion point and the highlight moved away from the
+                    letters after a word such as "Tax". Cause: each word was measured by itself. A font can have a
+                    kerning for the space, which moves the "T" closer to it, and the browser draws the line with that
+                    kerning. A word is now measured together with the space before it.
+                */
                 if (theString.charCodeAt(glyphIndex + 1) !== 32)
                 {
-                    currentAnchor = rangeWidth;
-                    measuringRange = CPMakeRange(glyphIndex + 1, 0);
+                    currentAnchor = rangeWidth - [@" " _widthWithFont:currentFont spacing:currentSpacing];
+                    measuringRange = CPMakeRange(glyphIndex, 1);
                 }
                 
                 break;

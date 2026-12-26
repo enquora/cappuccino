@@ -41,7 +41,6 @@ var CPTypesetterTestMaximumLineCount = 20;
     CPLayoutManager layoutManager;
     CPTextStorage   textStorage;
     JSObject        measuringMethod;
-    JSObject        spacedMeasuringMethod;
 }
 
 - (void)setUp
@@ -61,23 +60,20 @@ var CPTypesetterTestMaximumLineCount = 20;
 - (void)tearDown
 {
     if (measuringMethod)
-        class_replaceMethod([CPString class], @selector(sizeWithFont:inWidth:), measuringMethod);
-
-    if (spacedMeasuringMethod)
-        class_replaceMethod([CPString class], @selector(_sizeWithFont:inWidth:spacing:), spacedMeasuringMethod);
+        class_replaceMethod([CPString class], @selector(_widthWithFont:spacing:), measuringMethod);
 }
 
 // MARK: Helpers
 
 /*
-    Measures each character as 10 points wide, and a line end as 0, as in a browser. -tearDown puts
-    the method that measures text back.
+    Measures each character as 10 points wide and adds its kerning. A line end has no width, as in a browser.
+    -tearDown puts the method that measures text back.
 */
 - (void)makeLettersTenPointsWide
 {
-    measuringMethod = class_replaceMethod([CPString class], @selector(sizeWithFont:inWidth:), function(aReceiver, aSelector, aFont, aWidth)
+    measuringMethod = class_replaceMethod([CPString class], @selector(_widthWithFont:spacing:), function(aReceiver, aSelector, aFont, aSpacing)
     {
-        return CGSizeMake(10.0 * aReceiver.replace(/\n/g, "").length, 0.0);
+        return (10.0 + (aSpacing && parseFloat(aSpacing.letterSpacing) || 0.0)) * aReceiver.replace(/\n/g, "").length;
     });
 }
 
@@ -723,9 +719,9 @@ var CPTypesetterTestMaximumLineCount = 20;
     var modes = [CPLineBreakByWordWrapping, CPLineBreakByCharWrapping],
         family = @"\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67";
 
-    measuringMethod = class_replaceMethod([CPString class], @selector(sizeWithFont:inWidth:), function(aReceiver, aSelector, aFont, aWidth)
+    measuringMethod = class_replaceMethod([CPString class], @selector(_widthWithFont:spacing:), function(aReceiver, aSelector, aFont, aSpacing)
     {
-        return CGSizeMake(10.0 * aReceiver.replace(/\n/g, "").split(family).join("a").length, 0.0);
+        return 10.0 * aReceiver.replace(/\n/g, "").split(family).join("a").length;
     });
 
     for (var i = 0; i < modes.length; i++)
@@ -1388,6 +1384,36 @@ var CPTypesetterTestMaximumLineCount = 20;
     [self assert:lineWidth - 36.0 equals:[self displayedWidthOfAttachment:attachment]];
 }
 
+// MARK: Widths
+
+/*
+    Here a "T" after a space is 2 points closer to it, as in fonts that have a kerning for the space. The words after
+    it move with it. At the start of a line, there is no space before the "T".
+*/
+- (void)testAWordIsMeasuredWithTheSpaceBeforeIt
+{
+    var modes = [CPLineBreakByWordWrapping, CPLineBreakByCharWrapping, CPLineBreakByClipping, CPLineBreakByTruncatingTail];
+
+    measuringMethod = class_replaceMethod([CPString class], @selector(_widthWithFont:spacing:), function(aReceiver, aSelector, aFont, aSpacing)
+    {
+        return 10.0 * aReceiver.replace(/\n/g, "").length - 2.0 * (aReceiver.split(" T").length - 1);
+    });
+
+    for (var i = 0; i < modes.length; i++)
+    {
+        [self layOutString:@"a Tb  Tc d\nTe" lineBreakMode:modes[i]];
+
+        [self assert:[[15.0, 10.0], [25.0, 8.0], [33.0, 10.0], [43.0, 10.0], [53.0, 10.0], [63.0, 8.0], [71.0, 10.0], [81.0, 10.0], [91.0, 10.0], [5.0, 10.0]]
+              equals:[1, 2, 3, 4, 5, 6, 7, 8, 9, 11].map(function(anIndex) { return [self extentOfCharacterAtIndex:anIndex]; })
+             message:@"mode " + modes[i]];
+    }
+
+    // The line has room for 28 letters and a space.
+    [self layOutString:[self lettersWithCount:28] + @" Tb" lineBreakMode:CPLineBreakByWordWrapping];
+    [self assert:[@"{0, 29}", @"{29, 2}"] equals:[self rangesOfLineFragments]];
+    [self assert:[5.0, 10.0] equals:[self extentOfCharacterAtIndex:29]];
+}
+
 // MARK: Kerning
 
 /*
@@ -1395,15 +1421,8 @@ var CPTypesetterTestMaximumLineCount = 20;
 */
 - (void)layOutString:(CPString)aString kernedLength:(unsigned)aLength style:(CPParagraphStyle)aStyle
 {
-    if (!spacedMeasuringMethod)
-    {
+    if (!measuringMethod)
         [self makeLettersTenPointsWide];
-
-        spacedMeasuringMethod = class_replaceMethod([CPString class], @selector(_sizeWithFont:inWidth:spacing:), function(aReceiver, aSelector, aFont, aWidth, aSpacing)
-        {
-            return CGSizeMake((10.0 + parseFloat(aSpacing.letterSpacing)) * aReceiver.replace(/\n/g, "").length, 0.0);
-        });
-    }
 
     var text = [[CPAttributedString alloc] initWithString:aString attributes:@{CPParagraphStyleAttributeName: aStyle}];
 

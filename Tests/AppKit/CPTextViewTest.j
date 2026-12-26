@@ -45,7 +45,7 @@
     [delegateSpy reset];
 
     if (measuringMethod)
-        class_replaceMethod([CPString class], @selector(sizeWithFont:inWidth:), measuringMethod);
+        class_replaceMethod([CPString class], @selector(_widthWithFont:spacing:), measuringMethod);
 }
 
 - (void)testMakeCPTextViewInstance
@@ -1142,9 +1142,9 @@
 - (void)showFourLinesInWidth:(float)aWidth
 {
     if (!measuringMethod)
-        measuringMethod = class_replaceMethod([CPString class], @selector(sizeWithFont:inWidth:), function(aReceiver, aSelector, aFont, aLineWidth)
+        measuringMethod = class_replaceMethod([CPString class], @selector(_widthWithFont:spacing:), function(aReceiver, aSelector, aFont, aSpacing)
         {
-            return CGSizeMake(10.0 * aReceiver.replace(/\n/g, "").length, 0.0);
+            return 10.0 * aReceiver.replace(/\n/g, "").length;
         });
 
     // Fonts are shared, so this one has a name of its own. The typesetter adds a fifth between the lines.

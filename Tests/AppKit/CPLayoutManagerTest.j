@@ -350,7 +350,7 @@ var CPLayoutManagerTestSteps = [];
 - (void)tearDown
 {
     if (measuringMethod)
-        class_replaceMethod([CPString class], @selector(sizeWithFont:inWidth:), measuringMethod);
+        class_replaceMethod([CPString class], @selector(_widthWithFont:spacing:), measuringMethod);
 }
 
 // MARK: Helpers
@@ -508,9 +508,9 @@ var CPLayoutManagerTestSteps = [];
     [textStorage addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(0, 40)];
     [self assert:CPNotFound equals:[layoutManager truncatedGlyphRangeInLineFragmentForGlyphAtIndex:0].location];
 
-    measuringMethod = class_replaceMethod([CPString class], @selector(sizeWithFont:inWidth:), function(aReceiver, aSelector, aFont, aWidth)
+    measuringMethod = class_replaceMethod([CPString class], @selector(_widthWithFont:spacing:), function(aReceiver, aSelector, aFont, aSpacing)
     {
-        return CGSizeMake(10.0 * aReceiver.length, 0.0);
+        return 10.0 * aReceiver.length;
     });
 
     [layoutManager invalidateLayoutForCharacterRange:CPMakeRange(0, 40) actualCharacterRange:nil];
@@ -744,15 +744,15 @@ var CPLayoutManagerTestSteps = [];
 // MARK: - The glyph at a point
 
 /*
-    Lays out someText in one text container. The letters are 10 points wide, and a line end has no width. The
-    lines begin at 5 points, and are 12 points high.
+    Lays out someText in one text container. The letters are 10 points wide, to which their kerning is added, and a
+    line end has no width. The lines begin at 5 points, and are 12 points high.
 */
 - (void)layOutAttributedString:(CPAttributedString)someText
 {
     if (!measuringMethod)
-        measuringMethod = class_replaceMethod([CPString class], @selector(sizeWithFont:inWidth:), function(aReceiver, aSelector, aFont, aWidth)
+        measuringMethod = class_replaceMethod([CPString class], @selector(_widthWithFont:spacing:), function(aReceiver, aSelector, aFont, aSpacing)
         {
-            return CGSizeMake(10.0 * aReceiver.replace(/\n/g, "").length, 0.0);
+            return (10.0 + (aSpacing && parseFloat(aSpacing.letterSpacing) || 0.0)) * aReceiver.replace(/\n/g, "").length;
         });
 
     textStorage = [[CPTextStorage alloc] initWithAttributedString:someText];
@@ -2639,32 +2639,21 @@ var CPLayoutManagerTestSteps = [];
 */
 - (void)testTextWithItsOwnKerningIsDrawnLetterByLetter
 {
-    var formerMethod = class_replaceMethod([CPString class], @selector(_sizeWithFont:inWidth:spacing:), function(aReceiver, aSelector, aFont, aWidth, aSpacing)
-        {
-            return CGSizeMake((10.0 + (parseFloat(aSpacing.letterSpacing) || 0.0)) * aReceiver.length, 0.0);
-        }),
-        attributes = [@{CPKernAttributeName: 3.0}, @{CPLigatureAttributeName: 0}, @{CPLigatureAttributeName: 2}],
+    var attributes = [@{CPKernAttributeName: 3.0}, @{CPLigatureAttributeName: 0}, @{CPLigatureAttributeName: 2}],
         expectedTexts = [[@"a {5, 8}", @"e\u0301 {18, 8}", @"b {44, 8}"],
                          [@"a {5, 8}", @"e\u0301 {15, 8}", @"b {35, 8}"],
                          [@"ae\u0301b {5, 8}"]];
 
-    try
+    for (var i = 0; i < attributes.length; i++)
     {
-        for (var i = 0; i < attributes.length; i++)
-        {
-            var text = [self attributedStringWithString:@"ae\u0301b" lineSpacing:0.0];
+        var text = [self attributedStringWithString:@"ae\u0301b" lineSpacing:0.0];
 
-            [text addAttributes:attributes[i] range:CPMakeRange(0, 4)];
-            [self layOutAttributedString:text];
+        [text addAttributes:attributes[i] range:CPMakeRange(0, 4)];
+        [self layOutAttributedString:text];
 
-            [self assert:expectedTexts[i]
-                  equals:[self graphicsPortAfterDrawingGlyphRange:CPMakeRange(0, 4) atPoint:CGPointMakeZero()].texts
-                 message:@"attributes " + i];
-        }
-    }
-    finally
-    {
-        class_replaceMethod([CPString class], @selector(_sizeWithFont:inWidth:spacing:), formerMethod);
+        [self assert:expectedTexts[i]
+              equals:[self graphicsPortAfterDrawingGlyphRange:CPMakeRange(0, 4) atPoint:CGPointMakeZero()].texts
+             message:@"attributes " + i];
     }
 }
 
@@ -2933,6 +2922,25 @@ var CPLayoutManagerTestSteps = [];
     [textView sizeToFit];
 
     [self assert:44.0 equals:[textView frameSize].width];
+}
+
+/*
+    With a kerning of 0.25 points, three letters are 30.75 points wide. The size of a view is in whole points.
+*/
+- (void)testTheWidthOfATextViewIsRaisedToAWholePoint
+{
+    var text = [self attributedStringWithString:@"ab\ncde" lineSpacing:0.0];
+
+    [text addAttribute:CPKernAttributeName value:0.25 range:CPMakeRange(0, 6)];
+    [self layOutAttributedString:text];
+
+    var textView = [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 10.0, 10.0) textContainer:firstContainer];
+
+    [textView setMaxSize:CGSizeMake(1e7, 1e7)];
+    [textView setHorizontallyResizable:YES];
+    [textView sizeToFit];
+
+    [self assert:45.0 equals:[textView frameSize].width];
 }
 
 /*
