@@ -136,6 +136,14 @@
     [self settle];
 }
 
+/*
+    Outside of drawing there is no graphics context, see -[CPView unlockFocus]. The tests of other classes rely on it.
+*/
+- (void)tearDown
+{
+    [CPGraphicsContext setCurrentContext:nil];
+}
+
 - (id)outlineView:(CPOutlineView)anOutlineView child:(CPInteger)anIndex ofItem:(id)anItem
 {
     return anItem ? [anItem children][anIndex] : rootItems[anIndex];

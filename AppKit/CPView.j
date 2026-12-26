@@ -3046,6 +3046,9 @@ setBoundsOrigin:
 
             _highDPIRatio = CPViewHighDPIDrawingEnabled ? (devicePixelRatio / backingStoreRatio) : 1;
 
+            // The scale that the canvas has before anything is drawn. It does not apply to shadows.
+            graphicsPort._baseScale = _highDPIRatio;
+
             _DOMContentsElement = graphicsPort.DOMElement;
 
             _DOMContentsElement.style.zIndex = -100;

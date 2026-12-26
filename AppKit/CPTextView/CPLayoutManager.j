@@ -95,6 +95,24 @@ var _CPStrikethroughOffsetForFont = function(aFont)
     return [aFont ascender] / 3.0;
 };
 
+/*
+    Sets the shadow of a text in a graphics port. A transformation does not change a shadow, neither in AppKit nor on a
+    canvas. On a high-resolution screen the canvas has a base scale, which makes everything else larger, so the shadow
+    has to be made larger here.
+*/
+var _CPSetShadowOfText = function(aGraphicsPort, aShadow)
+{
+    var color = [aShadow shadowColor];
+
+    if (!color)
+        return;
+
+    var offset = [aShadow shadowOffset],
+        scale = aGraphicsPort._baseScale || 1.0;
+
+    CGContextSetShadowWithColor(aGraphicsPort, CGSizeMake(offset.width * scale, offset.height * scale), [aShadow shadowBlurRadius] * scale, color);
+};
+
 
 /*
     The delegate of a layout manager is told when the layout changes, and decides which temporary attributes are drawn.
@@ -1138,7 +1156,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     A text view sends this message before \c -drawGlyphsForGlyphRange:atPoint:.
 
     A subclass can override this method to draw something more or something else, but not to change the layout. It
-    draws into the current graphics context, which has the coordinate system of the text view. To change only the
+    draws into the current graphics context, which has the coordinate system of the view that draws. To change only the
     shape or the color of the backgrounds, override \c -fillBackgroundRectArray:count:forCharacterRange:color:.
     @param aRange the range of the glyphs, all of them in one text container
     @param aPoint the origin of the text container in the coordinate system of the view
@@ -1235,13 +1253,23 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 }
 
 /*!
-    Draws glyphs, with their underlines and strikethroughs, and attachments. A text view sends this message after
-    \c -drawBackgroundForGlyphRange:atPoint:.
+    Draws glyphs, with their underlines and strikethroughs, and attachments into the current graphics context. No text
+    view is necessary: any view can draw a text in its \c -drawRect: with a text storage, a layout manager and a text
+    container. A text view sends this message after \c -drawBackgroundForGlyphRange:atPoint:.
 
-    A subclass can override this method to draw something more or something else, but not to change the layout. What
-    it draws into the current graphics context is behind the letters, also after it has sent this message to super.
+    A subclass can override this method to draw something more or something else, but not to change the layout. A text
+    view shows its own letters with elements of the page, not in the graphics context. There, what a subclass draws
+    into the context is behind the letters, also after it has sent this message to super.
+
+    The canvas of a graphics context has limits that the elements do not have. It shows an attachment only if that is
+    an image, and only after the image has loaded. Text whose \c CPLigatureAttributeName is 2, for all ligatures, has
+    the usual ones, and an underline has no gaps where letters reach down through it.
     @param aRange the range of the glyphs, all of them in one text container
     @param aPoint the origin of the text container in the coordinate system of the view
+
+    2026-12-25: Problem: without a text view, this method raised an exception. If another view drew the text of a text
+    view, that view stayed empty. Cause: the letters were always elements of the text view, and the graphics context
+    was not used.
 */
 - (void)drawGlyphsForGlyphRange:(CPRange)aRange atPoint:(CGPoint)aPoint
 {
@@ -1252,30 +1280,40 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     if (!lineFragments.length)
         return;
 
-    var paintedRange = CPMakeRangeCopy(aRange),
-        l = lineFragments.length,
-        lineFragmentIndex,
-        ctx;
-
-    for (lineFragmentIndex = 0; lineFragmentIndex < l; lineFragmentIndex++)
+    if (![self _graphicsPortForTextContainer:lineFragments[0]._textContainer])
     {
-        var currentFragment = lineFragments[lineFragmentIndex];
-        [currentFragment drawInContext:ctx atPoint:aPoint forRange:paintedRange];
+        lineFragments.forEach(function(aFragment) { [aFragment drawElementsAtPoint:aPoint forRange:aRange]; });
+        lineFragments = [self _lineFragmentsInViewWithGlyphRange:aRange];
     }
 
-    [self _lineFragmentsInViewWithGlyphRange:aRange].forEach(function(aFragment)
+    lineFragments.forEach(function(aFragment)
     {
-        [self _drawLinesOfLineFragment:aFragment inGlyphRange:aRange atPoint:aPoint];
+        [self _drawGlyphsOfLineFragment:aFragment inGlyphRange:aRange atPoint:aPoint];
     });
 }
 
 /* @ignore
-    Draws the temporary colors and shadows of the glyphs of a line fragment that are in aRange, and sends the messages
-    that draw their underlines and their strikethrough, one message for each range of glyphs with the same attributes.
+    Returns the graphics port into which the glyphs of a text container are drawn, or \c nil if they are shown with
+    elements. The latter is so if its text view draws itself, with or without a graphics context of its own, and if
+    nothing draws at the moment.
 */
-- (void)_drawLinesOfLineFragment:(_CPLineFragment)aFragment inGlyphRange:(CPRange)aRange atPoint:(CGPoint)aPoint
+- (CGContext)_graphicsPortForTextContainer:(CPTextContainer)aTextContainer
 {
-    var lineRange = aFragment._range,
+    var context = [CPGraphicsContext currentContext],
+        textView = [aTextContainer textView];
+
+    return textView && textView._graphicsContext === context ? nil : [context graphicsPort];
+}
+
+/* @ignore
+    Draws the glyphs of a line fragment that are in aRange. For each range of glyphs with the same attributes, it draws
+    the letters, and then sends the messages that draw the underline and the strikethrough. In a text view the letters
+    are there already, and only get their temporary colors and shadows.
+*/
+- (void)_drawGlyphsOfLineFragment:(_CPLineFragment)aFragment inGlyphRange:(CPRange)aRange atPoint:(CGPoint)aPoint
+{
+    var graphicsPort = [self _graphicsPortForTextContainer:aFragment._textContainer],
+        lineRange = aFragment._range,
         missingRange = aFragment._truncatedRange,
         drawnRange = CPIntersectionRange(CPIntersectionRange(aRange, lineRange), CPMakeRange(0, [_textStorage length])),
         location = drawnRange.location;
@@ -1297,9 +1335,12 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
             underlineStyle = [attributes objectForKey:CPUnderlineStyleAttributeName],
             strikethroughStyle = [attributes objectForKey:CPStrikethroughStyleAttributeName];
 
-        [aFragment _addColor:[attributes objectForKey:CPForegroundColorAttributeName]
-                      shadow:[attributes objectForKey:CPShadowAttributeName]
-                toGlyphRange:glyphRange];
+        if (graphicsPort)
+            [aFragment _drawGlyphsInRange:glyphRange withAttributes:attributes atPoint:aPoint inGraphicsPort:graphicsPort];
+        else
+            [aFragment _addColor:[attributes objectForKey:CPForegroundColorAttributeName]
+                          shadow:[attributes objectForKey:CPShadowAttributeName]
+                    toGlyphRange:glyphRange];
 
         if (underlineStyle)
             [self underlineGlyphRange:glyphRange
@@ -1358,8 +1399,8 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 
     \c -underlineGlyphRange:underlineType:lineFragmentRect:lineFragmentGlyphRange:containerOrigin: sends this message.
     You rarely send it yourself. A subclass can override it to draw another line into the current graphics context,
-    which has the coordinate system of the text view. What it draws there is behind the letters. The baseline is at
-    the location of the first glyph, see \c -locationForGlyphAtIndex:.
+    which has the coordinate system of the view that draws. In a text view, what it draws there is behind the letters.
+    The baseline is at the location of the first glyph, see \c -locationForGlyphAtIndex:.
     @param glyphRange the range of the glyphs, all of them on one line
     @param underlineVal the style, without \c CPUnderlineStyleByWord. For a style that is not one of the text system,
     this method draws nothing.
@@ -1370,8 +1411,8 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 */
 - (void)drawUnderlineForGlyphRange:(CPRange)glyphRange underlineType:(CPUnderlineStyle)underlineVal baselineOffset:(float)baselineOffset lineFragmentRect:(CGRect)lineRect lineFragmentGlyphRange:(CPRange)lineGlyphRange containerOrigin:(CGPoint)containerOrigin
 {
-    // The browser places the line below the letters.
-    [self _addLine:"underline" style:underlineVal colorAttribute:CPUnderlineColorAttributeName offset:nil toGlyphRange:glyphRange];
+    // Without an offset, the line is at the usual place below the letters.
+    [self _drawLine:"underline" style:underlineVal colorAttribute:CPUnderlineColorAttributeName offset:nil inGlyphRange:glyphRange atPoint:containerOrigin];
 }
 
 /*!
@@ -1413,7 +1454,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 */
 - (void)drawStrikethroughForGlyphRange:(CPRange)glyphRange strikethroughType:(CPUnderlineStyle)strikethroughVal baselineOffset:(float)baselineOffset lineFragmentRect:(CGRect)lineRect lineFragmentGlyphRange:(CPRange)lineGlyphRange containerOrigin:(CGPoint)containerOrigin
 {
-    [self _addLine:"line-through" style:strikethroughVal colorAttribute:CPStrikethroughColorAttributeName offset:baselineOffset toGlyphRange:glyphRange];
+    [self _drawLine:"line-through" style:strikethroughVal colorAttribute:CPStrikethroughColorAttributeName offset:baselineOffset inGlyphRange:glyphRange atPoint:containerOrigin];
 }
 
 /* @ignore
@@ -1483,10 +1524,10 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 }
 
 /* @ignore
-    Adds an underline or a strikethrough to the glyphs in aRange, which are on one line. It has the color that the
-    first glyph has for this line.
+    Draws an underline or a strikethrough of the glyphs in aRange, which are on one line. It has the color that the
+    first glyph has for this line. In a text view, the line becomes a part of the elements that show the glyphs.
 */
-- (void)_addLine:(CPString)aLine style:(CPUnderlineStyle)aStyle colorAttribute:(CPString)aName offset:(float)anOffset toGlyphRange:(CPRange)aRange
+- (void)_drawLine:(CPString)aLine style:(CPUnderlineStyle)aStyle colorAttribute:(CPString)aName offset:(float)anOffset inGlyphRange:(CPRange)aRange atPoint:(CGPoint)aPoint
 {
     // A pattern alone is not a line, nor is a style of a subclass.
     if (!(aStyle & _CPUnderlineLineMask))
@@ -1494,12 +1535,23 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 
     var lineFragment = _objectWithLocationInRange(_lineFragments, aRange.location);
 
-    if (lineFragment)
-        [lineFragment _addLine:aLine
-                         style:aStyle
-                         color:[[self _drawingAttributesAtIndex:aRange.location effectiveRange:nil] objectForKey:aName]
-                        offset:anOffset
-                  toGlyphRange:aRange];
+    if (!lineFragment)
+        return;
+
+    var attributes = [self _drawingAttributesAtIndex:aRange.location effectiveRange:nil],
+        graphicsPort = [self _graphicsPortForTextContainer:lineFragment._textContainer];
+
+    if (graphicsPort)
+        [lineFragment _drawLine:aLine
+                          style:aStyle
+                 colorAttribute:aName
+                         offset:anOffset
+                   inGlyphRange:aRange
+                 withAttributes:attributes
+                        atPoint:aPoint
+                 inGraphicsPort:graphicsPort];
+    else
+        [lineFragment _addLine:aLine style:aStyle color:[attributes objectForKey:aName] offset:anOffset toGlyphRange:aRange];
 }
 
 /* @ignore
@@ -1533,7 +1585,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 
 /* @ignore
     Returns the line fragments with glyphs in aRange that are in view. Only these have elements, see
-    \c -[_CPLineFragment drawInContext:atPoint:forRange:]. When a text view is scrolled, it is drawn again.
+    \c -[_CPLineFragment drawElementsAtPoint:forRange:]. When a text view is scrolled, it is drawn again.
 */
 - (CPArray)_lineFragmentsInViewWithGlyphRange:(CPRange)aRange
 {
@@ -2837,6 +2889,30 @@ var _objectsInRange = function(aList, aRange)
 }
 
 /* @ignore
+    Returns the measures of a line below or through text with this font: whether it is double, its thickness, its top as
+    the distance from the top of the letters, and the lengths of its dashes and gaps, as multiples of the thickness. A
+    solid line has no such lengths. The second line of a double one is twice the thickness further down.
+    @param aLine the CSS name of the line: "underline" or "line-through"
+    @param anOffset the distance from the baseline up to the middle of a strikethrough. If it is \c nil, the line is
+    at the usual place.
+*/
+- (JSObject)_geometryOfLine:(CPString)aLine style:(CPUnderlineStyle)aStyle font:(CPFont)aFont offset:(float)anOffset
+{
+    var isDouble = (aStyle & CPUnderlineStyleDouble) === CPUnderlineStyleDouble,
+        thickness = MAX(1.0, ROUND([aFont size] / 16.0)) * (aStyle & CPUnderlineStyleThick ? 2.0 : 1.0),
+        height = isDouble ? 3.0 * thickness : thickness,
+        offset = anOffset === nil ? _CPStrikethroughOffsetForFont(aFont) : anOffset;
+
+    // An underline begins just below the baseline. The offset of a strikethrough is that of its middle.
+    return {
+        isDouble: isDouble,
+        thickness: thickness,
+        top: aLine === "underline" ? ROUND([aFont ascender]) + CEIL(thickness / 2.0) : ROUND([aFont ascender] - offset - height / 2.0),
+        patternLengths: _CPUnderlinePatternLengths[aStyle & _CPUnderlinePatternMask]
+    };
+}
+
+/* @ignore
     Returns the CSS properties that draw a line below or through text with this font.
 
     The browser draws the lines that CSS has a style for, and leaves a gap where a letter reaches down through an
@@ -2849,24 +2925,23 @@ var _objectsInRange = function(aList, aRange)
 */
 - (JSObject)_CSSPropertiesOfLine:(CPString)aLine style:(CPUnderlineStyle)aStyle font:(CPFont)aFont color:(CPColor)aColor offset:(float)anOffset
 {
-    var isThick = !!(aStyle & CPUnderlineStyleThick),
-        isDouble = (aStyle & CPUnderlineStyleDouble) === CPUnderlineStyleDouble,
+    var geometry = [self _geometryOfLine:aLine style:aStyle font:aFont offset:anOffset],
+        isDouble = geometry.isDouble,
+        thickness = geometry.thickness,
+        top = geometry.top,
         pattern = aStyle & _CPUnderlinePatternMask,
         lineStyle = isDouble ? (pattern ? nil : "double") : _CPUnderlineCSSStyles[pattern],
-        thickness = MAX(1.0, ROUND([aFont size] / 16.0)) * (isThick ? 2.0 : 1.0),
-        color = aColor ? [aColor cssString] : "currentColor",
-        usualOffset = _CPStrikethroughOffsetForFont(aFont),
-        offset = anOffset === nil ? usualOffset : anOffset;
+        color = aColor ? [aColor cssString] : "currentColor";
 
-    if (lineStyle && offset === usualOffset)
+    if (lineStyle && (anOffset === nil || anOffset === _CPStrikethroughOffsetForFont(aFont)))
         return {
             textDecorationLine: aLine,
             textDecorationStyle: lineStyle,
-            textDecorationThickness: isThick ? thickness + "px" : "auto",
+            textDecorationThickness: aStyle & CPUnderlineStyleThick ? thickness + "px" : "auto",
             textDecorationColor: color
         };
 
-    var lengths = _CPUnderlinePatternLengths[pattern] || [1.0],
+    var lengths = geometry.patternLengths || [1.0],
         stops = [],
         x = 0.0;
 
@@ -2879,10 +2954,7 @@ var _objectsInRange = function(aList, aRange)
         x = end;
     }
 
-    // An underline begins just below the baseline. The offset of a strikethrough is that of its middle.
-    var image = "repeating-linear-gradient(90deg, " + stops.join(", ") + ")",
-        height = isDouble ? 3.0 * thickness : thickness,
-        top = aLine === "underline" ? ROUND([aFont ascender]) + CEIL(thickness / 2.0) : ROUND([aFont ascender] - offset - height / 2.0);
+    var image = "repeating-linear-gradient(90deg, " + stops.join(", ") + ")";
 
     // The padding makes room for a line that is lower than the letters. It does not change the height of the text.
     return {
@@ -3063,11 +3135,169 @@ var _objectsInRange = function(aList, aRange)
         aRun.elem.style.textShadow = [aRun.shadow cssString];
 }
 
-- (void)drawInContext:(CGContext)context atPoint:(CGPoint)aPoint forRange:(CPRange)aRange
+/* @ignore
+    Cuts off at the margin what is drawn into a graphics port, if this line is clipped there. At the other sides, parts
+    of a letter can stand outside of the line.
+    @param aPoint the origin of the text container in the graphics port
+*/
+- (void)_clipToMarginAtPoint:(CGPoint)aPoint inGraphicsPort:(CGContext)aGraphicsPort
+{
+    if (!_isClipped)
+        return;
+
+    var left = aPoint.x + CGRectGetMinX(_usedRect),
+        margin = aPoint.x + CGRectGetMaxX(_usedRect) - [_textContainer lineFragmentPadding],
+        height = CGRectGetHeight(_fragmentRect),
+        top = aPoint.y + CGRectGetMinY(_fragmentRect);
+
+    CGContextClipToRect(aGraphicsPort, CGRectMake(left - height, top - height, margin - left + height, 3.0 * height));
+}
+
+/* @ignore
+    Draws the glyphs in aRange into a graphics port. All of them have the same attributes. An attachment is drawn if it
+    has an image that has loaded. A canvas cannot show any other view.
+    @param aPoint the origin of the text container in the graphics port
+*/
+- (void)_drawGlyphsInRange:(CPRange)aRange withAttributes:(CPDictionary)someAttributes atPoint:(CGPoint)aPoint inGraphicsPort:(CGContext)aGraphicsPort
+{
+    var top = aPoint.y + CGRectGetMinY(_fragmentRect),
+        attachment = [someAttributes objectForKey:CPAttachmentAttributeName],
+        image = [attachment isKindOfClass:[CPTextAttachment class]] ? [attachment image] : nil;
+
+    CGContextSaveGState(aGraphicsPort);
+    [self _clipToMarginAtPoint:aPoint inGraphicsPort:aGraphicsPort];
+    CGContextSetFillColor(aGraphicsPort, [someAttributes objectForKey:CPForegroundColorAttributeName] || [CPColor blackColor]);
+
+    // In a text view, an attachment has no shadow either.
+    if (!attachment)
+        _CPSetShadowOfText(aGraphicsPort, [someAttributes objectForKey:CPShadowAttributeName]);
+
+    _objectsInRange(_runs, aRange).forEach(function(aRun)
+    {
+        var firstIndex = aRun._range.location - _range.location,
+            stringRange = [self _rangeInStringOfRun:aRun forGlyphRange:aRange];
+
+        if (stringRange)
+        {
+            var baseline = top + _location.y - aRun.baselineOffset;
+
+            aGraphicsPort.font = [aRun.font cssString];
+            aGraphicsPort.textAlign = "left";
+            aGraphicsPort.textBaseline = "alphabetic";
+
+            [self _partsOfRun:aRun drawnSeparatelyInRange:stringRange].forEach(function(aPart)
+            {
+                aGraphicsPort.fillText(aRun.string.substr(aPart.location, aPart.length),
+                                       aPoint.x + CGRectGetMinX(_glyphsFrames[firstIndex + aPart.location]),
+                                       baseline);
+            });
+        }
+        else if (aRun.view && CPLocationInRange(aRun._range.location, aRange) && [image loadStatus] === CPImageLoadStatusCompleted)
+        {
+            var size = [aRun.view frameSize];
+
+            CGContextDrawImage(aGraphicsPort, CGRectMake(aPoint.x + CGRectGetMinX(_glyphsFrames[firstIndex]), top + _glyphsOffsets[firstIndex], size.width, size.height), image);
+        }
+    });
+
+    CGContextRestoreGState(aGraphicsPort);
+}
+
+/* @ignore
+    Returns the parts of the string of a run that are drawn one by one into a graphics port, each at the place of its
+    first glyph. A canvas draws a text with the kerning and the usual ligatures of its font. Not every browser can
+    change that, or make the spaces wider. So with a kerning of its own or without ligatures, each character is a part,
+    and in a justified line each word is.
+*/
+- (CPArray)_partsOfRun:(JSObject)aRun drawnSeparatelyInRange:(CPRange)aRange
+{
+    var spacing = aRun.spacing,
+        parts = [];
+
+    if (spacing && (spacing.letterSpacing !== "normal" || spacing.fontVariantLigatures === _CPLigatureCSSValues[0]))
+    {
+        for (var location = aRange.location; location < CPMaxRange(aRange); location = CPMaxRange(parts[parts.length - 1]))
+            parts.push(CPIntersectionRange([aRun.string rangeOfComposedCharacterSequenceAtIndex:location], aRange));
+
+        return parts;
+    }
+
+    if (aRun.wordSpacing)
+    {
+        var words = /\S+/g,
+            text = aRun.string.substr(aRange.location, aRange.length),
+            word;
+
+        while ((word = words.exec(text)))
+            parts.push(CPMakeRange(aRange.location + word.index, word[0].length));
+
+        return parts;
+    }
+
+    return [aRange];
+}
+
+/* @ignore
+    Draws an underline or a strikethrough of the glyphs in aRange into a graphics port, as far as they are text. All of
+    the glyphs have the same attributes.
+    @param aLine the CSS name of the line: "underline" or "line-through"
+    @param aName the name of the attribute with the color of the line. Without it, the line has the color of the text.
+    @param anOffset the distance from the baseline up to a strikethrough, or \c nil for an underline
+    @param aPoint the origin of the text container in the graphics port
+*/
+- (void)_drawLine:(CPString)aLine style:(CPUnderlineStyle)aStyle colorAttribute:(CPString)aName offset:(float)anOffset inGlyphRange:(CPRange)aRange withAttributes:(CPDictionary)someAttributes atPoint:(CGPoint)aPoint inGraphicsPort:(CGContext)aGraphicsPort
+{
+    var rects = [];
+
+    _objectsInRange(_runs, aRange).forEach(function(aRun)
+    {
+        if (![self _rangeInStringOfRun:aRun forGlyphRange:aRange])
+            return;
+
+        var range = CPIntersectionRange(aRun._range, aRange),
+            firstIndex = range.location - _range.location,
+            geometry = [self _geometryOfLine:aLine style:aStyle font:aRun.font offset:anOffset],
+            thickness = geometry.thickness,
+            // A solid line is one dash without an end.
+            lengths = geometry.patternLengths || [Infinity],
+            x = aPoint.x + CGRectGetMinX(_glyphsFrames[firstIndex]),
+            end = aPoint.x + CGRectGetMaxX(_glyphsFrames[firstIndex + range.length - 1]),
+            // Between two points, a line would be blurred.
+            y = ROUND(aPoint.y + CGRectGetMinY(_fragmentRect) + _glyphsOffsets[firstIndex] + geometry.top);
+
+        // Dashes and gaps take turns.
+        for (var i = 0; x < end; x += lengths[i] * thickness, i = (i + 1) % lengths.length)
+        {
+            if (i % 2)
+                continue;
+
+            var width = MIN(lengths[i] * thickness, end - x);
+
+            rects.push(CGRectMake(x, y, width, thickness));
+
+            if (geometry.isDouble)
+                rects.push(CGRectMake(x, y + 2.0 * thickness, width, thickness));
+        }
+    });
+
+    CGContextSaveGState(aGraphicsPort);
+    [self _clipToMarginAtPoint:aPoint inGraphicsPort:aGraphicsPort];
+    CGContextSetFillColor(aGraphicsPort, [someAttributes objectForKey:aName] || [someAttributes objectForKey:CPForegroundColorAttributeName] || [CPColor blackColor]);
+    _CPSetShadowOfText(aGraphicsPort, [someAttributes objectForKey:CPShadowAttributeName]);
+    CGContextFillRects(aGraphicsPort, rects, rects.length);
+    CGContextRestoreGState(aGraphicsPort);
+}
+
+/* @ignore
+    Shows the glyphs in aRange in the text view, each run with an element of its own. An element is made when its line
+    comes into view, and stays until the text is laid out again.
+*/
+- (void)drawElementsAtPoint:(CGPoint)aPoint forRange:(CPRange)aRange
 {
     var runs = _objectsInRange(_runs, aRange),
         c = runs.length,
         orig = CGPointMake(_fragmentRect.origin.x, _fragmentRect.origin.y),
+        textView = _textContainer._textView,
         appearance = [CPAppearance currentDrawingAppearance],
         theme = _CPThemeCurrentDrawing();
 
@@ -3078,7 +3308,7 @@ var _objectsInRange = function(aList, aRange)
     {
         var run = runs[i];
 
-        if (!run.elem && CPRectIntersectsRect([_textContainer._textView exposedRect], _fragmentRect))
+        if (!run.elem && textView && CPRectIntersectsRect([textView exposedRect], _fragmentRect))
         {
             run.elem = [self createDOMElementWithText:run.string andFont:run.font andColor:run.color];
 
@@ -3132,7 +3362,8 @@ var _objectsInRange = function(aList, aRange)
         orig.x = _glyphsFrames[loc].origin.x + aPoint.x;
         orig.y = _glyphsFrames[loc].origin.y + aPoint.y + _glyphsOffsets[loc];
 
-        if(run.elem || run.view)
+        // Without a text view there is nothing that could show an attachment.
+        if (run.elem || (run.view && textView))
         {
             if (run.elem)
             {
@@ -3154,10 +3385,10 @@ var _objectsInRange = function(aList, aRange)
             if (!run.DOMactive)
             {
                 if (run.view)
-                    [_textContainer._textView addSubview:run.view];
+                    [textView addSubview:run.view];
 
                 if (run.elem)
-                    _textContainer._textView._DOMElement.appendChild(run.elem);
+                    textView._DOMElement.appendChild(run.elem);
             }
 
             run.DOMactive = YES;

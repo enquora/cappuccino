@@ -803,6 +803,12 @@
                                     <action selector="toggleMarksShown:" target="-1" id="hM7-kS-a3v"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Show Preview" id="pV4-wT-i2n">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="showPreview:" target="-1" id="pV4-wT-a8c"/>
+                                </connections>
+                            </menuItem>
                         </items>
                     </menu>
                 </menuItem>

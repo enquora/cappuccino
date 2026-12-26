@@ -122,6 +122,14 @@ var DrawingPassRecord = nil;
 }
 
 /*
+    Outside of drawing there is no graphics context, see -[CPView unlockFocus]. The tests of other classes rely on it.
+*/
+- (void)tearDown
+{
+    [CPGraphicsContext setCurrentContext:nil];
+}
+
+/*
     Replaces the table view with one of aClass: 200 points square, with two columns and three
     rows, laid out.
 */

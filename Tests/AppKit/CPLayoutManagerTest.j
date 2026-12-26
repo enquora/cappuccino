@@ -15,7 +15,7 @@ var CPLayoutManagerTestDrawnLines = [];
 */
 @implementation _CPLayoutManagerTestLineFragment : _CPLineFragment
 
-- (void)drawInContext:(CGContext)context atPoint:(CGPoint)aPoint forRange:(CPRange)aRange
+- (void)drawElementsAtPoint:(CGPoint)aPoint forRange:(CPRange)aRange
 {
     CPLayoutManagerTestDrawnLines.push(CGRectGetMinY(_fragmentRect));
 }
@@ -2470,6 +2470,405 @@ var CPLayoutManagerTestSteps = [];
     }];
 
     [self assert:[@"o " + red, @"n " + red, @"e " + red] equals:[self recoloredPartsOfTextView:textView]];
+}
+
+// MARK: - Drawing in a graphics context
+
+/*
+    Returns a graphics port that notes what is drawn into it: the texts with the point where their baseline begins,
+    the font, the color and the shadow of each text, the rectangles that are filled, the images, and the rectangles
+    that the drawing is clipped to. Without a browser there is no canvas, so it is a plain object.
+*/
+- (JSObject)graphicsPortThatNotesItsDrawing
+{
+    var graphicsPort = {path: NULL, gState: CGGStateCreate(), gStateStack: [], texts: [], textStyles: [], fills: [], images: [], clips: []};
+
+    graphicsPort.fillText = function(aText, x, y)
+    {
+        var state = graphicsPort.gState,
+            color = state.shadowColor;
+
+        graphicsPort.texts.push(aText + @" " + CPStringFromPoint(CGPointMake(x, y)));
+        graphicsPort.textStyles.push({
+            font: graphicsPort.font,
+            baseline: graphicsPort.textBaseline,
+            color: state.fillStyle,
+            shadow: color ? [[color cssString], state.shadowOffset.width, state.shadowOffset.height, state.shadowBlur] : nil
+        });
+    };
+
+    return graphicsPort;
+}
+
+/*
+    Draws with a function in a graphics context, as a view does in -drawRect:. The functions that need a canvas are
+    replaced as long as it draws.
+*/
+- (void)drawInGraphicsContext:(CPGraphicsContext)aContext with:(Function)aFunction
+{
+    var names = ["CGContextFillRects", "CGContextClipToRect", "CGContextDrawImage"],
+        formerFunctions = names.map(function(aName) { return global[aName]; });
+
+    global.CGContextFillRects = function(aPort, rects, count)
+    {
+        for (var i = 0; i < count; i++)
+            aPort.fills.push({rect: CPStringFromRect(rects[i]), color: aPort.gState.fillStyle});
+    };
+
+    global.CGContextClipToRect = function(aPort, aRect)
+    {
+        aPort.clips.push(aRect);
+    };
+
+    global.CGContextDrawImage = function(aPort, aRect, anImage)
+    {
+        aPort.images.push({rect: CPStringFromRect(aRect), image: anImage});
+    };
+
+    [CPGraphicsContext setCurrentContext:aContext];
+
+    try
+    {
+        aFunction();
+    }
+    finally
+    {
+        [CPGraphicsContext setCurrentContext:nil];
+        names.forEach(function(aName, anIndex) { global[aName] = formerFunctions[anIndex]; });
+    }
+}
+
+/*
+    Draws glyphs into a new graphics port, which is not that of a text view, and returns the port.
+*/
+- (JSObject)graphicsPortAfterDrawingGlyphRange:(CPRange)aRange atPoint:(CGPoint)aPoint
+{
+    var graphicsPort = [self graphicsPortThatNotesItsDrawing];
+
+    [self drawInGraphicsContext:[CPGraphicsContext graphicsContextWithGraphicsPort:graphicsPort flipped:YES] with:function()
+    {
+        [layoutManager drawGlyphsForGlyphRange:aRange atPoint:aPoint];
+    }];
+
+    return graphicsPort;
+}
+
+/*
+    The first letter begins at 5 points. The baseline is 8 points down in each line, which is 12 points high. Afterwards
+    the graphics port is in its former state again.
+*/
+- (void)testTextIsDrawnWithoutATextView
+{
+    [self layOutAttributedString:[self attributedStringWithString:@"abc\nde" lineSpacing:0.0]];
+
+    var graphicsPort = [self graphicsPortAfterDrawingGlyphRange:CPMakeRange(0, 6) atPoint:CGPointMake(2.0, 3.0)],
+        style = graphicsPort.textStyles[0];
+
+    [self assert:[@"abc\n {7, 11}", @"de {7, 23}"] equals:graphicsPort.texts];
+    [self assert:[[font cssString], @"alphabetic", [[CPColor blackColor] cssString]] equals:[style.font, style.baseline, style.color]];
+    [self assertNull:style.shadow];
+
+    [self assert:0 equals:graphicsPort.clips.length];
+    [self assert:0 equals:graphicsPort.gStateStack.length];
+    [self assert:CGGStateCreate().fillStyle equals:graphicsPort.gState.fillStyle];
+}
+
+- (void)testOnlyTheRequestedGlyphsAreDrawn
+{
+    [self layOutAttributedString:[self attributedStringWithString:@"abc\nde" lineSpacing:0.0]];
+
+    [self assert:[@"bc\n {15, 8}", @"d {5, 20}"]
+          equals:[self graphicsPortAfterDrawingGlyphRange:CPMakeRange(1, 4) atPoint:CGPointMakeZero()].texts];
+}
+
+- (void)testTextIsDrawnWithItsTemporaryColor
+{
+    var black = [[CPColor blackColor] cssString],
+        red = [[CPColor redColor] cssString];
+
+    [self layOutThreeWordsWithATemporaryColor];
+
+    var graphicsPort = [self graphicsPortAfterDrawingGlyphRange:CPMakeRange(0, 11) atPoint:CGPointMakeZero()];
+
+    [self assert:[@"one  {5, 8}", @"two {45, 8}", @" six {75, 8}"] equals:graphicsPort.texts];
+    [self assert:[black, red, black] equals:graphicsPort.textStyles.map(function(aStyle) { return aStyle.color; })];
+}
+
+/*
+    The raised letter makes the line higher, so the baseline of the others is 11 points down.
+*/
+- (void)testARaisedLetterIsDrawnHigher
+{
+    var text = [self attributedStringWithString:@"abc" lineSpacing:0.0];
+
+    [text addAttribute:CPBaselineOffsetAttributeName value:3.0 range:CPMakeRange(1, 1)];
+    [self layOutAttributedString:text];
+
+    [self assert:[@"a {5, 11}", @"b {15, 8}", @"c {25, 11}"]
+          equals:[self graphicsPortAfterDrawingGlyphRange:CPMakeRange(0, 3) atPoint:CGPointMakeZero()].texts];
+}
+
+- (void)testTheTextAfterATabIsDrawnAtTheTabStop
+{
+    [self layOutAttributedString:[self attributedStringWithString:@"a\tb" lineSpacing:0.0]];
+
+    [self assert:[@"a {5, 8}", @"b " + CPStringFromPoint([layoutManager locationForGlyphAtIndex:2])]
+          equals:[self graphicsPortAfterDrawingGlyphRange:CPMakeRange(0, 3) atPoint:CGPointMakeZero()].texts];
+}
+
+/*
+    There is room for 290 points. The first line has two words and a space inside, which take 210. The space gets the
+    other 80 points.
+*/
+- (void)testTheWordsOfAJustifiedLineAreDrawnAtTheirPlaces
+{
+    var text = [self attributedStringWithString:@"aaaaaaaaaa bbbbbbbbbb cccccccccc" lineSpacing:0.0],
+        style = [[CPParagraphStyle defaultParagraphStyle] mutableCopy];
+
+    [style setAlignment:CPJustifiedTextAlignment];
+    [text addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(0, 32)];
+    [self layOutAttributedString:text];
+
+    [self assert:[@"aaaaaaaaaa {5, 8}", @"bbbbbbbbbb {195, 8}", @"cccccccccc {5, 20}"]
+          equals:[self graphicsPortAfterDrawingGlyphRange:CPMakeRange(0, 32) atPoint:CGPointMakeZero()].texts];
+}
+
+/*
+    With a kerning, or without ligatures, each letter is drawn at its own place. A letter stays together with its
+    accent. The letters are 10 points wide, and the accent counts as one here. The kerning adds 3 points to each.
+*/
+- (void)testTextWithItsOwnKerningIsDrawnLetterByLetter
+{
+    var formerMethod = class_replaceMethod([CPString class], @selector(_sizeWithFont:inWidth:spacing:), function(aReceiver, aSelector, aFont, aWidth, aSpacing)
+        {
+            return CGSizeMake((10.0 + (parseFloat(aSpacing.letterSpacing) || 0.0)) * aReceiver.length, 0.0);
+        }),
+        attributes = [@{CPKernAttributeName: 3.0}, @{CPLigatureAttributeName: 0}, @{CPLigatureAttributeName: 2}],
+        expectedTexts = [[@"a {5, 8}", @"e\u0301 {18, 8}", @"b {44, 8}"],
+                         [@"a {5, 8}", @"e\u0301 {15, 8}", @"b {35, 8}"],
+                         [@"ae\u0301b {5, 8}"]];
+
+    try
+    {
+        for (var i = 0; i < attributes.length; i++)
+        {
+            var text = [self attributedStringWithString:@"ae\u0301b" lineSpacing:0.0];
+
+            [text addAttributes:attributes[i] range:CPMakeRange(0, 4)];
+            [self layOutAttributedString:text];
+
+            [self assert:expectedTexts[i]
+                  equals:[self graphicsPortAfterDrawingGlyphRange:CPMakeRange(0, 4) atPoint:CGPointMakeZero()].texts
+                 message:@"attributes " + i];
+        }
+    }
+    finally
+    {
+        class_replaceMethod([CPString class], @selector(_sizeWithFont:inWidth:spacing:), formerMethod);
+    }
+}
+
+/*
+    The scale of a canvas does not change a shadow. On a screen with two pixels for a point, the shadow would be half
+    as large as the text needs it.
+*/
+- (void)testTextIsDrawnWithItsShadowAtTheScaleOfTheScreen
+{
+    var text = [self attributedStringWithString:@"abc" lineSpacing:0.0],
+        red = [CPColor redColor],
+        scales = [undefined, 1.0, 2.0],
+        expectedSizes = [[1.0, 2.5, 3.0], [1.0, 2.5, 3.0], [2.0, 5.0, 6.0]];
+
+    [text addAttribute:CPShadowAttributeName
+                 value:[CPShadow shadowWithOffset:CGSizeMake(1.0, 2.5) blurRadius:3.0 color:red]
+                 range:CPMakeRange(0, 3)];
+    [self layOutAttributedString:text];
+
+    for (var i = 0; i < scales.length; i++)
+    {
+        var graphicsPort = [self graphicsPortThatNotesItsDrawing];
+
+        graphicsPort._baseScale = scales[i];
+
+        [self drawInGraphicsContext:[CPGraphicsContext graphicsContextWithGraphicsPort:graphicsPort flipped:YES] with:function()
+        {
+            [layoutManager drawGlyphsForGlyphRange:CPMakeRange(0, 3) atPoint:CGPointMakeZero()];
+        }];
+
+        [self assert:[[red cssString]].concat(expectedSizes[i]) equals:graphicsPort.textStyles[0].shadow message:@"scale " + scales[i]];
+    }
+}
+
+/*
+    The line has 35 letters, and there is room for 29. The margin is at 295 points. Parts of a letter can stand outside
+    of the line at the other sides. The underline is cut off where the letters are.
+*/
+- (void)testALineThatIsTooLongIsDrawnUpToTheMargin
+{
+    var line = new Array(36).join("a"),
+        modes = [CPLineBreakByTruncatingTail, CPLineBreakByClipping],
+        expectedTexts = [[new Array(29).join("a") + @" {5, 8}", @"\u2026 {285, 8}"], [line + @" {5, 8}"]],
+        clips;
+
+    for (var i = 0; i < modes.length; i++)
+    {
+        var text = [self attributedStringWithString:line lineSpacing:0.0],
+            style = [[CPParagraphStyle defaultParagraphStyle] mutableCopy];
+
+        [style setLineBreakMode:modes[i]];
+        [text addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(0, 35)];
+        [text addAttribute:CPUnderlineStyleAttributeName value:CPUnderlineStyleSingle range:CPMakeRange(0, 35)];
+        [self layOutAttributedString:text];
+
+        var graphicsPort = [self graphicsPortAfterDrawingGlyphRange:CPMakeRange(0, 35) atPoint:CGPointMakeZero()];
+
+        [self assert:expectedTexts[i] equals:graphicsPort.texts];
+        [self assert:2 * i equals:graphicsPort.clips.length message:@"clips of the letters and the underline, mode " + i];
+
+        clips = graphicsPort.clips;
+    }
+
+    [self assert:CPStringFromRect(clips[0]) equals:CPStringFromRect(clips[1])];
+    [self assert:295.0 equals:CGRectGetMaxX(clips[0])];
+    [self assertTrue:CGRectGetMinX(clips[0]) < 5.0 && CGRectGetMinY(clips[0]) < 0.0 && CGRectGetMaxY(clips[0]) > 12.0];
+}
+
+/*
+    The text is 30 points wide. An underline begins 1 point below the baseline, which is 8 points down. The last dash
+    is cut off where the text ends.
+*/
+- (void)testUnderlinesAreDrawnInTheGraphicsContext
+{
+    var styles = [CPUnderlineStyleSingle,
+                  CPUnderlineStyleThick,
+                  CPUnderlineStyleDouble,
+                  CPUnderlineStyleSingle | CPUnderlineStylePatternDash,
+                  CPUnderlineStyleSingle | CPUnderlineStylePatternDashDot],
+        expectedRects = [[[5.0, 9.0, 30.0, 1.0]],
+                         [[5.0, 9.0, 30.0, 2.0]],
+                         [[5.0, 9.0, 30.0, 1.0], [5.0, 11.0, 30.0, 1.0]],
+                         [[5.0, 9.0, 3.0, 1.0], [11.0, 9.0, 3.0, 1.0], [17.0, 9.0, 3.0, 1.0], [23.0, 9.0, 3.0, 1.0], [29.0, 9.0, 3.0, 1.0]],
+                         [[5.0, 9.0, 4.0, 1.0], [11.0, 9.0, 1.0, 1.0], [14.0, 9.0, 4.0, 1.0], [20.0, 9.0, 1.0, 1.0], [23.0, 9.0, 4.0, 1.0],
+                          [29.0, 9.0, 1.0, 1.0], [32.0, 9.0, 3.0, 1.0]]];
+
+    for (var i = 0; i < styles.length; i++)
+    {
+        var text = [self attributedStringWithString:@"abc" lineSpacing:0.0];
+
+        [text addAttribute:CPUnderlineStyleAttributeName value:styles[i] range:CPMakeRange(0, 3)];
+        [self layOutAttributedString:text];
+
+        var fills = [self graphicsPortAfterDrawingGlyphRange:CPMakeRange(0, 3) atPoint:CGPointMakeZero()].fills;
+
+        [self assert:expectedRects[i].map(function(aRect) { return CPStringFromRect(CGRectMake(aRect[0], aRect[1], aRect[2], aRect[3])); })
+              equals:fills.map(function(aFill) { return aFill.rect; })
+             message:@"style " + i];
+    }
+}
+
+/*
+    The strikethrough begins 5 points down, see -testAStrikethroughThatCSSDoesNotHaveIsDrawnThroughTheLetters. It has
+    the color of the text, and the underline has a color of its own.
+*/
+- (void)testALineIsDrawnInItsOwnColorOrInThatOfTheText
+{
+    var text = [self attributedStringWithString:@"abc" lineSpacing:0.0];
+
+    [text addAttributes:@{
+            CPForegroundColorAttributeName: [CPColor greenColor],
+            CPUnderlineStyleAttributeName: CPUnderlineStyleSingle,
+            CPUnderlineColorAttributeName: [CPColor redColor],
+            CPStrikethroughStyleAttributeName: CPUnderlineStyleSingle
+        } range:CPMakeRange(0, 3)];
+    [self layOutAttributedString:text];
+
+    var fills = [self graphicsPortAfterDrawingGlyphRange:CPMakeRange(0, 3) atPoint:CGPointMake(2.0, 3.0)].fills;
+
+    [self assert:[CPStringFromRect(CGRectMake(7.0, 12.0, 30.0, 1.0)), CPStringFromRect(CGRectMake(7.0, 8.0, 30.0, 1.0))]
+          equals:fills.map(function(aFill) { return aFill.rect; })];
+    [self assert:[[[CPColor redColor] cssString], [[CPColor greenColor] cssString]]
+          equals:fills.map(function(aFill) { return aFill.color; })];
+}
+
+/*
+    The images are 20 points wide and 30 points high, and stand on the baseline. Only the first one has loaded. The
+    third attachment is a view, which cannot be drawn into a graphics context.
+*/
+- (void)testAnImageInTheTextIsDrawn
+{
+    var text = [self attributedStringWithString:@"a" lineSpacing:0.0],
+        statuses = [CPImageLoadStatusCompleted, CPImageLoadStatusLoading],
+        images = [];
+
+    for (var i = 0; i < statuses.length; i++)
+    {
+        var attachment = [[CPTextAttachment alloc] initWithData:nil ofType:@"image/png"];
+
+        images[i] = [[CPImage alloc] initWithContentsOfFile:@"image" + i + @".png" size:CGSizeMake(20.0, 30.0)];
+        images[i]._loadStatus = statuses[i];
+        [attachment setBounds:CGRectMake(0.0, 0.0, 20.0, 30.0)];
+        [attachment setImage:images[i]];
+        [text appendAttributedString:[CPTextStorage attributedStringWithAttachment:attachment]];
+    }
+
+    [text appendAttributedString:[CPTextStorage attributedStringWithAttachment:[[CPView alloc] initWithFrame:CGRectMake(0.0, 0.0, 10.0, 10.0)]]];
+    [text appendAttributedString:[self attributedStringWithString:@"b" lineSpacing:0.0]];
+    [text addAttribute:CPFontAttributeName value:font range:CPMakeRange(0, 5)];
+    [self layOutAttributedString:text];
+
+    var graphicsPort = [self graphicsPortAfterDrawingGlyphRange:CPMakeRange(0, 5) atPoint:CGPointMakeZero()];
+
+    [self assert:1 equals:graphicsPort.images.length];
+    [self assert:images[0] same:graphicsPort.images[0].image];
+    [self assert:CPStringFromRect(CGRectMake(15.0, 0.0, 20.0, 30.0)) equals:graphicsPort.images[0].rect];
+    [self assert:[@"a {5, 30}", @"b {65, 30}"] equals:graphicsPort.texts];
+}
+
+/*
+    A text view shows its text with elements, also if it has a graphics context. If another view draws the same text,
+    the text is drawn in the context of that view, and the text view does not change.
+*/
+- (void)testAnotherViewCanDrawTheTextOfATextView
+{
+    var text = [self attributedStringWithString:@"one" lineSpacing:0.0];
+
+    [text addAttribute:CPUnderlineStyleAttributeName value:CPUnderlineStyleSingle range:CPMakeRange(0, 3)];
+
+    var textView = [self textViewWithAttributedString:text layoutManagerClass:[CPLayoutManager class]],
+        otherPort = [self graphicsPortAfterDrawingGlyphRange:CPMakeRange(0, 3) atPoint:CGPointMakeZero()],
+        ownPort = [self graphicsPortThatNotesItsDrawing],
+        run = layoutManager._lineFragments[0]._runs[0];
+
+    [self assert:[@"one {5, 8}"] equals:otherPort.texts];
+    [self assert:1 equals:otherPort.fills.length];
+    [self assert:0 equals:run.lines.length];
+
+    textView._graphicsContext = [CPGraphicsContext graphicsContextWithGraphicsPort:ownPort flipped:YES];
+    [self drawInGraphicsContext:textView._graphicsContext with:function() { [textView _drawTextInRect:[textView bounds]]; }];
+
+    [self assert:0 equals:ownPort.texts.length];
+    [self assert:0 equals:ownPort.fills.length];
+    [self assert:1 equals:run.lines.length];
+}
+
+/*
+    A view in the text is shown as soon as there is a text view.
+*/
+- (void)testNothingIsDrawnWithoutATextViewAndAGraphicsContext
+{
+    var view = [[CPView alloc] initWithFrame:CGRectMake(0.0, 0.0, 10.0, 10.0)];
+
+    [self layOutFourLinesWithView:view];
+
+    var allGlyphs = CPMakeRange(0, [layoutManager numberOfGlyphs]);
+
+    [layoutManager drawGlyphsForGlyphRange:allGlyphs atPoint:CGPointMakeZero()];
+    [self assertNull:[view superview]];
+
+    var textView = [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 100.0) textContainer:firstContainer];
+
+    [layoutManager drawGlyphsForGlyphRange:allGlyphs atPoint:CGPointMakeZero()];
+    [self assert:textView same:[view superview]];
 }
 
 // MARK: - The text view

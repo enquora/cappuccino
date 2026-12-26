@@ -41,6 +41,7 @@ var HelpTitle       = @"Help for 'TextEdit by Cappuccino'",
         @"Format > Prevent Editing makes the document read-only, and Format > Allow Editing lets you change it again. The Editing switch in the toolbar does the same.",
         @"Edit > Copy, Cut and Paste move plain text to and from other applications. Inside TextEdit by Cappuccino, copied text keeps its style, its images, its tables and its lists.",
         @"View > Zoom Level, Zoom In, Zoom Out and Actual Size change the magnification of the text.",
+        @"View > Show Preview draws the visible part of the text at actual size in a panel. Choose it again after you have changed the text or scrolled. The preview does not show tables.",
         @"TextEdit by Cappuccino > Settings… chooses a light or a dark appearance, or Auto, which follows the system.",
         @"To show this help, choose Help > TextEdit by Cappuccino Help, press Command-?, or choose Help in the context menu of the text."
     ],

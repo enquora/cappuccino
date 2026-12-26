@@ -104,6 +104,14 @@
     [tableView reloadData];
 }
 
+/*
+    Outside of drawing there is no graphics context, see -[CPView unlockFocus]. The tests of other classes rely on it.
+*/
+- (void)tearDown
+{
+    [CPGraphicsContext setCurrentContext:nil];
+}
+
 - (int)numberOfRowsInTableView:(CPTableView)aTableView
 {
     return 3;

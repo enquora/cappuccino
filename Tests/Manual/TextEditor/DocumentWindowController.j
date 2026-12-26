@@ -30,6 +30,7 @@
 @import "KerningExample.j"
 @import "ListExample.j"
 @import "LoremIpsum.j"
+@import "PreviewView.j"
 @import "RoundedHighlightLayoutManager.j"
 @import "TableExample.j"
 @import "ToolbarSwitch.j"
@@ -89,6 +90,12 @@ function compareZoomLevels(aLevel, anotherLevel)
         The help popover of this window. It is made on first use and kept.
     */
     CPPopover           _helpPopover;
+
+    /*
+        The panel with the preview of the text. It is made on first use and
+        kept. See showPreview: below.
+    */
+    CPPanel             _previewPanel;
 
     /*
         Whether the user may change the document's text. The text view and the
@@ -912,6 +919,48 @@ function compareZoomLevels(aLevel, anotherLevel)
 - (CPDictionary)layoutManager:(CPLayoutManager)aLayoutManager shouldUseTemporaryAttributes:(CPDictionary)someAttributes forDrawingToScreen:(BOOL)isDrawingToScreen atCharacterIndex:(unsigned)anIndex effectiveRange:(CPRangePointer)effectiveRange
 {
     return _hidesMarks ? nil : someAttributes;
+}
+
+/*!
+    Shows a preview of the text that is visible in the window, in a panel of
+    its own. View > Show Preview sends this action.
+
+    PreviewView draws the text. It draws when the command is chosen, not while
+    the user types or scrolls, so choose the command again to see a change.
+
+    The preview shows the same lines as the window, but always at actual size.
+    So if the text is zoomed in, the panel is smaller than the window. The
+    panel floats above the document, and becomes the key window only if
+    something in it needs the keyboard. So the document stays active.
+*/
+- (@action)showPreview:(id)aSender
+{
+    var visibleSize = [textView visibleRect].size,
+        contentRect = CGRectMake(0.0, 0.0, visibleSize.width, visibleSize.height);
+
+    if (!_previewPanel)
+    {
+        _previewPanel = [[CPPanel alloc] initWithContentRect:contentRect styleMask:CPTitledWindowMask | CPClosableWindowMask];
+
+        [_previewPanel setTitle:@"Preview"];
+        [_previewPanel setFloatingPanel:YES];
+        [_previewPanel setBecomesKeyOnlyIfNeeded:YES];
+        [_previewPanel setContentView:[[PreviewView alloc] initWithTextView:textView]];
+        [_previewPanel center];
+    }
+
+    [_previewPanel setFrameSize:[_previewPanel frameRectForContentRect:contentRect].size];
+    [[_previewPanel contentView] setNeedsDisplay:YES];
+    [_previewPanel orderFront:self];
+}
+
+/*!
+    Closes the preview together with the document. This controller is the
+    delegate of the document's window, which sends this message.
+*/
+- (void)windowWillClose:(CPWindow)aWindow
+{
+    [_previewPanel close];
 }
 
 /*!
