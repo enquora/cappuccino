@@ -89,6 +89,7 @@ var CPTextContainerDefaultLength = 1e7;
     unsigned        _maximumNumberOfLines   @accessors(property=maximumNumberOfLines);
     CPLineBreakMode _lineBreakMode          @accessors(property=lineBreakMode);
     CGSize          _size;
+    CGSize          _sizeBeforeChange;      // only while the layout manager is told of a new size
     CPLayoutManager _layoutManager          @accessors(property=layoutManager);
     CPTextView      _textView               @accessors(property=textView);
     BOOL            _widthTracksTextView;
@@ -206,8 +207,26 @@ var CPTextContainerDefaultLength = 1e7;
     if (CGSizeEqualToSize(_size, aSize))
         return;
 
+    _sizeBeforeChange = _size;
     _size = CGSizeMakeCopy(aSize);
-    [_layoutManager textContainerChangedGeometry:self];
+
+    try
+    {
+        [_layoutManager textContainerChangedGeometry:self];
+    }
+    finally
+    {
+        _sizeBeforeChange = nil;
+    }
+}
+
+/* @ignore
+    Returns the size that the text container had before the change that the layout manager is being told of. If
+    something else has changed, such as the line fragment padding, this is the present size.
+*/
+- (CGSize)_sizeBeforeChange
+{
+    return CGSizeMakeCopy(_sizeBeforeChange || _size);
 }
 
 /*!

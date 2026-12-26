@@ -96,12 +96,50 @@ var _CPStrikethroughOffsetForFont = function(aFont)
 };
 
 
+/*
+    The delegate of a layout manager is told when the layout changes, and decides which temporary attributes are drawn.
+    All methods are optional.
+
+    -layoutManagerDidInvalidateLayout: is sent when a layout that was complete has become invalid. More changes before
+    the next layout do not send it again.
+
+    -layoutManager:didCompleteLayoutForTextContainer:atEnd: is sent after a layout, for each text container that has
+    been laid out. The flag is YES for the text container in which the text ends. If the text containers have no room
+    for all of the text, the last message has no text container. The delegate may add and remove text containers here,
+    for example to make pages. The text is then laid out again, and the delegate is told of the new layout.
+
+    -layoutManager:textContainer:didChangeGeometryFromSize: is sent before the text is laid out again, because the size
+    of a text container or something else about its shape has changed.
+
+    -layoutManager:shouldUseTemporaryAttributes:forDrawingToScreen:atCharacterIndex:effectiveRange: is sent when text
+    is drawn, also if it has no temporary attributes. The delegate returns the ones to draw, or nil for none, and can
+    change the range for which its answer is valid.
+*/
+@protocol CPLayoutManagerDelegate <CPObject>
+
+@optional
+- (void)layoutManagerDidInvalidateLayout:(CPLayoutManager)sender;
+- (void)layoutManager:(CPLayoutManager)aLayoutManager didCompleteLayoutForTextContainer:(CPTextContainer)textContainer atEnd:(BOOL)layoutFinishedFlag;
+- (void)layoutManager:(CPLayoutManager)aLayoutManager textContainer:(CPTextContainer)textContainer didChangeGeometryFromSize:(CGSize)oldSize;
+
+- (CPDictionary)layoutManager:(CPLayoutManager)aLayoutManager shouldUseTemporaryAttributes:(CPDictionary)attrs forDrawingToScreen:(BOOL)toScreen atCharacterIndex:(unsigned)charIndex effectiveRange:(CPRangePointer)effectiveCharRange;
+
+@end
+
+var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                               = 1 << 0,
+    CPLayoutManagerDelegate_layoutManager_didCompleteLayoutForTextContainer_atEnd_          = 1 << 1,
+    CPLayoutManagerDelegate_layoutManager_textContainer_didChangeGeometryFromSize_          = 1 << 2,
+    CPLayoutManagerDelegate_layoutManager_shouldUseTemporaryAttributes_forDrawingToScreen_  = 1 << 3;
+
 /*!
     @ingroup appkit
     @class CPLayoutManager
 */
 @implementation CPLayoutManager : CPObject
 {
+    id <CPLayoutManagerDelegate> _delegate  @accessors(property=delegate);
+    unsigned        _implementedDelegateMethods;
+
     Class           _lineFragmentFactory    @accessors(setter=setLineFragmentFactory:);
     CPMutableArray  _textContainers         @accessors(getter=textContainers);
     CPTextStorage   _textStorage            @accessors(property=textStorage);
@@ -115,6 +153,8 @@ var _CPStrikethroughOffsetForFont = function(aFont)
 
     BOOL            _isValidatingLayoutAndGlyphs;
     BOOL            _hasInvalidLayout;      // since the layout was invalidated, until the text is laid out again
+    BOOL            _hasCompleteLayout;     // all of the text is laid out, and the layout has not changed since then
+    unsigned        _numberOfLayouts;       // so far, to notice that the delegate has caused another one
     CPRange         _removeInvalidLineFragmentsRange;
     CPRange         _lastEditedRange;
 }
@@ -137,6 +177,9 @@ var _CPStrikethroughOffsetForFont = function(aFont)
 {
     _isValidatingLayoutAndGlyphs    = NO;
     _hasInvalidLayout               = NO;
+    _hasCompleteLayout              = NO;
+    _numberOfLayouts                = 0;
+    _implementedDelegateMethods     = 0;
     _lineFragmentFactory            = [_CPLineFragment class];
     _lineFragments                  = [[CPMutableArray alloc] init];
     _textContainers                 = [[CPMutableArray alloc] init];
@@ -144,6 +187,87 @@ var _CPStrikethroughOffsetForFont = function(aFont)
     _lastEditedRange                = nil;
 
     [self _removeAllTemporaryAttributes];
+}
+
+
+// MARK: -
+// MARK: Delegate methods
+
+/*!
+    Sets the delegate. It can implement any of the methods of CPLayoutManagerDelegate, and is told of changes from now
+    on. Another layout manager that takes the place of this one does not get the delegate.
+    @param aDelegate the delegate, or \c nil
+
+    2026-12-25: Problem: an application could not find out when the text was laid out, or when it no longer had room.
+    Cause: the layout manager had no delegate.
+*/
+- (void)setDelegate:(id <CPLayoutManagerDelegate>)aDelegate
+{
+    if (_delegate === aDelegate)
+        return;
+
+    _delegate = aDelegate;
+    _implementedDelegateMethods = 0;
+
+    if ([_delegate respondsToSelector:@selector(layoutManagerDidInvalidateLayout:)])
+        _implementedDelegateMethods |= CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_;
+
+    if ([_delegate respondsToSelector:@selector(layoutManager:didCompleteLayoutForTextContainer:atEnd:)])
+        _implementedDelegateMethods |= CPLayoutManagerDelegate_layoutManager_didCompleteLayoutForTextContainer_atEnd_;
+
+    if ([_delegate respondsToSelector:@selector(layoutManager:textContainer:didChangeGeometryFromSize:)])
+        _implementedDelegateMethods |= CPLayoutManagerDelegate_layoutManager_textContainer_didChangeGeometryFromSize_;
+
+    if ([_delegate respondsToSelector:@selector(layoutManager:shouldUseTemporaryAttributes:forDrawingToScreen:atCharacterIndex:effectiveRange:)])
+        _implementedDelegateMethods |= CPLayoutManagerDelegate_layoutManager_shouldUseTemporaryAttributes_forDrawingToScreen_;
+}
+
+/* @ignore
+    Tells the delegate that the layout has become invalid, if it was complete until now.
+*/
+- (void)_sendDelegateDidInvalidateLayout
+{
+    if (!_hasCompleteLayout)
+        return;
+
+    _hasCompleteLayout = NO;
+
+    if (_implementedDelegateMethods & CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_)
+        [_delegate layoutManagerDidInvalidateLayout:self];
+}
+
+/* @ignore
+    Tells the delegate which text containers have been laid out.
+
+    The delegate can change the text containers, which lays the text out again. It has then been told of the new layout
+    already, and the rest of these messages is out of date.
+    @param anIndex the index of the character at which the layout began
+*/
+- (void)_sendDelegateDidCompleteLayoutFromCharacterAtIndex:(unsigned)anIndex
+{
+    if (!_textStorage || !(_implementedDelegateMethods & CPLayoutManagerDelegate_layoutManager_didCompleteLayoutForTextContainer_atEnd_))
+        return;
+
+    var delegate = _delegate,
+        layoutNumber = _numberOfLayouts,
+        isComplete = _hasCompleteLayout,
+        lastLine = _extraLineFragment || [_lineFragments lastObject],
+        firstContainer = [self textContainerForGlyphAtIndex:anIndex effectiveRange:nil withoutAdditionalLayout:YES],
+
+        // An empty text has no line. It begins and ends in the first text container.
+        lastIndex = lastLine ? [_textContainers indexOfObjectIdenticalTo:lastLine._textContainer] : 0,
+        firstIndex = firstContainer ? [_textContainers indexOfObjectIdenticalTo:firstContainer] : lastIndex;
+
+    for (var i = firstIndex; i <= lastIndex; i++)
+    {
+        [delegate layoutManager:self didCompleteLayoutForTextContainer:_textContainers[i] atEnd:isComplete && i === lastIndex];
+
+        if (_numberOfLayouts !== layoutNumber || _hasInvalidLayout)
+            return;
+    }
+
+    if (!isComplete)
+        [delegate layoutManager:self didCompleteLayoutForTextContainer:nil atEnd:YES];
 }
 
 
@@ -307,6 +431,7 @@ var _CPStrikethroughOffsetForFont = function(aFont)
 */
 - (void)_layOutAllText
 {
+    [self _sendDelegateDidInvalidateLayout];
     [self _validateLayoutAndGlyphs];
 
     for (var i = 0, count = [_textContainers count]; i < count; i++)
@@ -631,6 +756,7 @@ var _CPStrikethroughOffsetForFont = function(aFont)
     var isComplete = NO;
 
     _isValidatingLayoutAndGlyphs = YES;
+    _numberOfLayouts++;
 
     try
     {
@@ -651,7 +777,12 @@ var _CPStrikethroughOffsetForFont = function(aFont)
             [_lineFragmentsForRescue makeObjectsPerformSelector:@selector(_removeFromDOM)];
             [self _removeAllLineFragments];
         }
+
+        // Text can have no room in the text containers.
+        _hasCompleteLayout = isComplete && [self firstUnlaidCharacterIndex] === [self numberOfCharacters];
     }
+
+    [self _sendDelegateDidCompleteLayoutFromCharacterAtIndex:startIndex];
 }
 
 - (BOOL)_rescuingInvalidFragmentsWasPossibleForGlyphRange:(CPRange)aRange
@@ -823,6 +954,8 @@ var _CPStrikethroughOffsetForFont = function(aFont)
                 actualCharRange.location = 0;
             }
 
+            [self _sendDelegateDidInvalidateLayout];
+
             return;
         }
     }
@@ -851,6 +984,8 @@ var _CPStrikethroughOffsetForFont = function(aFont)
         actualCharRange.length = range.length;
         actualCharRange.location = range.location;
     }
+
+    [self _sendDelegateDidInvalidateLayout];
 }
 
 - (void)textStorage:(CPTextStorage)textStorage edited:(unsigned)mask range:(CPRange)charRange changeInLength:(int)delta invalidatedRange:(CPRange)invalidatedRange
@@ -1711,9 +1846,21 @@ var _CPStrikethroughOffsetForFont = function(aFont)
         temporaryRange = CPMakeRangeCopy(storedRange),
         temporaryAttributes = [self temporaryAttributesAtCharacterIndex:anIndex effectiveRange:temporaryRange];
 
+    // All text is drawn to the screen. The browser prints what is there.
+    if (_implementedDelegateMethods & CPLayoutManagerDelegate_layoutManager_shouldUseTemporaryAttributes_forDrawingToScreen_)
+        temporaryAttributes = [_delegate layoutManager:self
+                          shouldUseTemporaryAttributes:temporaryAttributes
+                                    forDrawingToScreen:YES
+                                      atCharacterIndex:anIndex
+                                        effectiveRange:temporaryRange];
+
     if (aRange)
     {
         var range = CPIntersectionRange(storedRange, temporaryRange);
+
+        // A delegate or a subclass can return a range without the character. The drawing would not get past it.
+        if (!CPLocationInRange(anIndex, range))
+            range = CPMakeRange(anIndex, 1);
 
         aRange.location = range.location;
         aRange.length = range.length;
@@ -1766,6 +1913,9 @@ var _CPStrikethroughOffsetForFont = function(aFont)
 */
 - (void)textContainerChangedGeometry:(CPTextContainer)aContainer
 {
+    if (_implementedDelegateMethods & CPLayoutManagerDelegate_layoutManager_textContainer_didChangeGeometryFromSize_)
+        [_delegate layoutManager:self textContainer:aContainer didChangeGeometryFromSize:[aContainer _sizeBeforeChange]];
+
     /*
         2026-12-24: Problem: a new height or line fragment padding of a text container had no effect
         until the text was changed. Cause: only a new width laid the text out again.

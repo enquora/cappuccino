@@ -794,6 +794,15 @@
                                     </items>
                                 </menu>
                             </menuItem>
+                            <menuItem isSeparatorItem="YES" id="hM7-kS-s4p">
+                                <modifierMask key="keyEquivalentModifierMask" command="YES"/>
+                            </menuItem>
+                            <menuItem title="Hide Marks" id="hM7-kS-i6d">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="toggleMarksShown:" target="-1" id="hM7-kS-a3v"/>
+                                </connections>
+                            </menuItem>
                         </items>
                     </menu>
                 </menuItem>

@@ -70,8 +70,9 @@ function compareZoomLevels(aLevel, anotherLevel)
     the connection is missing from the xib.
 
     The controller is also the delegate of the text view (CPTextViewDelegate),
-    of the toolbar (CPToolbarDelegate) and, while tags are highlighted, of the
-    text storage (CPTextStorageDelegate), but the protocol list names only
+    of the toolbar (CPToolbarDelegate), of the layout manager
+    (CPLayoutManagerDelegate) and, while tags are highlighted, of the text
+    storage (CPTextStorageDelegate), but the protocol list names only
     CPWindowDelegate. The parser rejects a comma in the protocol list of an
     implementation. A protocol list is a declaration, so leaving one out
     changes no behaviour.
@@ -101,6 +102,12 @@ function compareZoomLevels(aLevel, anotherLevel)
         toggleHighlightsTags: below.
     */
     BOOL                _highlightsTags;
+
+    /*
+        Whether the marks of Format > Mark Selection are hidden. See
+        toggleMarksShown: below.
+    */
+    BOOL                _hidesMarks;
 }
 
 - (id)init
@@ -111,6 +118,7 @@ function compareZoomLevels(aLevel, anotherLevel)
     {
         _allowsEditing = YES;
         _highlightsTags = NO;
+        _hidesMarks = NO;
     }
 
     return self;
@@ -146,6 +154,13 @@ function compareZoomLevels(aLevel, anotherLevel)
         textView:menu:forEvent:atIndex: below.
     */
     [textView setDelegate:self];
+
+    /*
+        Make this controller the layout manager's delegate, so that it can
+        hide the marks of Format > Mark Selection. See toggleMarksShown:
+        below.
+    */
+    [[textView layoutManager] setDelegate:self];
 
     /*
         Let the allowsEditing property decide whether the text can be edited.
@@ -869,6 +884,37 @@ function compareZoomLevels(aLevel, anotherLevel)
 }
 
 /*!
+    Hides the marks of Format > Mark Selection, or shows them again. The menu
+    item View > Hide Marks sends this action, and its title changes to Show
+    Marks.
+
+    The marks stay in the layout manager while they are hidden. When it draws
+    text, it asks its delegate which temporary attributes to use, see below.
+    It does not know when the answer changes, so the text has to be drawn
+    again here.
+*/
+- (@action)toggleMarksShown:(id)aSender
+{
+    var layoutManager = [textView layoutManager];
+
+    _hidesMarks = !_hidesMarks;
+    [layoutManager invalidateDisplayForGlyphRange:CPMakeRange(0, [layoutManager numberOfGlyphs])];
+}
+
+/*!
+    Returns the temporary attributes that the layout manager draws a part of
+    the text with. This controller is the layout manager's delegate, and
+    returns nil while the marks are hidden, which means none.
+
+    effectiveRange is the range of the characters that have these attributes.
+    A delegate that returns other attributes for a part of them changes it.
+*/
+- (CPDictionary)layoutManager:(CPLayoutManager)aLayoutManager shouldUseTemporaryAttributes:(CPDictionary)someAttributes forDrawingToScreen:(BOOL)isDrawingToScreen atCharacterIndex:(unsigned)anIndex effectiveRange:(CPRangePointer)effectiveRange
+{
+    return _hidesMarks ? nil : someAttributes;
+}
+
+/*!
     Draws highlighted and selected text with round corners, or with square
     ones again. Format > Round Highlights sends this action.
 
@@ -897,13 +943,16 @@ function compareZoomLevels(aLevel, anotherLevel)
     has one of aClass already.
 
     The text container exchanges the layout manager, and the text view goes
-    on with the same text and selection.
+    on with the same text and selection. The delegate belongs to the layout
+    manager, so the new one needs it too.
 */
 - (void)toggleLayoutManagerOfClass:(Class)aClass
 {
-    var layoutManagerClass = [self hasLayoutManagerOfClass:aClass] ? [CPLayoutManager class] : aClass;
+    var layoutManagerClass = [self hasLayoutManagerOfClass:aClass] ? [CPLayoutManager class] : aClass,
+        layoutManager = [[layoutManagerClass alloc] init];
 
-    [[textView textContainer] replaceLayoutManager:[[layoutManagerClass alloc] init]];
+    [layoutManager setDelegate:self];
+    [[textView textContainer] replaceLayoutManager:layoutManager];
 }
 
 /*!
@@ -923,15 +972,15 @@ function compareZoomLevels(aLevel, anotherLevel)
     Undo, it sets the item's check mark from the active document's text
     view, so the mark follows the document whose window is in front. The check
     marks of Highlight Tags, Round Highlights and Wavy Underlines and the
-    title of Prevent Editing follow that document in the same way. Mark
-    Selection is enabled while text is selected, also in a read-only document,
-    and is checked if that text is marked. In Format > Line Break, the mode of
-    the paragraph at the selection is checked. The Line Break commands, and
-    those that insert sample content, are disabled while the document is
-    read-only. The text view itself validates Edit > Insert > Image…. For the
-    zoom commands, this method checks the current zoom level and disables
-    commands that would not change the magnification. Every other item is
-    enabled.
+    titles of Prevent Editing and Hide Marks follow that document in the same
+    way. Mark Selection is enabled while text is selected and marks are shown,
+    also in a read-only document, and is checked if that text is marked. In
+    Format > Line Break, the mode of the paragraph at the selection is checked.
+    The Line Break commands, and those that insert sample content, are
+    disabled while the document is read-only. The text view itself validates
+    Edit > Insert > Image…. For the zoom commands, this method checks the
+    current zoom level and disables commands that would not change the
+    magnification. Every other item is enabled.
 */
 - (BOOL)validateMenuItem:(CPMenuItem)aMenuItem
 {
@@ -951,8 +1000,11 @@ function compareZoomLevels(aLevel, anotherLevel)
     {
         [aMenuItem setState:[self selectionIsMarked] ? CPOnState : CPOffState];
 
-        return [textView selectedRange].length > 0;
+        return !_hidesMarks && [textView selectedRange].length > 0;
     }
+
+    if (action === @selector(toggleMarksShown:))
+        [aMenuItem setTitle:_hidesMarks ? @"Show Marks" : @"Hide Marks"];
 
     if (action === @selector(toggleRoundsHighlights:))
         [aMenuItem setState:[self hasLayoutManagerOfClass:[RoundedHighlightLayoutManager class]] ? CPOnState : CPOffState];

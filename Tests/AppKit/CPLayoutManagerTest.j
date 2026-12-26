@@ -201,6 +201,61 @@ var CPLayoutManagerTestSteps = [];
 @end
 
 /*
+    Is the delegate of a layout manager, and keeps what it is told about the layout. Text containers are named by
+    their index. It can change something itself when the layout of a text container is complete.
+*/
+@implementation _CPLayoutManagerTestDelegate : CPObject <CPLayoutManagerDelegate>
+{
+    CPArray     _messages           @accessors(property=messages);
+    Function    _changeOnCompletion @accessors(property=changeOnCompletion);
+}
+
+- (id)init
+{
+    if (self = [super init])
+        _messages = [];
+
+    return self;
+}
+
+- (void)layoutManagerDidInvalidateLayout:(CPLayoutManager)sender
+{
+    _messages.push(@"invalid");
+}
+
+- (void)layoutManager:(CPLayoutManager)aLayoutManager didCompleteLayoutForTextContainer:(CPTextContainer)aTextContainer atEnd:(BOOL)layoutFinishedFlag
+{
+    var name = aTextContainer ? [[aLayoutManager textContainers] indexOfObjectIdenticalTo:aTextContainer] : @"none";
+
+    _messages.push(@"complete " + name + (layoutFinishedFlag ? @" at end" : @""));
+
+    if (_changeOnCompletion)
+        _changeOnCompletion(aTextContainer, layoutFinishedFlag);
+}
+
+- (void)layoutManager:(CPLayoutManager)aLayoutManager textContainer:(CPTextContainer)aTextContainer didChangeGeometryFromSize:(CGSize)oldSize
+{
+    _messages.push(@"geometry " + [[aLayoutManager textContainers] indexOfObjectIdenticalTo:aTextContainer] + @" " + CPStringFromSize(oldSize));
+}
+
+@end
+
+/*
+    Is the delegate of a layout manager, and decides about the temporary attributes with a function.
+*/
+@implementation _CPLayoutManagerTestAttributesDelegate : CPObject <CPLayoutManagerDelegate>
+{
+    Function _answer @accessors(property=answer);
+}
+
+- (CPDictionary)layoutManager:(CPLayoutManager)aLayoutManager shouldUseTemporaryAttributes:(CPDictionary)attrs forDrawingToScreen:(BOOL)toScreen atCharacterIndex:(unsigned)charIndex effectiveRange:(CPRangePointer)effectiveCharRange
+{
+    return _answer(attrs, toScreen, charIndex, effectiveCharRange);
+}
+
+@end
+
+/*
     Raises an exception after two lines, as long as it is told to fail.
 */
 @implementation _CPLayoutManagerTestTypesetter : CPSimpleTypesetter
@@ -2126,6 +2181,295 @@ var CPLayoutManagerTestSteps = [];
 
         [self assertTrue:[textView needsDisplay] && CGRectContainsRect(textView._dirtyRect, lineRect) message:@"change " + i];
     }
+}
+
+// MARK: - The delegate
+
+/*
+    Gives the layout manager a delegate that keeps what it is told, and returns it.
+*/
+- (_CPLayoutManagerTestDelegate)delegateOfTheLayoutManager
+{
+    var delegate = [[_CPLayoutManagerTestDelegate alloc] init];
+
+    [layoutManager setDelegate:delegate];
+
+    return delegate;
+}
+
+/*
+    Asserts what the delegate has been told since the last time.
+*/
+- (void)assertDelegate:(_CPLayoutManagerTestDelegate)aDelegate wasTold:(CPArray)someMessages message:(CPString)aMessage
+{
+    [self assert:someMessages equals:[aDelegate messages] message:aMessage];
+    [aDelegate setMessages:[]];
+}
+
+/*
+    The lines are in the first text container. The layout becomes invalid only once, until it is complete again.
+*/
+- (void)testTheDelegateIsToldWhenTheLayoutIsInvalidAndWhenItIsComplete
+{
+    [self layOutFourLines];
+
+    var delegate = [self delegateOfTheLayoutManager];
+
+    [self assert:delegate same:[layoutManager delegate]];
+    [self assertDelegate:delegate wasTold:[] message:@"a new delegate"];
+
+    [textStorage replaceCharactersInRange:CPMakeRange(0, 0) withString:@"x"];
+    [self assertDelegate:delegate wasTold:[@"invalid", @"complete 0 at end"] message:@"a change of the text"];
+
+    [layoutManager invalidateLayoutForCharacterRange:CPMakeRange(5, 1) actualCharacterRange:nil];
+    [layoutManager invalidateLayoutForCharacterRange:CPMakeRange(0, 1) actualCharacterRange:nil];
+    [self assertDelegate:delegate wasTold:[@"invalid"] message:@"two invalidations"];
+
+    [layoutManager ensureLayoutForTextContainer:firstContainer];
+    [layoutManager ensureLayoutForTextContainer:firstContainer];
+    [self assertDelegate:delegate wasTold:[@"complete 0 at end"] message:@"the layout on demand"];
+
+    [layoutManager setDelegate:nil];
+    [textStorage replaceCharactersInRange:CPMakeRange(0, 1) withString:@""];
+    [self assertDelegate:delegate wasTold:[] message:@"no delegate any more"];
+}
+
+/*
+    With lines that are 24 points high, the first text container holds three, and the second has room for the others.
+    The last change is on the last line, so the text in the first one is not laid out again.
+*/
+- (void)testTheDelegateIsToldOfEachTextContainerThatIsLaidOut
+{
+    [self layOutFourLines];
+    [secondContainer setSize:CGSizeMake(300.0, 500.0)];
+    [textStorage appendAttributedString:[[CPAttributedString alloc] initWithString:@"\nfive\nsix" attributes:@{CPFontAttributeName: font}]];
+
+    var delegate = [self delegateOfTheLayoutManager];
+
+    [self makeTheLinesTaller];
+    [layoutManager ensureLayoutForTextContainer:firstContainer];
+    [self assertDelegate:delegate wasTold:[@"invalid", @"complete 0", @"complete 1 at end"] message:@"all of the text"];
+
+    [textStorage replaceCharactersInRange:CPMakeRange(25, 0) withString:@"x"];
+    [self assertDelegate:delegate wasTold:[@"invalid", @"complete 1 at end"] message:@"the end of the text"];
+}
+
+/*
+    An empty text is complete too. An application that adds text containers for pages then takes the others away.
+*/
+- (void)testTheDelegateIsToldOfAnEmptyText
+{
+    [self layOutFourLines];
+
+    var delegate = [self delegateOfTheLayoutManager];
+
+    [textStorage deleteCharactersInRange:CPMakeRange(0, 18)];
+    [self assertDelegate:delegate wasTold:[@"invalid", @"complete 0 at end"] message:@"the text is deleted"];
+
+    [textStorage replaceCharactersInRange:CPMakeRange(0, 0) withString:@"a"];
+    [self assertDelegate:delegate wasTold:[@"invalid", @"complete 0 at end"] message:@"the first letter"];
+}
+
+/*
+    The message comes before the text is laid out for the new size. A change of the padding leaves the size as it is.
+*/
+- (void)testTheDelegateIsToldOfTheFormerSizeOfATextContainer
+{
+    [self layOutFourLines];
+
+    var delegate = [self delegateOfTheLayoutManager];
+
+    [firstContainer setSize:CGSizeMake(200.0, 30.0)];
+    [self assertDelegate:delegate wasTold:[@"geometry 0 {300, 50}", @"invalid", @"complete 0", @"complete 1 at end"] message:@"the size"];
+
+    [firstContainer setLineFragmentPadding:0.0];
+    [self assertDelegate:delegate wasTold:[@"geometry 0 {200, 30}", @"invalid", @"complete 0", @"complete 1 at end"] message:@"the padding"];
+
+    [secondContainer setSize:CGSizeMake(100.0, 100.0)];
+    [self assertDelegate:delegate wasTold:[@"geometry 1 {300, 50}", @"invalid", @"complete 0", @"complete 1 at end"] message:@"the other text container"];
+}
+
+/*
+    Another text, and a text container less.
+*/
+- (void)testTheDelegateIsToldWhenTheTextObjectsChange
+{
+    [self layOutFourLines];
+
+    var delegate = [self delegateOfTheLayoutManager];
+
+    [layoutManager removeTextContainerAtIndex:1];
+    [self assertDelegate:delegate wasTold:[@"invalid", @"complete 0 at end"] message:@"the text container"];
+
+    [layoutManager replaceTextStorage:[[CPTextStorage alloc] initWithString:@"one"]];
+    [self assertDelegate:delegate wasTold:[@"invalid", @"complete 0 at end"] message:@"the text storage"];
+}
+
+/*
+    Two lines are the maximum, and there are four. The rest is in no text container. The layout is then not complete,
+    so it cannot become invalid.
+*/
+- (void)testTheDelegateIsToldOfTextThatFitsInNoTextContainer
+{
+    [self layOutFourLines];
+    [layoutManager removeTextContainerAtIndex:1];
+
+    var delegate = [self delegateOfTheLayoutManager];
+
+    [firstContainer setMaximumNumberOfLines:2];
+    [self assertDelegate:delegate wasTold:[@"geometry 0 {300, 50}", @"invalid", @"complete 0", @"complete none at end"] message:@"the maximum"];
+
+    [textStorage replaceCharactersInRange:CPMakeRange(0, 0) withString:@"x"];
+    [self assertDelegate:delegate wasTold:[@"complete 0", @"complete none at end"] message:@"a change of the text"];
+}
+
+/*
+    This is how an application makes pages. The new text container lays the text out again, and the delegate is told of
+    that layout. What was left to say about the former one is out of date.
+*/
+- (void)testTheDelegateCanAddATextContainer
+{
+    [self layOutFourLines];
+    [layoutManager removeTextContainerAtIndex:1];
+    [secondContainer setMaximumNumberOfLines:2];
+
+    var delegate = [self delegateOfTheLayoutManager];
+
+    [delegate setChangeOnCompletion:function(aTextContainer, isAtEnd)
+    {
+        if (!isAtEnd && aTextContainer === [[layoutManager textContainers] lastObject])
+            [layoutManager addTextContainer:secondContainer];
+    }];
+
+    [firstContainer setMaximumNumberOfLines:2];
+
+    [self assertDelegate:delegate
+                 wasTold:[@"geometry 0 {300, 50}", @"invalid", @"complete 0", @"complete 0", @"complete 1 at end"]
+                 message:@"the maximum"];
+    [self assert:@"{8, 10}" equals:CPStringFromRange([layoutManager glyphRangeForTextContainer:secondContainer])];
+}
+
+/*
+    All of the text is in the first text container.
+*/
+- (void)testTheDelegateCanRemoveATextContainer
+{
+    [self layOutFourLines];
+
+    var delegate = [self delegateOfTheLayoutManager];
+
+    [delegate setChangeOnCompletion:function(aTextContainer, isAtEnd)
+    {
+        if (isAtEnd && aTextContainer !== [[layoutManager textContainers] lastObject])
+            [layoutManager removeTextContainerAtIndex:1];
+    }];
+
+    [textStorage replaceCharactersInRange:CPMakeRange(0, 0) withString:@"x"];
+
+    [self assertDelegate:delegate wasTold:[@"invalid", @"complete 0 at end", @"invalid", @"complete 0 at end"] message:@"a change of the text"];
+    [self assert:1 equals:[[layoutManager textContainers] count]];
+    [self assert:@"{0, 19}" equals:CPStringFromRange([layoutManager glyphRangeForTextContainer:firstContainer])];
+}
+
+/*
+    After an exception there are no lines, so the layout is not complete.
+*/
+- (void)testTheDelegateIsNotToldOfALayoutThatFails
+{
+    var typesetter = [[_CPLayoutManagerTestTypesetter alloc] init];
+
+    [self layOutFourLines];
+    [layoutManager setTypesetter:typesetter];
+    [typesetter setFails:YES];
+
+    var delegate = [self delegateOfTheLayoutManager];
+
+    [self assertThrows:function() { [textStorage replaceCharactersInRange:CPMakeRange(0, 0) withString:@"x"]; }];
+    [self assertDelegate:delegate wasTold:[@"invalid"] message:@"the exception"];
+
+    [typesetter setFails:NO];
+    [textStorage replaceCharactersInRange:CPMakeRange(0, 1) withString:@""];
+    [self assertDelegate:delegate wasTold:[@"complete 0 at end"] message:@"the next change"];
+}
+
+/*
+    All methods of the delegate are optional.
+*/
+- (void)testADelegateMayHaveNoneOfTheMethods
+{
+    var textView = [self textViewWithAttributedString:[self attributedStringWithString:@"one two" lineSpacing:0.0]
+                                   layoutManagerClass:[CPLayoutManager class]];
+
+    [layoutManager setDelegate:[[CPObject alloc] init]];
+
+    [layoutManager addTemporaryAttribute:CPForegroundColorAttributeName value:[CPColor redColor] forCharacterRange:CPMakeRange(4, 3)];
+    [firstContainer setSize:CGSizeMake(200.0, 100.0)];
+    [textStorage replaceCharactersInRange:CPMakeRange(0, 0) withString:@"a"];
+
+    [self assert:[@"two " + [[CPColor redColor] cssString]] equals:[self recoloredPartsOfTextView:textView]];
+}
+
+/*
+    The delegate gets the temporary attributes and their range. What it returns is drawn, and nothing if it returns nil.
+    The attributes themselves stay as they are.
+*/
+- (void)testTheDelegateDecidesAboutTheTemporaryAttributes
+{
+    var textView = [self textViewWithAttributedString:[self attributedStringWithString:@"one two" lineSpacing:0.0]
+                                   layoutManagerClass:[CPLayoutManager class]],
+        delegate = [[_CPLayoutManagerTestAttributesDelegate alloc] init],
+        red = [[CPColor redColor] cssString],
+        blue = [[CPColor blueColor] cssString],
+        requests = [];
+
+    [layoutManager setDelegate:delegate];
+    [layoutManager addTemporaryAttribute:CPForegroundColorAttributeName value:[CPColor redColor] forCharacterRange:CPMakeRange(4, 3)];
+
+    [delegate setAnswer:function(attributes, isOnScreen, anIndex, aRange)
+    {
+        requests.push([[attributes count], isOnScreen, anIndex, CPStringFromRange(aRange)]);
+
+        return attributes;
+    }];
+    [self assert:[@"two " + red] equals:[self recoloredPartsOfTextView:textView]];
+    [self assertTrue:requests.some(function(aRequest) { return [aRequest isEqual:[0, YES, 0, @"{0, 4}"]]; }) message:@"without attributes"];
+    [self assertTrue:requests.some(function(aRequest) { return [aRequest isEqual:[1, YES, 4, @"{4, 3}"]]; }) message:@"with an attribute"];
+
+    [delegate setAnswer:function() { return nil; }];
+    [self assert:[] equals:[self recoloredPartsOfTextView:textView]];
+    [self assert:@"----xxx" equals:[self charactersWithTemporaryAttribute:CPForegroundColorAttributeName]];
+
+    // The delegate gives the first two letters another color.
+    [delegate setAnswer:function(attributes, isOnScreen, anIndex, aRange)
+    {
+        aRange.location = anIndex < 2 ? 0 : 2;
+        aRange.length = anIndex < 2 ? 2 : 5;
+
+        return anIndex < 2 ? @{CPForegroundColorAttributeName: [CPColor blueColor]} : nil;
+    }];
+    [self assert:[@"on " + blue] equals:[self recoloredPartsOfTextView:textView]];
+}
+
+/*
+    The delegate answers with an empty range. The text is drawn character by character then.
+*/
+- (void)testARangeWithoutTheCharacterDoesNotStopTheDrawing
+{
+    var textView = [self textViewWithAttributedString:[self attributedStringWithString:@"one" lineSpacing:0.0]
+                                   layoutManagerClass:[CPLayoutManager class]],
+        delegate = [[_CPLayoutManagerTestAttributesDelegate alloc] init],
+        red = [[CPColor redColor] cssString];
+
+    [layoutManager setDelegate:delegate];
+    [delegate setAnswer:function(attributes, isOnScreen, anIndex, aRange)
+    {
+        aRange.location = 0;
+        aRange.length = 0;
+
+        return @{CPForegroundColorAttributeName: [CPColor redColor]};
+    }];
+
+    [self assert:[@"o " + red, @"n " + red, @"e " + red] equals:[self recoloredPartsOfTextView:textView]];
 }
 
 // MARK: - The text view
