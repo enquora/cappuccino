@@ -45,6 +45,25 @@ var CPLayoutManagerTestDrawnLines = [];
 @end
 
 /*
+    The glyph ranges of the lines that were laid out.
+*/
+var CPLayoutManagerTestLaidOutLines = [];
+
+/*
+    Notes that it was made, which happens whenever its line is laid out.
+*/
+@implementation _CPLayoutManagerTestNotedLineFragment : _CPLineFragment
+
+- (id)initWithRange:(CPRange)aRange textContainer:(CPTextContainer)aContainer textStorage:(CPTextStorage)aTextStorage
+{
+    CPLayoutManagerTestLaidOutLines.push(CPStringFromRange(aRange));
+
+    return [super initWithRange:aRange textContainer:aContainer textStorage:aTextStorage];
+}
+
+@end
+
+/*
     The colors of the lines that were written, with an empty string for each time that text lost its lines.
 */
 var CPLayoutManagerTestLineColors = [];
@@ -360,6 +379,7 @@ var CPLayoutManagerTestSteps = [];
     font._lineHeight = 12.0;
 
     CPLayoutManagerTestDrawnLines = [];
+    CPLayoutManagerTestLaidOutLines = [];
     CPLayoutManagerTestFills = [];
     CPLayoutManagerTestSteps = [];
     CPLayoutManagerTestLineColors = [];
@@ -748,6 +768,88 @@ var CPLayoutManagerTestSteps = [];
 
     [self assert:14 equals:[layoutManager firstUnlaidCharacterIndex]];
     [self assert:24.0 equals:[self topOfLineAtIndex:4]];
+}
+
+/*
+    Calls aFunction and returns the glyph ranges of the lines that are laid out for its change.
+*/
+- (CPArray)linesLaidOutAfter:(Function)aFunction
+{
+    [layoutManager setLineFragmentFactory:[_CPLayoutManagerTestNotedLineFragment class]];
+    CPLayoutManagerTestLaidOutLines = [];
+    aFunction();
+    [layoutManager ensureLayoutForTextContainer:firstContainer];
+
+    return CPLayoutManagerTestLaidOutLines;
+}
+
+/*
+    The layout begins one line above a change, because a word can move up. It ends after the first line that looks as it
+    did before. Here the second line changes, and always keeps its size. If it looks different, the third line is laid
+    out as well. The fourth line never is.
+*/
+- (void)testTheLayoutGoesOnBelowALineThatLooksDifferent
+{
+    var otherFont = [CPFont fontWithName:@"CPLayoutManagerTestOther" size:10.0],
+        equalStyle = [[CPParagraphStyle defaultParagraphStyle] mutableCopy],
+        otherStyle = [[CPParagraphStyle defaultParagraphStyle] mutableCopy],
+        setAttribute = function(aName, aValue, aLength)
+        {
+            [textStorage addAttribute:aName value:aValue range:CPMakeRange(4, aLength)];
+        },
+        changesWithoutEffect = {
+            "the same font": function() { setAttribute(CPFontAttributeName, font, 4); },
+            "an equal paragraph style": function() { setAttribute(CPParagraphStyleAttributeName, equalStyle, 4); }
+        },
+        changes = {
+            "a letter": function() { [textStorage replaceCharactersInRange:CPMakeRange(4, 1) withString:@"T"]; },
+            "the color": function() { setAttribute(CPForegroundColorAttributeName, [CPColor redColor], 4); },
+            "the color of a word": function() { setAttribute(CPForegroundColorAttributeName, [CPColor redColor], 3); },
+            "the font": function() { setAttribute(CPFontAttributeName, otherFont, 4); },
+            "the baseline": function() { setAttribute(CPBaselineOffsetAttributeName, 3.0, 4); },
+            "the paragraph style": function() { setAttribute(CPParagraphStyleAttributeName, otherStyle, 4); }
+        };
+
+    otherFont._ascender = 8.0;
+    otherFont._descender = -2.0;
+    otherFont._lineHeight = 12.0;
+    [otherStyle setLineBreakMode:CPLineBreakByClipping];
+
+    for (var name in changesWithoutEffect)
+    {
+        [self layOutFourLines];
+        [self assert:[@"{0, 4}", @"{4, 4}"] equals:[self linesLaidOutAfter:changesWithoutEffect[name]] message:name];
+    }
+
+    for (var name in changes)
+    {
+        [self layOutFourLines];
+        [self assert:[@"{0, 4}", @"{4, 4}", @"{8, 6}"] equals:[self linesLaidOutAfter:changes[name]] message:name];
+        [self assert:12.0 equals:CGRectGetHeight([layoutManager lineFragmentRectForGlyphAtIndex:4 effectiveRange:nil]) message:name];
+    }
+}
+
+/*
+    A view is on the third line. The fourth line is laid out only if the view gets another height.
+*/
+- (void)testTheLayoutGoesOnBelowALineOfAnotherHeight
+{
+    var view = [[CPView alloc] initWithFrame:CGRectMake(0.0, 0.0, 10.0, 50.0)],
+        heights = [50.0, 80.0],
+        expectedLines = [[@"{4, 4}", @"{8, 2}"], [@"{4, 4}", @"{8, 2}", @"{10, 4}"]];
+
+    [self layOutFourLinesWithView:view];
+
+    for (var i = 0; i < heights.length; i++)
+    {
+        var lines = [self linesLaidOutAfter:function()
+        {
+            [view setFrameSize:CGSizeMake(10.0, heights[i])];
+            [layoutManager invalidateLayoutForCharacterRange:CPMakeRange(8, 1) actualCharacterRange:nil];
+        }];
+
+        [self assert:expectedLines[i] equals:lines message:@"height " + heights[i]];
+    }
 }
 
 // MARK: - After an exception

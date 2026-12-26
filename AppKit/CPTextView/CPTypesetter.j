@@ -880,7 +880,7 @@ var _CPTypesetterIsLineEnd = function(aCharCode)
 
     var fragment = [_layoutManager _appendNewLineFragmentInTextContainer:_currentTextContainer forGlyphRange:lineRange];
 
-    fragment._isClipped = [_line isTooLong] && _lineBreakMode === CPLineBreakByClipping;
+    [fragment setClipped:[_line isTooLong] && _lineBreakMode === CPLineBreakByClipping];
 
     // Only a line that wraps is justified. The last line of a paragraph stays left aligned, as in Cocoa.
     if ([_currentParagraph alignment] === CPJustifiedTextAlignment && [_line isWordWrapped])
@@ -954,7 +954,7 @@ var _CPTypesetterIsLineEnd = function(aCharCode)
     for (var i = 0; i < spaceCount; i++)
         advancements[spaceIndexes[i]].width += extraWidth;
 
-    [aFragment _setWordSpacing:extraWidth fromIndex:lineStart + justifiedStart];
+    [aFragment setWordSpacing:extraWidth fromIndex:lineStart + justifiedStart];
 
     return extraWidth * spaceCount;
 }
@@ -1007,8 +1007,9 @@ var _CPTypesetterIsLineEnd = function(aCharCode)
     if (![_line isTooLong] || ![self _truncatesLine])
         return;
 
-    var lineStart = aFragment._range.location,
-        lineEnd = CPMaxRange(aFragment._range),
+    var lineRange = [aFragment range],
+        lineStart = lineRange.location,
+        lineEnd = CPMaxRange(lineRange),
         availableWidth = MAX(0.0, _rightMargin - _lineOrigin.x),
         frames = [aFragment glyphFrames];
 
@@ -1058,13 +1059,13 @@ var _CPTypesetterIsLineEnd = function(aCharCode)
     var ellipsisWidth = MIN(ellipsis.width, availableWidth),
         textWidth = keptWidth + ellipsisWidth;
 
-    [aFragment _replaceGlyphsInRange:missingRange withEllipsis:ellipsis.run width:ellipsisWidth];
-    [self _placeTextInGlyphRange:aFragment._range
+    [aFragment replaceGlyphsInRange:missingRange withEllipsis:ellipsis.run width:ellipsisWidth];
+    [self _placeTextInGlyphRange:lineRange
                             from:_lineOrigin.x + [self _offsetOfAlignedText:textWidth inWidth:availableWidth]
                            width:textWidth
-                             top:CGRectGetMinY(aFragment._fragmentRect)];
-    [aFragment _placeGlyphs];
-    aFragment._isClipped = ellipsisWidth < ellipsis.width;
+                             top:CGRectGetMinY([aFragment fragmentRect])];
+    [aFragment placeGlyphs];
+    [aFragment setClipped:ellipsisWidth < ellipsis.width];
 }
 
 /* @ignore

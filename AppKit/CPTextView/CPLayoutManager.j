@@ -30,9 +30,8 @@
 @import "CPTypesetter.j"
 @import "CPFont.j"
 @import "CPCompatibility.j"
+@import "_CPLineFragment.j"
 @import "_CPTextDecoration.j"
-@import "_CPTextRun.j"
-@import "_CPTextRunElement.j"
 
 @global _MakeRangeFromAbs
 @global CPTextStorageEditedCharacters
@@ -44,32 +43,6 @@ function _isNewlineCharacter(chr)
 {
     return (chr === '\n' || chr === '\r');
 }
-
-function _RectEqualToRectHorizontally(lhsRect, rhsRect)
-{
-    return (lhsRect.origin.x == rhsRect.origin.x &&
-            lhsRect.size.width == rhsRect.size.width &&
-            lhsRect.size.height == rhsRect.size.height);
-}
-
-/*
-    Sets the shadow of a text in a graphics port. A transformation does not change a shadow, neither in AppKit nor on a
-    canvas. On a high-resolution screen the canvas has a base scale, which makes everything else larger, so the shadow
-    has to be made larger here.
-*/
-var _CPSetShadowOfText = function(aGraphicsPort, aShadow)
-{
-    var color = [aShadow shadowColor];
-
-    if (!color)
-        return;
-
-    var offset = [aShadow shadowOffset],
-        scale = aGraphicsPort._baseScale || 1.0;
-
-    CGContextSetShadowWithColor(aGraphicsPort, CGSizeMake(offset.width * scale, offset.height * scale), [aShadow shadowBlurRadius] * scale, color);
-};
-
 
 /*
     The delegate of a layout manager is told when the layout changes, and decides which temporary attributes are drawn.
@@ -122,7 +95,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 
     CPMutableArray  _lineFragments;
     CPMutableArray  _lineFragmentsForRescue;
-    id              _extraLineFragment;
+    JSObject        _extraLineFragment;     // the rectangles and the text container of the empty line after a last line end
 
     CPAttributedString _temporaryAttributes;    // the characters of the text storage, with the temporary attributes
 
@@ -226,11 +199,11 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     var delegate = _delegate,
         layoutNumber = _numberOfLayouts,
         isComplete = _hasCompleteLayout,
-        lastLine = _extraLineFragment || [_lineFragments lastObject],
         firstContainer = [self textContainerForGlyphAtIndex:anIndex effectiveRange:nil withoutAdditionalLayout:YES],
+        lastContainer = [self extraLineFragmentTextContainer] || [[_lineFragments lastObject] textContainer],
 
         // An empty text has no line. It begins and ends in the first text container.
-        lastIndex = lastLine ? [_textContainers indexOfObjectIdenticalTo:lastLine._textContainer] : 0,
+        lastIndex = lastContainer ? [_textContainers indexOfObjectIdenticalTo:lastContainer] : 0,
         firstIndex = firstContainer ? [_textContainers indexOfObjectIdenticalTo:firstContainer] : lastIndex;
 
     for (var i = firstIndex; i <= lastIndex; i++)
@@ -392,7 +365,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 */
 - (void)_removeAllLineFragments
 {
-    [_lineFragments makeObjectsPerformSelector:@selector(_removeFromTextView)];
+    [_lineFragments makeObjectsPerformSelector:@selector(removeFromTextView)];
 
     _lineFragments = [[CPMutableArray alloc] init];
     _lineFragmentsForRescue = nil;
@@ -496,7 +469,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 
     if (_hasInvalidLayout)
     {
-        while (count > 0 && _lineFragments[count - 1]._isInvalid)
+        while (count > 0 && [_lineFragments[count - 1] isInvalid])
             count--;
     }
 
@@ -557,33 +530,17 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     if (![self numberOfGlyphs])
         return CGRectMake(0, 0, 1, 12);    // crude hack to give a cursor in an empty doc.
 
-    var fragments = _objectsInRange(_lineFragments, aRange),
-        rect = nil,
-        c = [fragments count];
+    var rect = nil;
 
-    for (var i = 0; i < c; i++)
+    [_lineFragments _objectsAroundGlyphRange:aRange].forEach(function(aFragment)
     {
-        var fragment = fragments[i];
+        var lineRect = [aFragment textContainer] === container ? [aFragment rectOfGlyphsInRange:aRange] : nil;
 
-        if (fragment._textContainer === container)
-        {
-            var frames = [fragment glyphFrames],
-                l = frames ? frames.length : 0;
+        if (lineRect)
+            rect = rect ? CGRectUnion(rect, lineRect) : lineRect;
+    });
 
-            for (var j = 0; j < l; j++)
-            {
-                if (CPLocationInRange(fragment._range.location + j, aRange))
-                {
-                    if (!rect)
-                        rect = CGRectCreateCopy(frames[j]);
-                    else
-                        rect = CGRectUnion(rect, frames[j]);
-                }
-            }
-        }
-    }
-
-    return rect ? rect : CGRectMakeZero();
+    return rect || CGRectMakeZero();
 }
 
 - (CPRange)glyphRangeForTextContainer:(CPTextContainer)aTextContainer
@@ -599,23 +556,26 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 */
 - (CPRange)_rangeOfLinesInTextContainer:(CPTextContainer)aTextContainer
 {
-    var range = nil,
-        c = [_lineFragments count];
+    return [self _rangeOfLineFragments:[self _lineFragmentsInTextContainer:aTextContainer]] || CPMakeRange(CPNotFound, 0);
+}
 
-    for (var i = 0; i < c; i++)
-    {
-        var fragment = _lineFragments[i];
+/* @ignore
+    Returns the lines in a text container, and does not lay the text out.
+*/
+- (CPArray)_lineFragmentsInTextContainer:(CPTextContainer)aTextContainer
+{
+    return _lineFragments.filter(function(aFragment) { return [aFragment textContainer] === aTextContainer; });
+}
 
-        if (fragment._textContainer === aTextContainer)
-        {
-            if (!range)
-                range = CPMakeRangeCopy(fragment._range);
-            else
-                range = CPUnionRange(range, fragment._range);
-        }
-    }
+/* @ignore
+    Returns the range from the start of the first to the end of the last of some lines, or \c nil if there are none.
+*/
+- (CPRange)_rangeOfLineFragments:(CPArray)someLineFragments
+{
+    if (!someLineFragments.length)
+        return nil;
 
-    return range ? range : CPMakeRange(CPNotFound, 0);
+    return CPUnionRange([someLineFragments[0] range], [[someLineFragments lastObject] range]);
 }
 
 /*!
@@ -627,7 +587,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 {
     var count = [self _numberOfLaidOutLineFragments];
 
-    return count ? MIN(CPMaxRange(_lineFragments[count - 1]._range), [self numberOfCharacters]) : 0;
+    return count ? MIN(CPMaxRange([_lineFragments[count - 1] range]), [self numberOfCharacters]) : 0;
 }
 
 /* @ignore
@@ -637,22 +597,13 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 {
     [self _ensureLayout];
 
-    var numberOfLines = 0,
-        count = _lineFragments.length;
-
-    for (var i = 0; i < count; i++)
-    {
-        if (_lineFragments[i]._textContainer === aTextContainer)
-            numberOfLines++;
-    }
-
-    return numberOfLines;
+    return [self _lineFragmentsInTextContainer:aTextContainer].length;
 }
 
 - (void)_removeInvalidLineFragments
 {
     _lineFragmentsForRescue = [_lineFragments copy];
-    [_lineFragmentsForRescue makeObjectsPerformSelector:@selector(_deinvalidate)];
+    [_lineFragmentsForRescue makeObjectsPerformSelector:@selector(validate)];
 
     if (_removeInvalidLineFragmentsRange && _removeInvalidLineFragmentsRange.length && _lineFragments.length)
     {
@@ -669,8 +620,8 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 
     for (var i = 0; i < l; i++)
     {
-        if (_lineFragmentsForRescue[i]._isInvalid)
-            [_lineFragmentsForRescue[i] _removeFromTextView];
+        if ([_lineFragmentsForRescue[i] isInvalid])
+            [_lineFragmentsForRescue[i] removeFromTextView];
     }
 }
 
@@ -688,9 +639,9 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     {
         for (var i = 0; i < l; i++)
         {
-            if (_lineFragments[i]._isInvalid)
+            if ([_lineFragments[i] isInvalid])
             {
-                startIndex = _lineFragments[i]._range.location;
+                startIndex = [_lineFragments[i] range].location;
                 removeRange.location = i;
                 removeRange.length = l - i;
                 break;
@@ -698,8 +649,8 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
         }
 
         // start one line above current line to make sure that a word can jump up
-        if (startIndex == CPNotFound && CPMaxRange (_lineFragments[l - 1]._range) < [_textStorage length])
-            startIndex =  CPMaxRange(_lineFragments[l - 1]._range);
+        if (startIndex == CPNotFound && CPMaxRange([_lineFragments[l - 1] range]) < [_textStorage length])
+            startIndex = CPMaxRange([_lineFragments[l - 1] range]);
     }
     else
     {
@@ -749,7 +700,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 
         if (!isComplete)
         {
-            [_lineFragmentsForRescue makeObjectsPerformSelector:@selector(_removeFromTextView)];
+            [_lineFragmentsForRescue makeObjectsPerformSelector:@selector(removeFromTextView)];
             [self _removeAllLineFragments];
         }
 
@@ -781,7 +732,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     // 2. REVERSE SEARCH: The fragment we want is almost always at the end.
     for (; targetLine >= 0; targetLine--)
     {
-        if (CPLocationInRange(location, _lineFragments[targetLine]._range))
+        if (CPLocationInRange(location, [_lineFragments[targetLine] range]))
         {
             found = YES;
             break;
@@ -796,9 +747,11 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 
     var startLineForDOMRemoval = targetLine,
         isIdentical = YES,
-        newLineFragment= _lineFragments[targetLine],
+        newLineFragment = _lineFragments[targetLine],
         oldLineFragment = _lineFragmentsForRescue[targetLine],
-        oldLength = CPMaxRange([_lineFragmentsForRescue lastObject]._range),
+        newRange = [newLineFragment range],
+        oldRange = [oldLineFragment range],
+        oldLength = CPMaxRange([[_lineFragmentsForRescue lastObject] range]),
         newLength = [[_textStorage string].length],
         removalSkip = 1;
 
@@ -807,7 +760,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
         isIdentical = NO;
 
         // deleting newline in its own line-> move up instead of re-layouting
-        if (newLength < oldLength && oldLineFragment._range.length == 1 && newLineFragment._range.length > 1 && newLineFragment._range.location === oldLineFragment._range.location)
+        if (newLength < oldLength && oldRange.length == 1 && newRange.length > 1 && newRange.location === oldRange.location)
         {
             isIdentical = YES;
             targetLine--;
@@ -815,7 +768,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
         }
 
         // newline entered in its own line-> move down instead of re-layouting
-        if (newLength > oldLength && newLineFragment._range.length == 1 && oldLineFragment._range.length > 1 && newLineFragment._range.location === oldLineFragment._range.location)
+        if (newLength > oldLength && newRange.length == 1 && oldRange.length > 1 && newRange.location === oldRange.location)
         {
             isIdentical = YES;
             startLineForDOMRemoval--;
@@ -825,12 +778,12 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     // patch the linefragments instead of re-layoutung
     if (isIdentical)
     {
-        var rangeOffset = CPMaxRange(_lineFragments[targetLine]._range) - CPMaxRange(_lineFragmentsForRescue[startLineForDOMRemoval]._range);
+        var rangeOffset = CPMaxRange([_lineFragments[targetLine] range]) - CPMaxRange([_lineFragmentsForRescue[startLineForDOMRemoval] range]);
 
         if (ABS(rangeOffset) !== ABS(newLength - oldLength))
             return NO;
 
-        var verticalOffset = CGRectGetMaxY(_lineFragments[targetLine]._fragmentRect) - CGRectGetMaxY(_lineFragmentsForRescue[startLineForDOMRemoval]._fragmentRect),
+        var verticalOffset = CGRectGetMaxY([_lineFragments[targetLine] fragmentRect]) - CGRectGetMaxY([_lineFragmentsForRescue[startLineForDOMRemoval] fragmentRect]),
             l = _lineFragmentsForRescue.length,
             newTargetLine = startLineForDOMRemoval + removalSkip;
 
@@ -838,7 +791,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
         // start after the end of the edited region.
         if (newTargetLine < l && _lastEditedRange)
         {
-            var firstRescuedLineNewLocation = _lineFragmentsForRescue[newTargetLine]._range.location + rangeOffset;
+            var firstRescuedLineNewLocation = [_lineFragmentsForRescue[newTargetLine] range].location + rangeOffset;
 
             if (firstRescuedLineNewLocation < CPMaxRange(_lastEditedRange))
                 return NO;
@@ -846,8 +799,8 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 
         for (; newTargetLine < l; newTargetLine++)
         {
-            _lineFragmentsForRescue[newTargetLine]._isInvalid = NO;    // protect them from final removal
-            [_lineFragmentsForRescue[newTargetLine] _relocateVerticallyByY:verticalOffset rangeOffset:rangeOffset];
+            [_lineFragmentsForRescue[newTargetLine] validate];    // protect them from final removal
+            [_lineFragmentsForRescue[newTargetLine] moveByGlyphs:rangeOffset downBy:verticalOffset];
             _lineFragments.push(_lineFragmentsForRescue[newTargetLine]);
         }
 
@@ -860,8 +813,8 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
         */
         if (_extraLineFragment)
         {
-            _extraLineFragment._fragmentRect.origin.y += verticalOffset;
-            _extraLineFragment._usedRect.origin.y += verticalOffset;
+            _extraLineFragment.fragmentRect.origin.y += verticalOffset;
+            _extraLineFragment.usedRect.origin.y += verticalOffset;
         }
     }
 
@@ -870,16 +823,14 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 
 - (void)invalidateDisplayForGlyphRange:(CPRange)range
 {
-    var lineFragments = _objectsInRange(_lineFragments, range);
-
-    for (var i = 0; i < lineFragments.length; i++)
+    [_lineFragments _objectsAroundGlyphRange:range].forEach(function(aFragment)
     {
-        var textView = [lineFragments[i]._textContainer textView],
+        var textView = [[aFragment textContainer] textView],
             origin = [textView textContainerOrigin];
 
         if (textView)
-            [textView setNeedsDisplayInRect:CGRectOffset(lineFragments[i]._fragmentRect, origin.x, origin.y)];
-    }
+            [textView setNeedsDisplayInRect:CGRectOffset([aFragment fragmentRect], origin.x, origin.y)];
+    });
 }
 
 /*!
@@ -913,7 +864,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     for (var i = 0, count = [_textContainers count]; i < count; i++)
         [[_textContainers[i] textView] setNeedsLayout:YES];
 
-    var firstFragmentIndex = _lineFragments.length ? [_lineFragments _indexOfObject: aRange.location sortedByFunction:_sortRange context:nil] : CPNotFound;
+    var firstFragmentIndex = [_lineFragments _indexOfObjectWithGlyphAtIndex:aRange.location];
 
     if (firstFragmentIndex == CPNotFound)
     {
@@ -939,17 +890,11 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
         firstFragmentIndex = firstFragmentIndex + (firstFragmentIndex ? -1 : 0);
     }
 
-    var fragment = _lineFragments[firstFragmentIndex],
-        range = CPMakeRangeCopy(fragment._range);
+    // This line and all that follow.
+    var invalidLineFragments = _lineFragments.slice(firstFragmentIndex),
+        range = [self _rangeOfLineFragments:invalidLineFragments];
 
-    fragment._isInvalid = YES;
-
-    /* invalidated all fragments that follow */
-    for (var i = firstFragmentIndex + 1; i < _lineFragments.length; i++)
-    {
-        _lineFragments[i]._isInvalid = YES;
-        range = CPUnionRange(range, _lineFragments[i]._range);
-    }
+    [invalidLineFragments makeObjectsPerformSelector:@selector(invalidate)];
 
     if (CPMaxRange(range) < CPMaxRange(aRange))
         range = CPUnionRange(range, aRange);
@@ -1010,59 +955,28 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 */
 - (CPRange)glyphRangeForBoundingRectWithoutAdditionalLayout:(CGRect)aRect inTextContainer:(CPTextContainer)container
 {
-    var c = [_lineFragments count],
-        range;
+    var range = nil;
 
-    for (var i = 0; i < c; i++)
+    [self _lineFragmentsInTextContainer:container].forEach(function(aFragment)
     {
-        var fragment = _lineFragments[i];
+        var glyphRange = [aFragment range];
 
-        if (fragment._textContainer === container)
+        if (!CGRectContainsRect(aRect, [aFragment usedRect]))
         {
-            if (CGRectContainsRect(aRect, fragment._usedRect))
-            {
-                if (!range)
-                    range = CPMakeRangeCopy(fragment._range);
-                else
-                    range = CPUnionRange(range, fragment._range);
-            }
-            else
-            {
-                var glyphRange = CPMakeRange(CPNotFound, 0),
-                    frames = [fragment glyphFrames];
+            glyphRange = [aFragment rangeOfGlyphsInRect:aRect];
 
-                /*
-                    2026-12-24: Problem: the last character of a line that is partly in view was left out.
-                    Cause: the length was counted from the second character on. It is now the distance to the
-                    last character in view, because missing text between two characters has no room to count.
-                */
-                for (var j = 0; j < frames.length; j++)
-                {
-                    if (CGRectIntersectsRect(aRect, frames[j]))
-                    {
-                        if (glyphRange.location == CPNotFound)
-                            glyphRange.location = fragment._range.location + j;
+            if (glyphRange.location === CPNotFound)
+                return;
 
-                        glyphRange.length = fragment._range.location + j + 1 - glyphRange.location;
-                    }
-                }
-
-                if (glyphRange.location != CPNotFound)
-                {
-                    // Only the first place of an emoji has a width. The lines can be older than the text.
-                    if (CPMaxRange(glyphRange) <= [_textStorage length])
-                        glyphRange = [[_textStorage string] rangeOfComposedCharacterSequencesForRange:glyphRange];
-
-                    if (!range)
-                        range = CPMakeRangeCopy(glyphRange);
-                    else
-                        range = CPUnionRange(range, glyphRange);
-                }
-            }
+            // Only the first place of an emoji has a width. The lines can be older than the text.
+            if (CPMaxRange(glyphRange) <= [_textStorage length])
+                glyphRange = [[_textStorage string] rangeOfComposedCharacterSequencesForRange:glyphRange];
         }
-    }
 
-    return range ? range : CPMakeRange(0,0);
+        range = range ? CPUnionRange(range, glyphRange) : CPMakeRangeCopy(glyphRange);
+    });
+
+    return range || CPMakeRange(0, 0);
 }
 
 /* @ignore
@@ -1074,18 +988,12 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 {
     [self _ensureLayout];
 
-    var range = nil,
-        count = [_lineFragments count];
+    var lineFragments = [self _lineFragmentsInTextContainer:aTextContainer].filter(function(aFragment)
+        {
+            return CGRectIntersectsRect(aRect, [aFragment fragmentRect]);
+        });
 
-    for (var i = 0; i < count; i++)
-    {
-        var fragment = _lineFragments[i];
-
-        if (fragment._textContainer === aTextContainer && CGRectIntersectsRect(aRect, fragment._fragmentRect))
-            range = range ? CPUnionRange(range, fragment._range) : CPMakeRangeCopy(fragment._range);
-    }
-
-    return range || CPMakeRange(0, 0);
+    return [self _rangeOfLineFragments:lineFragments] || CPMakeRange(0, 0);
 }
 
 /* @ignore
@@ -1232,16 +1140,16 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 {
     [self _ensureLayout];
 
-    var lineFragments = _objectsInRange(_lineFragments, aRange);
+    var lineFragments = [_lineFragments _objectsAroundGlyphRange:aRange];
 
     if (!lineFragments.length)
         return;
 
-    if (![self _graphicsPortForTextContainer:lineFragments[0]._textContainer])
+    if (![self _graphicsPortForTextContainer:[lineFragments[0] textContainer]])
     {
         lineFragments.forEach(function(aFragment)
         {
-            [aFragment showGlyphsInRange:aRange inTextView:[aFragment._textContainer textView] atPoint:aPoint];
+            [aFragment showGlyphsInRange:aRange inTextView:[[aFragment textContainer] textView] atPoint:aPoint];
         });
 
         lineFragments = [self _lineFragmentsInViewWithGlyphRange:aRange];
@@ -1273,9 +1181,9 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 */
 - (void)_drawGlyphsOfLineFragment:(_CPLineFragment)aFragment inGlyphRange:(CPRange)aRange atPoint:(CGPoint)aPoint
 {
-    var graphicsPort = [self _graphicsPortForTextContainer:aFragment._textContainer],
-        lineRange = aFragment._range,
-        missingRange = aFragment._truncatedRange,
+    var graphicsPort = [self _graphicsPortForTextContainer:[aFragment textContainer]],
+        lineRange = [aFragment range],
+        missingRange = [aFragment truncatedRange],
         drawnRange = CPIntersectionRange(CPIntersectionRange(aRange, lineRange), CPMakeRange(0, [_textStorage length])),
         location = drawnRange.location;
 
@@ -1297,23 +1205,23 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
             strikethroughStyle = [attributes objectForKey:CPStrikethroughStyleAttributeName];
 
         if (graphicsPort)
-            [aFragment _drawGlyphsInRange:glyphRange withAttributes:attributes atPoint:aPoint inGraphicsPort:graphicsPort];
+            [aFragment drawGlyphsInRange:glyphRange withAttributes:attributes atPoint:aPoint inGraphicsPort:graphicsPort];
         else
-            [aFragment _addTemporaryColor:[attributes objectForKey:CPForegroundColorAttributeName]
-                                   shadow:[attributes objectForKey:CPShadowAttributeName]
-                             inGlyphRange:glyphRange];
+            [aFragment addTemporaryColor:[attributes objectForKey:CPForegroundColorAttributeName]
+                                  shadow:[attributes objectForKey:CPShadowAttributeName]
+                            inGlyphRange:glyphRange];
 
         if (underlineStyle)
             [self underlineGlyphRange:glyphRange
                         underlineType:underlineStyle
-                     lineFragmentRect:CGRectMakeCopy(aFragment._fragmentRect)
+                     lineFragmentRect:CGRectMakeCopy([aFragment fragmentRect])
                lineFragmentGlyphRange:CPMakeRangeCopy(lineRange)
                       containerOrigin:aPoint];
 
         if (strikethroughStyle)
             [self strikethroughGlyphRange:glyphRange
                         strikethroughType:strikethroughStyle
-                         lineFragmentRect:CGRectMakeCopy(aFragment._fragmentRect)
+                         lineFragmentRect:CGRectMakeCopy([aFragment fragmentRect])
                    lineFragmentGlyphRange:CPMakeRangeCopy(lineRange)
                           containerOrigin:aPoint];
 
@@ -1348,7 +1256,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     for (var i = 0; i < ranges.length; i++)
         [self drawUnderlineForGlyphRange:ranges[i]
                            underlineType:underlineVal & ~CPUnderlineStyleByWord
-                          baselineOffset:[self _depthOfGlyphsInRange:ranges[i]]
+                          baselineOffset:[[_lineFragments _objectWithGlyphAtIndex:ranges[i].location] depthOfGlyphsInRange:ranges[i]] || 0.0
                         lineFragmentRect:lineRect
                   lineFragmentGlyphRange:lineGlyphRange
                          containerOrigin:containerOrigin];
@@ -1393,7 +1301,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     for (var i = 0; i < ranges.length; i++)
         [self drawStrikethroughForGlyphRange:ranges[i]
                            strikethroughType:strikethroughVal & ~CPUnderlineStyleByWord
-                              baselineOffset:[self _strikethroughOffsetOfGlyphsInRange:ranges[i]]
+                              baselineOffset:[[_lineFragments _objectWithGlyphAtIndex:ranges[i].location] strikethroughOffsetOfGlyphsInRange:ranges[i]] || 0.0
                             lineFragmentRect:lineRect
                       lineFragmentGlyphRange:lineGlyphRange
                              containerOrigin:containerOrigin];
@@ -1451,40 +1359,6 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 }
 
 /* @ignore
-    Returns the distance from the baseline of the first glyph in aRange down to the bottom of the lowest one.
-*/
-- (float)_depthOfGlyphsInRange:(CPRange)aRange
-{
-    var lineFragment = _objectWithLocationInRange(_lineFragments, aRange.location),
-        runs = lineFragment ? _objectsInRange(lineFragment._runs, aRange) : [],
-        firstRun = lineFragment ? _objectWithLocationInRange(lineFragment._runs, aRange.location) : nil,
-        bottom = [self _descentAtLocation:aRange.location];
-
-    // The glyphs of one run have the same font and the same baseline.
-    for (var i = 0; i < runs.length; i++)
-    {
-        var range = CPIntersectionRange([runs[i] range], aRange);
-
-        if (range.length)
-            bottom = MIN(bottom, [self _descentAtLocation:range.location]);
-    }
-
-    return (firstRun ? [firstRun baselineOffset] : 0.0) - bottom;
-}
-
-/* @ignore
-    Returns the distance from the baseline up to a strikethrough of the glyphs in aRange. Tabs and attachments have
-    no font, so the first text decides.
-*/
-- (float)_strikethroughOffsetOfGlyphsInRange:(CPRange)aRange
-{
-    var lineFragment = _objectWithLocationInRange(_lineFragments, aRange.location),
-        run = lineFragment ? _objectsInRange(lineFragment._runs, aRange).find(function(aRun) { return [aRun font]; }) : nil;
-
-    return run ? [_CPTextDecoration strikethroughOffsetForFont:[run font]] : 0.0;
-}
-
-/* @ignore
     Draws an underline or a strikethrough of the glyphs in aRange, which are on one line. It has the color that the
     first glyph has for this line. In a text view, the line becomes a part of the elements that show the glyphs.
 */
@@ -1493,20 +1367,20 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     if (![aDecoration hasLine])
         return;
 
-    var lineFragment = _objectWithLocationInRange(_lineFragments, aRange.location);
+    var lineFragment = [_lineFragments _objectWithGlyphAtIndex:aRange.location];
 
     if (!lineFragment)
         return;
 
     var attributes = [self _drawingAttributesAtIndex:aRange.location effectiveRange:nil],
-        graphicsPort = [self _graphicsPortForTextContainer:lineFragment._textContainer];
+        graphicsPort = [self _graphicsPortForTextContainer:[lineFragment textContainer]];
 
     [aDecoration setColor:[attributes objectForKey:[aDecoration colorAttributeName]]];
 
     if (graphicsPort)
-        [lineFragment _drawDecoration:aDecoration inGlyphRange:aRange withAttributes:attributes atPoint:aPoint inGraphicsPort:graphicsPort];
+        [lineFragment drawDecoration:aDecoration inGlyphRange:aRange withAttributes:attributes atPoint:aPoint inGraphicsPort:graphicsPort];
     else
-        [lineFragment _addDecoration:aDecoration inGlyphRange:aRange];
+        [lineFragment addDecoration:aDecoration inGlyphRange:aRange];
 }
 
 /* @ignore
@@ -1517,10 +1391,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 */
 - (void)_beginDrawingLinesInGlyphRange:(CPRange)aRange
 {
-    [self _lineFragmentsInViewWithGlyphRange:aRange].forEach(function(aFragment)
-    {
-        aFragment._runs.forEach(function(aRun) { [aRun removeDecorationsAndColors]; });
-    });
+    [[self _lineFragmentsInViewWithGlyphRange:aRange] makeObjectsPerformSelector:@selector(removeDecorationsAndColors)];
 }
 
 /* @ignore
@@ -1528,10 +1399,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 */
 - (void)_endDrawingLinesInGlyphRange:(CPRange)aRange
 {
-    [self _lineFragmentsInViewWithGlyphRange:aRange].forEach(function(aFragment)
-    {
-        aFragment._runs.forEach(function(aRun) { [[aRun element] updateDecorationsAndColors]; });
-    });
+    [[self _lineFragmentsInViewWithGlyphRange:aRange] makeObjectsPerformSelector:@selector(updateDecorationsAndColors)];
 }
 
 /* @ignore
@@ -1540,12 +1408,12 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 */
 - (CPArray)_lineFragmentsInViewWithGlyphRange:(CPRange)aRange
 {
-    return _objectsInRange(_lineFragments, aRange).filter(function(aFragment)
+    return [_lineFragments _objectsAroundGlyphRange:aRange].filter(function(aFragment)
     {
-        var textView = [aFragment._textContainer textView];
+        var textView = [[aFragment textContainer] textView];
 
-        return CPIntersectionRange(aFragment._range, aRange).length > 0 &&
-               (!textView || CGRectIntersectsRect([textView exposedRect], aFragment._fragmentRect));
+        return CPIntersectionRange([aFragment range], aRange).length > 0 &&
+               (!textView || CGRectIntersectsRect([textView exposedRect], [aFragment fragmentRect]));
     });
 }
 
@@ -1611,10 +1479,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     [self _ensureLayout];
 
     // The nearest line.
-    var fragments = _lineFragments.filter(function(aFragment)
-        {
-            return aFragment._textContainer === aTextContainer;
-        }),
+    var fragments = [self _lineFragmentsInTextContainer:aTextContainer],
         count = fragments.length,
         nearestFragment = nil,
         nearestDistance = Infinity;
@@ -1622,15 +1487,15 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     if (!count)
         return {index: [self firstUnlaidCharacterIndex], fraction: 0.0};
 
-    if (aPoint.y < CGRectGetMinY(fragments[0]._fragmentRect))
-        return {index: fragments[0]._range.location, fraction: 0.0};
+    if (aPoint.y < CGRectGetMinY([fragments[0] fragmentRect]))
+        return {index: [fragments[0] range].location, fraction: 0.0};
 
-    if (aPoint.y >= CGRectGetMaxY(fragments[count - 1]._fragmentRect))
+    if (aPoint.y >= CGRectGetMaxY([fragments[count - 1] fragmentRect]))
         return {index: [self _startOfLastCharacterInLineFragment:fragments[count - 1]], fraction: 1.0};
 
     for (var i = 0; i < count; i++)
     {
-        var rect = fragments[i]._fragmentRect,
+        var rect = [fragments[i] fragmentRect],
             distance = MAX(CGRectGetMinY(rect) - aPoint.y, aPoint.y - CGRectGetMaxY(rect), 0.0);
 
         // A point on the border of two lines belongs to the lower one.
@@ -1643,7 +1508,8 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 
     // The nearest glyph on that line.
     var frames = [nearestFragment glyphFrames],
-        nearestIndex = nearestFragment._range.location,
+        firstIndex = [nearestFragment range].location,
+        nearestIndex = firstIndex,
         nearestFrame = nil;
 
     nearestDistance = Infinity;
@@ -1660,7 +1526,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
         {
             nearestDistance = distance;
             nearestFrame = frames[i];
-            nearestIndex = nearestFragment._range.location + i;
+            nearestIndex = firstIndex + i;
         }
     }
 
@@ -1680,15 +1546,15 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 */
 - (unsigned)_startOfCharacterAtIndex:(unsigned)anIndex inLineFragment:(_CPLineFragment)aFragment
 {
-    var start = aFragment._range.location,
-        string = [[_textStorage string] substringWithRange:aFragment._range];
+    var start = [aFragment range].location,
+        string = [[_textStorage string] substringWithRange:[aFragment range]];
 
     return start + [string rangeOfComposedCharacterSequenceAtIndex:anIndex - start].location;
 }
 
 - (unsigned)_startOfLastCharacterInLineFragment:(_CPLineFragment)aFragment
 {
-    return [self _startOfCharacterAtIndex:CPMaxRange(aFragment._range) - 1 inLineFragment:aFragment];
+    return [self _startOfCharacterAtIndex:CPMaxRange([aFragment range]) - 1 inLineFragment:aFragment];
 }
 
 
@@ -1946,16 +1812,10 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 */
 - (void)textContainerChangedTextView:(CPTextContainer)aContainer
 {
-    var count = _lineFragments.length;
-
-    for (var i = 0; i < count; i++)
-    {
-        if (_lineFragments[i]._textContainer === aContainer)
-            [_lineFragments[i] _removeFromTextView];
-    }
+    [[self _lineFragmentsInTextContainer:aContainer] makeObjectsPerformSelector:@selector(removeFromTextView)];
 
     // Without lines there is nothing to fit the text view to, and it keeps its size.
-    if (count)
+    if (_lineFragments.length)
         [[aContainer textView] sizeToFit];
 }
 
@@ -1973,11 +1833,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 
 - (void)setTextContainer:(CPTextContainer)aTextContainer forGlyphRange:(CPRange)glyphRange
 {
-    var fragments = _objectsInRange(_lineFragments, glyphRange),
-        l = fragments.length;
-
-    for (var i = 0; i < l; i++)
-        fragments[i]._textContainer = aTextContainer;
+    [_lineFragments _objectsAroundGlyphRange:glyphRange].forEach(function(aFragment) { [aFragment setTextContainer:aTextContainer]; });
 }
 
 /* @ignore
@@ -1986,66 +1842,30 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 */
 - (_CPLineFragment)_lineFragmentForLocation:(unsigned)aLocation
 {
-    return _objectWithLocationInRange(_lineFragments, aLocation) || [_lineFragments lastObject];
+    return [_lineFragments _objectWithGlyphAtIndex:aLocation] || [_lineFragments lastObject];
 }
 
-- (double)_characterOffsetAtLocation:(unsigned)location
+/* @ignore
+    Returns the distance from the top of its line down to the top of the character at aLocation.
+*/
+- (double)_characterOffsetAtLocation:(unsigned)aLocation
 {
-    var lineFragment = _objectWithLocationInRange(_lineFragments, location);
-
-    if (!lineFragment)
-        return 0.0;
-
-    var index = location - lineFragment._range.location;
-
-    if (index < 0 || !lineFragment._glyphsOffsets || index >= lineFragment._glyphsOffsets.length)
-        return 0.0;
-
-    var offset = lineFragment._glyphsOffsets[index];
-    return (offset === undefined) ? 0.0 : offset;
-}
-
-- (double)_descentAtLocation:(unsigned)location
-{
-    var lineFragment = _objectWithLocationInRange(_lineFragments, location);
-
-    if (!lineFragment)
-        return 0.0;
-
-    var index = location - lineFragment._range.location;
-
-    if (index < 0 || !lineFragment._glyphsFrames || index >= lineFragment._glyphsFrames.length)
-        return 0.0;
-
-    var frame = lineFragment._glyphsFrames[index];
-    return (frame && frame._descent !== undefined) ? frame._descent : 0.0;
+    return [[_lineFragments _objectWithGlyphAtIndex:aLocation] offsetOfGlyphAtIndex:aLocation] || 0.0;
 }
 
 - (void)setLineFragmentRect:(CGRect)fragmentRect forGlyphRange:(CPRange)glyphRange usedRect:(CGRect)usedRect
 {
-    var lineFragment = _objectWithLocationInRange(_lineFragments, glyphRange.location);
-
-    if (lineFragment)
-    {
-        lineFragment._fragmentRect = CGRectCreateCopy(fragmentRect);
-        lineFragment._usedRect = CGRectCreateCopy(usedRect);
-    }
+    [[_lineFragments _objectWithGlyphAtIndex:glyphRange.location] setFragmentRect:fragmentRect usedRect:usedRect];
 }
 
 - (void)_setAdvancements:(CPArray)someAdvancements forGlyphRange:(CPRange)glyphRange
 {
-    var lineFragment = _objectWithLocationInRange(_lineFragments, glyphRange.location);
-
-    if (lineFragment)
-        [lineFragment setAdvancements:someAdvancements];
+    [[_lineFragments _objectWithGlyphAtIndex:glyphRange.location] setAdvancements:someAdvancements];
 }
 
 - (void)setLocation:(CGPoint)aPoint forStartOfGlyphRange:(CPRange)glyphRange
 {
-    var lineFragment = _objectWithLocationInRange(_lineFragments, glyphRange.location);
-
-    if (lineFragment)
-        lineFragment._location = CGPointCreateCopy(aPoint);
+    [[_lineFragments _objectWithGlyphAtIndex:glyphRange.location] setLocation:aPoint];
 }
 
 /*!
@@ -2054,41 +1874,22 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 */
 - (CGRect)extraLineFragmentRect
 {
-    if (_extraLineFragment)
-        return CGRectCreateCopy(_extraLineFragment._fragmentRect);
-
-    return CGRectMakeZero();
+    return _extraLineFragment ? CGRectMakeCopy(_extraLineFragment.fragmentRect) : CGRectMakeZero();
 }
 
 - (CPTextContainer)extraLineFragmentTextContainer
 {
-    if (_extraLineFragment)
-        return _extraLineFragment._textContainer;
-
-    return nil;
+    return _extraLineFragment ? _extraLineFragment.textContainer : nil;
 }
 
 - (CGRect)extraLineFragmentUsedRect
 {
-    if (_extraLineFragment)
-        return CGRectCreateCopy(_extraLineFragment._usedRect);
-
-    return CGRectMakeZero();
+    return _extraLineFragment ? CGRectMakeCopy(_extraLineFragment.usedRect) : CGRectMakeZero();
 }
 
 - (void)setExtraLineFragmentRect:(CGRect)rect usedRect:(CGRect)usedRect textContainer:(CPTextContainer)textContainer
 {
-    if (textContainer)
-    {
-        _extraLineFragment = {};
-        _extraLineFragment._fragmentRect = CGRectCreateCopy(rect);
-        _extraLineFragment._usedRect = CGRectCreateCopy(usedRect);
-        _extraLineFragment._textContainer = textContainer;
-    }
-    else
-    {
-        _extraLineFragment = nil;
-    }
+    _extraLineFragment = textContainer ? {fragmentRect: CGRectMakeCopy(rect), usedRect: CGRectMakeCopy(usedRect), textContainer: textContainer} : nil;
 }
 
 /*!
@@ -2105,16 +1906,13 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 
     for (var i = 0; i < l; i++)
     {
-        if (_lineFragments[i]._textContainer === textContainer)
-        {
-            if (rect)
-                rect = CGRectUnion(rect, _lineFragments[i]._usedRect);
-            else
-                rect = CGRectCreateCopy(_lineFragments[i]._usedRect);
-        }
+        var usedRect = [_lineFragments[i] usedRect];
+
+        if ([_lineFragments[i] textContainer] === textContainer)
+            rect = rect ? CGRectUnion(rect, usedRect) : CGRectMakeCopy(usedRect);
     }
 
-    return rect ? rect : CGRectMakeZero();
+    return rect || CGRectMakeZero();
 }
 
 - (CGRect)lineFragmentRectForGlyphAtIndex:(unsigned)glyphIndex effectiveRange:(CPRangePointer)effectiveGlyphRange
@@ -2135,18 +1933,18 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     if (!flag)
         [self _ensureLayout];
 
-    var lineFragment = _objectWithLocationInRange(_lineFragments, glyphIndex);
+    var lineFragment = [_lineFragments _objectWithGlyphAtIndex:glyphIndex];
 
     if (!lineFragment)
         return CGRectMakeZero();
 
     if (effectiveGlyphRange)
     {
-        effectiveGlyphRange.location = lineFragment._range.location;
-        effectiveGlyphRange.length = lineFragment._range.length;
+        effectiveGlyphRange.location = [lineFragment range].location;
+        effectiveGlyphRange.length = [lineFragment range].length;
     }
 
-    return CGRectCreateCopy(lineFragment._fragmentRect);
+    return CGRectMakeCopy([lineFragment fragmentRect]);
 }
 
 - (CGRect)lineFragmentUsedRectForGlyphAtIndex:(unsigned)glyphIndex effectiveRange:(CPRangePointer)effectiveGlyphRange
@@ -2163,18 +1961,18 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     if (!flag)
         [self _ensureLayout];
 
-    var lineFragment = _objectWithLocationInRange(_lineFragments, glyphIndex);
+    var lineFragment = [_lineFragments _objectWithGlyphAtIndex:glyphIndex];
 
     if (!lineFragment)
         return CGRectMakeZero();
 
     if (effectiveGlyphRange)
     {
-        effectiveGlyphRange.location = lineFragment._range.location;
-        effectiveGlyphRange.length = lineFragment._range.length;
+        effectiveGlyphRange.location = [lineFragment range].location;
+        effectiveGlyphRange.length = [lineFragment range].length;
     }
 
-    return CGRectCreateCopy(lineFragment._usedRect);
+    return CGRectMakeCopy([lineFragment usedRect]);
 }
 
 /*!
@@ -2190,12 +1988,9 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 {
     [self _ensureLayout];
 
-    var lineFragment = _objectWithLocationInRange(_lineFragments, glyphIndex);
+    var truncatedRange = [[_lineFragments _objectWithGlyphAtIndex:glyphIndex] truncatedRange];
 
-    if (!lineFragment || !lineFragment._truncatedRange)
-        return CPMakeRange(CPNotFound, 0);
-
-    return CPMakeRangeCopy(lineFragment._truncatedRange);
+    return truncatedRange ? CPMakeRangeCopy(truncatedRange) : CPMakeRange(CPNotFound, 0);
 }
 
 /*!
@@ -2214,23 +2009,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     */
     [self _ensureLayout];
 
-    var lineFragment = _objectWithLocationInRange(_lineFragments, index);
-
-    if (!lineFragment)
-        return CGPointMakeZero();
-
-    var frame = [lineFragment glyphFrames][index - lineFragment._range.location],
-        run = _objectWithLocationInRange(lineFragment._runs, index),
-        location = CGPointCreateCopy(lineFragment._location);
-
-    // A typesetter that sets no advancements leaves the glyphs without frames.
-    if (frame)
-        location.x = CGRectGetMinX(frame) - CGRectGetMinX(lineFragment._fragmentRect);
-
-    if (run)
-        location.y -= [run baselineOffset];
-
-    return location;
+    return [[_lineFragments _objectWithGlyphAtIndex:index] locationOfGlyphAtIndex:index] || CGPointMakeZero();
 }
 
 /*!
@@ -2251,20 +2030,17 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     if (!flag)
         [self _ensureLayout];
 
-    var lineFragment = _objectWithLocationInRange(_lineFragments, index);
+    var textContainer = [[_lineFragments _objectWithGlyphAtIndex:index] textContainer];
 
-    if (!lineFragment)
-        return nil;
-
-    if (effectiveGlyphRange)
+    if (textContainer && effectiveGlyphRange)
     {
-        var range = [self _rangeOfLinesInTextContainer:lineFragment._textContainer];
+        var range = [self _rangeOfLinesInTextContainer:textContainer];
 
         effectiveGlyphRange.location = range.location;
         effectiveGlyphRange.length = range.length;
     }
 
-    return lineFragment._textContainer;
+    return textContainer;
 }
 
 /*!
@@ -2309,33 +2085,21 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     [self _ensureLayout];
 
     var rectArray = [],
-        lineFragments = _objectsInRange(_lineFragments, charRange),
         containerWidth = [container _layoutSize].width,
         endOfSelection = selectedCharRange.location === CPNotFound ? 0 : MIN(CPMaxRange(selectedCharRange), [_textStorage length]);
 
-    for (var i = 0; i < lineFragments.length; i++)
+    [_lineFragments _objectsAroundGlyphRange:charRange].forEach(function(aFragment)
     {
-        var fragment = lineFragments[i],
-            frames = [fragment glyphFrames],
-            rect = nil;
-
-        if (fragment._textContainer !== container || !frames)
-            continue;
-
-        for (var j = 0; j < frames.length; j++)
-        {
-            if (frames[j] && CPLocationInRange(fragment._range.location + j, charRange))
-                rect = rect ? CGRectUnion(rect, frames[j]) : CGRectCreateCopy(frames[j]);
-        }
+        var rect = [aFragment textContainer] === container ? [aFragment rectOfGlyphsInRange:charRange] : nil;
 
         if (!rect)
-            continue;
+            return;
 
-        if (endOfSelection > CPMaxRange(fragment._range))
+        if (endOfSelection > CPMaxRange([aFragment range]))
             rect.size.width = containerWidth - rect.origin.x;
 
         rectArray.push(rect);
-    }
+    });
 
     return rectArray;
 }
@@ -2364,471 +2128,6 @@ var CPLayoutManagerTextStorageKey  = @"CPLayoutManagerTextStorageKey";
 - (void)encodeWithCoder:(CPCoder)aCoder
 {
     [aCoder encodeObject:_textStorage forKey:CPLayoutManagerTextStorageKey];
-}
-
-@end
-
-
-@implementation CPArray (SortedSearching)
-
-- (unsigned)_indexOfObject:(id)anObject sortedByFunction:(Function)aFunction context:(id)aContext
-{
-    var length= self.length;
-
-    if (!aFunction)
-        return CPNotFound;
-
-    if (length === 0)
-        return -1;
-
-    var mid,
-        c,
-        first = 0,
-        last = length - 1;
-
-    while (first <= last)
-    {
-        mid = FLOOR((first + last) / 2);
-        c = aFunction(anObject, self[mid], aContext);
-
-        if (c > 0)
-        {
-            first = mid + 1;
-        }
-        else if (c < 0)
-        {
-            last = mid - 1;
-        }
-        else
-        {
-            while (mid < length - 1 && aFunction(anObject, self[mid + 1], aContext) == CPOrderedSame)
-                mid++;
-
-            return mid;
-        }
-    }
-
-    var result = -first - 1;
-
-    return result >= 0 ? result : CPNotFound;
-}
-
-@end
-
-var _sortRange = function(location, anObject)
-{
-    if (CPLocationInRange(location, anObject._range))
-        return CPOrderedSame;
-    else if (CPMaxRange(anObject._range) <= location)
-        return CPOrderedDescending;
-    else
-        return CPOrderedAscending;
-}
-
-var _objectWithLocationInRange = function(aList, aLocation)
-{
-    var index = [aList _indexOfObject:aLocation sortedByFunction:_sortRange context:nil];
-
-    if (index != CPNotFound)
-        return aList[index];
-
-    return nil;
-}
-
-var _objectsInRange = function(aList, aRange)
-{
-    var firstIndex = [aList _indexOfObject:aRange.location sortedByFunction:_sortRange context:nil],
-        lastIndex = [aList _indexOfObject:CPMaxRange(aRange) sortedByFunction:_sortRange context:nil];
- 
-    if (firstIndex === CPNotFound)
-        firstIndex = 0;
-
-   if (lastIndex === CPNotFound)
-        lastIndex = aList.length - 1;
-
-    return aList.slice(firstIndex, lastIndex + 1);
-}
-
-@implementation _CPLineFragment : CPObject
-{
-    CPArray         _glyphsFrames @accessors(getter=glyphFrames);
-    CPArray         _glyphsOffsets;
-
-    BOOL            _isInvalid;
-    BOOL            _isClipped;
-    CGRect          _fragmentRect;
-    CGRect          _usedRect;
-    CGPoint         _location;
-    CPRange         _range;
-    CPRange         _truncatedRange;    // the text that is missing from the line, nil if none is
-    CPTextContainer _textContainer;
-    CPMutableArray  _runs;
-}
-
-// MARK: -
-// MARK: Init methods
-
-- (id)initWithRange:(CPRange)aRange textContainer:(CPTextContainer)aContainer textStorage:(CPTextStorage)textStorage
-{
-    if (self = [super init])
-    {
-        _fragmentRect = CGRectMakeZero();
-        _usedRect = CGRectMakeZero();
-        _location = CGPointMakeZero();
-        _range = CPMakeRangeCopy(aRange);
-        _textContainer = aContainer;
-        _isInvalid = NO;
-        _isClipped = NO;
-        _runs = [_CPTextRun runsForGlyphRange:_range textStorage:textStorage];
-        _glyphsFrames = [];
-        _glyphsOffsets = [];
-    }
-
-    return self;
-}
-
-- (void)setAdvancements:(CPArray)someAdvancements
-{
-    var count = someAdvancements.length,
-        origin = CGPointMake(_fragmentRect.origin.x + _location.x, _fragmentRect.origin.y),
-        height = _usedRect.size.height;
-
-    _glyphsFrames = new Array(count);
-    _glyphsOffsets = new Array(count);
-
-    for (var i = 0; i < count; i++)
-    {
-        _glyphsFrames[i] = CGRectMake(origin.x, origin.y, someAdvancements[i].width, height);
-        _glyphsFrames[i]._descent = someAdvancements[i].descent;
-        
-        // Align the run's baseline with the common line baseline (_location.y)
-        _glyphsOffsets[i] = _location.y - someAdvancements[i].height;
-        
-        origin.x += someAdvancements[i].width;
-    }
-}
-
-/* @ignore
-    Widens the spaces in the text from anIndex on, as a justified line does. The typesetter has added the same
-    width to the advancements of these spaces.
-    @param aWidth the width that each space gains
-    @param anIndex the beginning of the text that is justified: the character after the last tab, or the first
-    one of the line
-*/
-- (void)_setWordSpacing:(float)aWidth fromIndex:(unsigned)anIndex
-{
-    var count = _runs.length;
-
-    for (var i = 0; i < count; i++)
-    {
-        if ([_runs[i] range].location >= anIndex)
-            [_runs[i] setWordSpacing:aWidth];
-    }
-}
-
-/* @ignore
-    Shows an ellipsis in place of the text in aRange. The first character of that text gets the width of the
-    ellipsis, and the others take no room.
-    @param aRange the range of the missing text
-    @param anEllipsis a run with the ellipsis and its attributes
-    @param aWidth the room that the ellipsis takes
-*/
-- (void)_replaceGlyphsInRange:(CPRange)aRange withEllipsis:(_CPTextRun)anEllipsis width:(float)aWidth
-{
-    var index = aRange.location - _range.location,
-        font = [anEllipsis font],
-        baselineOffset = [anEllipsis baselineOffset],
-        runs = [],
-        count = _runs.length;
-
-    _truncatedRange = CPMakeRangeCopy(aRange);
-
-    for (var i = 0; i < aRange.length; i++)
-        _glyphsFrames[index + i].size.width = 0.0;
-
-    _glyphsFrames[index].size.width = aWidth;
-    _glyphsFrames[index]._descent = ([font descender] || 0.0) + baselineOffset;
-    _glyphsOffsets[index] = _location.y - ([font ascender] || 0.0) - baselineOffset;
-
-    for (var i = 0; i < count; i++)
-    {
-        var run = _runs[i],
-            range = [run range],
-            missingPart = CPIntersectionRange(aRange, range);
-
-        if (!missingPart.length)
-        {
-            runs.push(run);
-            continue;
-        }
-
-        if (range.location < missingPart.location)
-            runs.push([run partForGlyphRange:CPMakeRange(range.location, missingPart.location - range.location)]);
-
-        // The ellipsis takes the place of the first missing part.
-        if (missingPart.location === aRange.location)
-            runs.push([anEllipsis runForGlyphRange:missingPart]);
-        else
-            runs.push([run missingPartForGlyphRange:missingPart]);
-
-        if (CPMaxRange(missingPart) < CPMaxRange(range))
-            runs.push([run partForGlyphRange:CPMakeRange(CPMaxRange(missingPart), CPMaxRange(range) - CPMaxRange(missingPart))]);
-    }
-
-    _runs = runs;
-}
-
-/* @ignore
-    Places the glyphs one after the other again, after their widths or the location of the text have changed.
-*/
-- (void)_placeGlyphs
-{
-    var x = _fragmentRect.origin.x + _location.x,
-        count = _glyphsFrames.length;
-
-    for (var i = 0; i < count; i++)
-    {
-        _glyphsFrames[i].origin.x = x;
-        x += _glyphsFrames[i].size.width;
-    }
-}
-
-- (CPString)description
-{
-    return [super description] +
-        "\n\t_fragmentRect="+CPStringFromRect(_fragmentRect) +
-        "\n\t_usedRect="+CPStringFromRect(_usedRect) +
-        "\n\t_location="+CPStringFromPoint(_location) +
-        "\n\t_range="+CPStringFromRange(_range);
-}
-
-/* @ignore
-    Gives the glyphs in aRange a color and a shadow, see \c -[_CPTextRun addTemporaryColor:shadow:inGlyphRange:].
-*/
-- (void)_addTemporaryColor:(CPColor)aColor shadow:(CPShadow)aShadow inGlyphRange:(CPRange)aRange
-{
-    _objectsInRange(_runs, aRange).forEach(function(aRun) { [aRun addTemporaryColor:aColor shadow:aShadow inGlyphRange:aRange]; });
-}
-
-/* @ignore
-    Adds an underline or a strikethrough to the glyphs in aRange, see \c -[_CPTextRun addDecoration:inGlyphRange:].
-*/
-- (void)_addDecoration:(_CPTextDecoration)aDecoration inGlyphRange:(CPRange)aRange
-{
-    _objectsInRange(_runs, aRange).forEach(function(aRun) { [aRun addDecoration:aDecoration inGlyphRange:aRange]; });
-}
-
-- (void)invalidate
-{
-    _isInvalid = YES;
-}
-
-- (void)_deinvalidate
-{
-    _isInvalid = NO;
-}
-
-/* @ignore
-    Takes the line out of the text view that shows it.
-*/
-- (void)_removeFromTextView
-{
-    _runs.forEach(function(aRun)
-    {
-        [[aRun element] removeFromPage];
-        [aRun setElement:nil];
-    });
-}
-
-/* @ignore
-    Cuts off at the margin what is drawn into a graphics port, if this line is clipped there. At the other sides, parts
-    of a letter can stand outside of the line.
-    @param aPoint the origin of the text container in the graphics port
-*/
-- (void)_clipToMarginAtPoint:(CGPoint)aPoint inGraphicsPort:(CGContext)aGraphicsPort
-{
-    if (!_isClipped)
-        return;
-
-    var left = aPoint.x + CGRectGetMinX(_usedRect),
-        margin = aPoint.x + CGRectGetMaxX(_usedRect) - [_textContainer lineFragmentPadding],
-        height = CGRectGetHeight(_fragmentRect),
-        top = aPoint.y + CGRectGetMinY(_fragmentRect);
-
-    CGContextClipToRect(aGraphicsPort, CGRectMake(left - height, top - height, margin - left + height, 3.0 * height));
-}
-
-/* @ignore
-    Draws the glyphs in aRange into a graphics port. All of them have the same attributes. An attachment is drawn if it
-    has an image that has loaded. A canvas cannot show any other view.
-    @param aPoint the origin of the text container in the graphics port
-*/
-- (void)_drawGlyphsInRange:(CPRange)aRange withAttributes:(CPDictionary)someAttributes atPoint:(CGPoint)aPoint inGraphicsPort:(CGContext)aGraphicsPort
-{
-    var top = aPoint.y + CGRectGetMinY(_fragmentRect),
-        attachment = [someAttributes objectForKey:CPAttachmentAttributeName],
-        image = [attachment isKindOfClass:[CPTextAttachment class]] ? [attachment image] : nil;
-
-    CGContextSaveGState(aGraphicsPort);
-    [self _clipToMarginAtPoint:aPoint inGraphicsPort:aGraphicsPort];
-    CGContextSetFillColor(aGraphicsPort, [someAttributes objectForKey:CPForegroundColorAttributeName] || [CPColor blackColor]);
-
-    // In a text view, an attachment has no shadow either.
-    if (!attachment)
-        _CPSetShadowOfText(aGraphicsPort, [someAttributes objectForKey:CPShadowAttributeName]);
-
-    _objectsInRange(_runs, aRange).forEach(function(aRun)
-    {
-        var range = [aRun range],
-            firstIndex = range.location - _range.location,
-            stringRange = [aRun rangeInStringForGlyphRange:aRange],
-            view = [aRun attachmentView];
-
-        if (stringRange)
-        {
-            var positions = _glyphsFrames.slice(firstIndex, firstIndex + range.length).map(function(aFrame) { return aPoint.x + CGRectGetMinX(aFrame); });
-
-            [aRun drawStringInRange:stringRange
-                        atPositions:positions
-                           baseline:top + _location.y - [aRun baselineOffset]
-                     inGraphicsPort:aGraphicsPort];
-        }
-        else if (view && CPLocationInRange(range.location, aRange) && [image loadStatus] === CPImageLoadStatusCompleted)
-        {
-            var size = [view frameSize];
-
-            CGContextDrawImage(aGraphicsPort, CGRectMake(aPoint.x + CGRectGetMinX(_glyphsFrames[firstIndex]), top + _glyphsOffsets[firstIndex], size.width, size.height), image);
-        }
-    });
-
-    CGContextRestoreGState(aGraphicsPort);
-}
-
-/* @ignore
-    Draws an underline or a strikethrough of the glyphs in aRange into a graphics port, as far as they are text. All of
-    the glyphs have the same attributes.
-    @param aPoint the origin of the text container in the graphics port
-*/
-- (void)_drawDecoration:(_CPTextDecoration)aDecoration inGlyphRange:(CPRange)aRange withAttributes:(CPDictionary)someAttributes atPoint:(CGPoint)aPoint inGraphicsPort:(CGContext)aGraphicsPort
-{
-    var rects = [];
-
-    _objectsInRange(_runs, aRange).forEach(function(aRun)
-    {
-        if (![aRun rangeInStringForGlyphRange:aRange])
-            return;
-
-        var range = CPIntersectionRange([aRun range], aRange),
-            firstIndex = range.location - _range.location;
-
-        rects = rects.concat([aDecoration rectsFrom:aPoint.x + CGRectGetMinX(_glyphsFrames[firstIndex])
-                                                 to:aPoint.x + CGRectGetMaxX(_glyphsFrames[firstIndex + range.length - 1])
-                                                top:aPoint.y + CGRectGetMinY(_fragmentRect) + _glyphsOffsets[firstIndex]
-                                               font:[aRun font]]);
-    });
-
-    CGContextSaveGState(aGraphicsPort);
-    [self _clipToMarginAtPoint:aPoint inGraphicsPort:aGraphicsPort];
-    CGContextSetFillColor(aGraphicsPort, [aDecoration color] || [someAttributes objectForKey:CPForegroundColorAttributeName] || [CPColor blackColor]);
-    _CPSetShadowOfText(aGraphicsPort, [someAttributes objectForKey:CPShadowAttributeName]);
-    CGContextFillRects(aGraphicsPort, rects, rects.length);
-    CGContextRestoreGState(aGraphicsPort);
-}
-
-/* @ignore
-    Shows the glyphs in aRange in a text view. Text is made when its line comes into view, and stays until it is laid
-    out again. An attachment is shown at once.
-    @param aTextView the text view of the text container, or \c nil if it has none
-    @param aPoint the origin of the text container in the text view
-*/
-- (void)showGlyphsInRange:(CPRange)aRange inTextView:(CPTextView)aTextView atPoint:(CGPoint)aPoint
-{
-    var isInView = aTextView && CGRectIntersectsRect([aTextView exposedRect], _fragmentRect),
-        margin = CGRectGetMaxX(_usedRect) - [_textContainer lineFragmentPadding];
-
-    _objectsInRange(_runs, aRange).forEach(function(aRun)
-    {
-        // Without a text view there is nothing that could show the run.
-        if (aTextView && ![aRun element])
-            [aRun setElement:[[_CPTextRunElement alloc] initWithRun:aRun]];
-
-        var element = [aRun element],
-            index = [aRun range].location - _range.location,
-            frame = _glyphsFrames[index];
-
-        [element useDrawingAppearance];
-
-        if (isInView)
-            [element makeText];
-
-        // The glyphs have no frames before the typesetter has placed them.
-        if (!frame || [element isPlaced])
-            return;
-
-        // The room from the start of the run to the margin. Text past the margin of a clipped line has none.
-        var visibleWidth = margin - CGRectGetMinX(frame);
-
-        if (_isClipped && visibleWidth <= 0.0)
-            return;
-
-        [element placeAtPoint:CGPointMake(aPoint.x + CGRectGetMinX(frame), aPoint.y + CGRectGetMinY(frame) + _glyphsOffsets[index])
-                 visibleWidth:_isClipped ? visibleWidth : nil
-                   inTextView:aTextView];
-    });
-}
-
-- (BOOL)isVisuallyIdenticalToFragment:(_CPLineFragment)newLineFragment
-{
-    var newFragmentRuns= newLineFragment._runs,
-        oldFragmentRuns= _runs;
-
-    if (!oldFragmentRuns || !newFragmentRuns || oldFragmentRuns.length !== newFragmentRuns.length)
-        return NO;
-
-    var l = oldFragmentRuns.length;
-
-    for (var i = 0; i < l; i++)
-    {
-        if (!_RectEqualToRectHorizontally(newLineFragment._fragmentRect, _fragmentRect) ||
-            !_RectEqualToRectHorizontally(newLineFragment._usedRect, _usedRect))
-            return NO;
-
-        if (![oldFragmentRuns[i] isVisuallyIdenticalToRun:newFragmentRuns[i]])
-            return NO;
-    }
-
-    return YES;
-}
-
-- (void)_relocateVerticallyByY:(double)verticalOffset rangeOffset:(unsigned)rangeOffset
-{
-    var l = _runs.length;
-
-    _range.location += rangeOffset;
-
-    if (_truncatedRange)
-        _truncatedRange.location += rangeOffset;
-
-    for (var i = 0; i < l; i++)
-    {
-        [_runs[i] moveByGlyphs:rangeOffset];
-
-        if (verticalOffset)
-            [[_runs[i] element] moveDownBy:verticalOffset];
-    }
-
-    if (!verticalOffset)
-        return NO;
-
-    _fragmentRect.origin.y += verticalOffset;
-    _usedRect.origin.y += verticalOffset;
-
-    var l = _glyphsFrames.length;
-
-    for (var i = 0; i < l ; i++)
-    {
-        _glyphsFrames[i].origin.y += verticalOffset;
-    }
 }
 
 @end

@@ -99,51 +99,6 @@
     }
     
     [self resizeToWidth:totalWidth];
-
-    // Trigger parent layout engine re-calculation
-    var textView = [self superview];
-
-    if (textView && [textView isKindOfClass:[CPTextView class]])
-    {
-        var layoutManager = [textView layoutManager];
-
-        if (layoutManager)
-        {
-            var charRange = [self _findCharacterRangeInLayoutManager:layoutManager];
-            if (charRange && charRange.location !== CPNotFound)
-            {
-                [layoutManager invalidateLayoutForCharacterRange:charRange actualCharacterRange:nil];
-                [layoutManager invalidateDisplayForGlyphRange:charRange];
-                [textView sizeToFit];
-            }
-        }
-    }
-}
-
-- (CPRange)_findCharacterRangeInLayoutManager:(CPLayoutManager)layoutManager
-{
-    var lineFragments = layoutManager._lineFragments;
-    if (lineFragments)
-    {
-        var l = lineFragments.length;
-        for (var i = 0; i < l; i++)
-        {
-            var fragment = lineFragments[i];
-            var runs = fragment._runs;
-            if (runs)
-            {
-                var rc = runs.length;
-                for (var j = 0; j < rc; j++)
-                {
-                    if ([runs[j] attachmentView] === self)
-                    {
-                        return [runs[j] range];
-                    }
-                }
-            }
-        }
-    }
-    return CPMakeRange(CPNotFound, 0);
 }
 
 - (CPArray)headers
@@ -524,30 +479,7 @@
         [self setFrameSize:CGSizeMake(newWidth, currentY)];
     }
 
-        // we need to re-layout the textview here.
-        // but this is not easy as the layout engine is not re-entrant
-        // this does not work: (delay does not matter), layout is always off
-        // setTimeout(function() {
-        //            var textView = [self superview];
-        //
-        //            if (textView && [textView isKindOfClass:[CPTextView class]])
-        //            {
-        //                var layoutManager = [textView layoutManager];
-        //
-        //                if (layoutManager)
-        //                {
-        //                    var charRange = [self _findCharacterRangeInLayoutManager:layoutManager];
-        //
-        //                    if (charRange && charRange.location !== CPNotFound)
-        //                    {
-        //                        [layoutManager invalidateLayoutForCharacterRange:charRange isSoft:NO actualCharacterRange:nil];
-        //                        [layoutManager invalidateDisplayForGlyphRange:charRange];
-        //                        [layoutManager _validateLayoutAndGlyphs];
-        //                        [textView sizeToFit];
-        //                    }
-        //                }
-        //            }
-        //  }, 0);
+    // FIXME: the text is not laid out again here, so the text below the table does not move if its height has changed.
 
     _isResizing = NO;
 }
