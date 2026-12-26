@@ -395,11 +395,19 @@
     [self updateFontPanel];
     [self _updateColorPanelWithColor:[_typingAttributes objectForKey:CPForegroundColorAttributeName]];
 
-    [[CPNotificationCenter defaultCenter] postNotificationName:CPTextViewDidChangeTypingAttributesNotification object:self];
+    [self _didChangeTypingAttributes];
 
     // We always clear the saved selection range from the last mouse down event here.
     // This is normally done in mouseUp: but this is if that event was never sent.
     _mouseDownOldSelection = nil;
+}
+
+/* @ignore
+    Tells the delegate that the text typed next has other attributes.
+*/
+- (void)_didChangeTypingAttributes
+{
+    [[CPNotificationCenter defaultCenter] postNotificationName:CPTextViewDidChangeTypingAttributesNotification object:self];
 }
 
 /* @ignore

@@ -90,6 +90,18 @@
 }
 
 /* @ignore
+    Registers the reverse of a change that is about to give the characters in aRange other attributes. Undo gives
+    them back the attributes that they have now, and restores the present selection.
+*/
+- (void)_registerUndoOfAttributesInRange:(CPRange)aRange
+{
+    [[[self _registeringUndoManager] prepareWithInvocationTarget:self]
+                _replaceCharactersInRange:CPMakeRangeCopy(aRange)
+                     withAttributedString:[_textStorage attributedSubstringFromRange:CPMakeRangeCopy(aRange)]
+                           selectionRange:CPMakeRangeCopy(_selectionRange)];
+}
+
+/* @ignore
     Returns how many characters after aRange get another paragraph style if aString replaces the
     characters in aRange: all of them up to the end of their paragraph, or 0.
 */

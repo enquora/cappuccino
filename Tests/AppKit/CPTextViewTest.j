@@ -2745,6 +2745,501 @@
     }
 }
 
+// MARK: - Fonts, colors and styles
+
+/*
+    Returns the value of an attribute for each character, and a dash for a character without it.
+*/
+- (CPString)valuesOfAttribute:(CPString)aName
+{
+    var storage = [textView textStorage],
+        values = [];
+
+    for (var i = 0; i < [storage length]; i++)
+    {
+        var value = [storage attribute:aName atIndex:i effectiveRange:nil];
+
+        values.push(value == nil ? @"-" : value);
+    }
+
+    return values.join(@" ");
+}
+
+- (CPString)fontSizesOfText
+{
+    var sizes = [];
+
+    for (var i = 0; i < [[textView textStorage] length]; i++)
+        sizes.push([self fontSizeOfCharacterAtIndex:i]);
+
+    return sizes.join(@" ");
+}
+
+/*
+    Returns one letter for each character: "r" if it is red, "b" if it is blue, and a dash if it has no color.
+*/
+- (CPString)colorsOfText
+{
+    var colors = @"";
+
+    for (var i = 0; i < [[textView textStorage] length]; i++)
+    {
+        var color = [self colorOfCharacterAtIndex:i];
+
+        if (!color)
+            colors += @"-";
+        else
+            colors += [color isEqual:[CPColor redColor]] ? @"r" : ([color isEqual:[CPColor blueColor]] ? @"b" : @"?");
+    }
+
+    return colors;
+}
+
+/*
+    Seven characters with a superscript level and a baseline offset: two without, two with 1, and three with -1. The
+    second character to the sixth are selected.
+*/
+- (void)setTextWithLevels
+{
+    [textView setRichText:YES];
+    [textView setString:@"one two"];
+
+    var storage = [textView textStorage];
+
+    [storage setAttributes:@{} range:CPMakeRange(0, 7)];
+    [storage addAttributes:@{CPSuperscriptAttributeName: 1, CPBaselineOffsetAttributeName: 1} range:CPMakeRange(2, 2)];
+    [storage addAttributes:@{CPSuperscriptAttributeName: -1, CPBaselineOffsetAttributeName: -1} range:CPMakeRange(4, 3)];
+
+    [textView setSelectedRange:CPMakeRange(1, 5)];
+}
+
+/*
+    Returns the superscript levels of the characters, and after a comma their baseline offsets.
+*/
+- (CPString)levelsOfText
+{
+    return [self valuesOfAttribute:CPSuperscriptAttributeName] + @", " + [self valuesOfAttribute:CPBaselineOffsetAttributeName];
+}
+
+- (void)testTheBaselineCommandsChangeEachRunFromItsOwnLevel
+{
+    var undoManager = [theWindow undoManager],
+        levels = @"- - 1 1 -1 -1 -1",
+        changes = [
+            [@selector(superscript:), @"- 1 2 2 - - -1, " + levels],
+            [@selector(subscript:), @"- -1 - - -2 -2 -1, " + levels],
+            [@selector(raiseBaseline:), levels + @", - 1 2 2 - - -1"],
+            [@selector(lowerBaseline:), levels + @", - -1 - - -2 -2 -1"],
+            [@selector(unscript:), @"- - - - - - -1, - - - - - - -1"]
+        ];
+
+    for (var i = 0; i < changes.length; i++)
+    {
+        var message = CPStringFromSelector(changes[i][0]);
+
+        [self setTextWithLevels];
+        [undoManager removeAllActions];
+
+        [textView performSelector:changes[i][0] withObject:nil];
+        [self assert:changes[i][1] equals:[self levelsOfText] message:message];
+
+        [textView setSelectedRange:CPMakeRange(0, 0)];
+        [undoManager undo];
+        [self assert:levels + @", " + levels equals:[self levelsOfText] message:@"Undo of " + message];
+        [self assert:@"{1, 5}" equals:CPStringFromRange([textView selectedRange]) message:@"Undo of " + message];
+
+        [undoManager redo];
+        [self assert:changes[i][1] equals:[self levelsOfText] message:@"Redo of " + message];
+    }
+}
+
+- (void)testTheBaselineCommandsWithoutASelectionApplyToTheTextTypedNext
+{
+    var undoManager = [theWindow undoManager],
+        delegate = [[_CPTextViewTestListeningDelegate alloc] init],
+        commands = [@selector(superscript:), @selector(superscript:), @selector(subscript:), @selector(subscript:),
+                    @selector(subscript:), @selector(raiseBaseline:), @selector(lowerBaseline:), @selector(unscript:)],
+        expected = [@"1 -", @"2 -", @"1 -", @"- -", @"-1 -", @"-1 1", @"-1 -", @"- -"],
+        expectedMessages = [];
+
+    [self setTextWithLevels];
+    [textView setSelectedRange:CPMakeRange(1, 0)];
+    [textView setDelegate:delegate];
+    [undoManager removeAllActions];
+
+    for (var i = 0; i < commands.length; i++)
+    {
+        [textView performSelector:commands[i] withObject:nil];
+
+        var attributes = [textView typingAttributes],
+            level = [attributes objectForKey:CPSuperscriptAttributeName] || @"-",
+            offset = [attributes objectForKey:CPBaselineOffsetAttributeName] || @"-";
+
+        [self assert:expected[i] equals:level + @" " + offset message:@"command " + i];
+        expectedMessages.push(@"typing attributes");
+    }
+
+    [self assert:expectedMessages equals:[delegate messages]];
+    [self assert:@"- - 1 1 -1 -1 -1, - - 1 1 -1 -1 -1" equals:[self levelsOfText]];
+    [self assertFalse:[undoManager canUndo]];
+}
+
+/*
+    Copy Style takes the style of a character without a level. Paste Style would therefore remove the levels.
+*/
+- (void)testTheCharacterCommandsNeedEditableRichTextAndTheConsentOfTheDelegate
+{
+    var undoManager = [theWindow undoManager],
+        delegate = [[_CPTextViewTestRefusingDelegate alloc] init],
+        commands = [@selector(superscript:), @selector(subscript:), @selector(unscript:), @selector(raiseBaseline:),
+                    @selector(lowerBaseline:), @selector(pasteFont:)],
+        reasons = [@"plain text", @"text that cannot be edited", @"the delegate refuses"],
+        expectedRanges = [];
+
+    [self setTextWithLevels];
+    [textView copyFont:nil];
+    [undoManager removeAllActions];
+
+    for (var i = 0; i < reasons.length; i++)
+    {
+        [textView setRichText:i !== 0];
+        [textView setEditable:i !== 1];
+        [textView setDelegate:i === 2 ? delegate : nil];
+
+        for (var j = 0; j < commands.length; j++)
+        {
+            [textView performSelector:commands[j] withObject:nil];
+            [self assert:@"- - 1 1 -1 -1 -1, - - 1 1 -1 -1 -1" equals:[self levelsOfText] message:CPStringFromSelector(commands[j]) + @", " + reasons[i]];
+        }
+    }
+
+    for (var i = 0; i < commands.length; i++)
+        expectedRanges.push(@"{1, 5}");
+
+    [self assert:expectedRanges equals:[delegate refusedRanges]];
+    [self assertFalse:[undoManager canUndo]];
+}
+
+- (void)testWhatTheDelegateIsToldOfANewStyle
+{
+    var commands = [
+        [@selector(superscript:), [@"text"]],
+        [@selector(unscript:), [@"text"]],
+        [@selector(pasteFont:), [@"text"]],
+        [@selector(alignCenter:), [@"typing attributes", @"text"]]
+    ];
+
+    for (var i = 0; i < commands.length; i++)
+    {
+        var delegate = [[_CPTextViewTestListeningDelegate alloc] init];
+
+        [self setTextWithLevels];
+        [textView copyFont:nil];
+        [textView setDelegate:delegate];
+        [textView performSelector:commands[i][0] withObject:nil];
+
+        [self assert:commands[i][1] equals:[delegate messages] message:CPStringFromSelector(commands[i][0])];
+    }
+}
+
+/*
+    The first word is large. The style replaces an underline and a small font, and an attachment at the end stays.
+*/
+- (void)testPasteStyleReplacesTheStyleOfEachRunAndKeepsAnAttachment
+{
+    var undoManager = [theWindow undoManager],
+        storage = [textView textStorage],
+        view = [[CPView alloc] initWithFrame:CGRectMake(0.0, 0.0, 10.0, 10.0)];
+
+    [textView setRichText:YES];
+    [textView setString:@"one two "];
+    [storage setAttributes:@{CPFontAttributeName: [CPFont fontWithName:@"Arial" size:10.0]} range:CPMakeRange(0, 8)];
+    [storage addAttribute:CPFontAttributeName value:[CPFont fontWithName:@"Arial" size:20.0] range:CPMakeRange(0, 3)];
+    [storage addAttribute:CPUnderlineStyleAttributeName value:CPUnderlineStyleSingle range:CPMakeRange(4, 2)];
+    [storage appendAttributedString:[CPTextStorage attributedStringWithAttachment:view]];
+
+    [textView setSelectedRange:CPMakeRange(0, 3)];
+    [textView copyFont:nil];
+    [textView setSelectedRange:CPMakeRange(4, 5)];
+    [undoManager removeAllActions];
+
+    [textView pasteFont:nil];
+    [self assert:@"20 20 20 10 20 20 20 20 20" equals:[self fontSizesOfText]];
+    [self assert:@"- - - - - - - - -" equals:[self valuesOfAttribute:CPUnderlineStyleAttributeName]];
+    [self assert:view same:[storage attribute:_CPAttachmentView atIndex:8 effectiveRange:nil]];
+
+    // The attachment had no font, and takes that of the text view, which has 12 points.
+    [undoManager undo];
+    [self assert:@"20 20 20 10 10 10 10 10 12" equals:[self fontSizesOfText] message:@"after Undo"];
+    [self assert:@"- - - - 1 1 - - -" equals:[self valuesOfAttribute:CPUnderlineStyleAttributeName] message:@"after Undo"];
+    [self assert:view same:[storage attribute:_CPAttachmentView atIndex:8 effectiveRange:nil] message:@"after Undo"];
+}
+
+- (void)testCopyStyleLeavesOutTheAttachmentAndTheParagraphStyle
+{
+    var storage = [textView textStorage],
+        view = [[CPView alloc] initWithFrame:CGRectMake(0.0, 0.0, 10.0, 10.0)];
+
+    [textView setRichText:YES];
+    [textView setString:@"one"];
+    [storage setAttributes:@{} range:CPMakeRange(0, 3)];
+    [storage appendAttributedString:[CPTextStorage attributedStringWithAttachment:view]];
+
+    [textView setSelectedRange:CPMakeRange(3, 1)];
+    [textView alignCenter:nil];
+    [textView superscript:nil];
+    [textView copyFont:nil];
+
+    var data = [[CPPasteboard pasteboardWithName:CPFontPboard] dataForType:CPFontPboardType];
+
+    [self assert:[CPSuperscriptAttributeName] equals:[[CPKeyedUnarchiver unarchiveObjectWithData:data] allKeys]];
+}
+
+- (void)testAFontChangeKeepsTheDifferencesBetweenTheFontsOfTheSelection
+{
+    var undoManager = [theWindow undoManager],
+        storage = [textView textStorage],
+        panel = [[_CPTextViewTestBiggerFontSender alloc] init];
+
+    [textView setRichText:YES];
+    [textView setString:@"one two"];
+    [storage addAttribute:CPFontAttributeName value:[CPFont fontWithName:@"Arial" size:10.0] range:CPMakeRange(0, 3)];
+    [storage addAttribute:CPFontAttributeName value:[CPFont fontWithName:@"Arial" size:20.0] range:CPMakeRange(3, 4)];
+    [textView setSelectedRange:CPMakeRange(1, 4)];
+    [undoManager removeAllActions];
+
+    [textView changeFont:panel];
+    [self assert:@"10 11 11 21 21 20 20" equals:[self fontSizesOfText]];
+
+    [undoManager undo];
+    [self assert:@"10 10 10 20 20 20 20" equals:[self fontSizesOfText] message:@"after Undo"];
+    [self assertFalse:[undoManager canUndo] message:@"the change is one step"];
+
+    [undoManager redo];
+    [self assert:@"10 11 11 21 21 20 20" equals:[self fontSizesOfText] message:@"after Redo"];
+}
+
+/*
+    Each command gives the first word the attributes that the second one had before. The second word changes once, too.
+*/
+- (void)testACommandChangesEachRunOnceIfItBecomesEqualToTheNextOne
+{
+    var storage = [textView textStorage],
+        small = [CPFont fontWithName:@"Arial" size:12.0],
+        large = [CPFont fontWithName:@"Arial" size:13.0],
+        commands = [@selector(superscript:), @selector(raiseBaseline:)],
+        names = [CPSuperscriptAttributeName, CPBaselineOffsetAttributeName];
+
+    [textView setRichText:YES];
+    [textView setString:@"onetwo"];
+    [storage setAttributes:@{CPFontAttributeName: small} range:CPMakeRange(0, 3)];
+    [storage setAttributes:@{CPFontAttributeName: large} range:CPMakeRange(3, 3)];
+    [textView setSelectedRange:CPMakeRange(0, 6)];
+
+    [textView changeFont:[[_CPTextViewTestBiggerFontSender alloc] init]];
+    [self assert:@"13 13 13 14 14 14" equals:[self fontSizesOfText]];
+
+    for (var i = 0; i < commands.length; i++)
+    {
+        [storage setAttributes:@{} range:CPMakeRange(0, 6)];
+        [storage addAttribute:names[i] value:1 range:CPMakeRange(3, 3)];
+        [textView performSelector:commands[i] withObject:nil];
+        [self assert:@"1 1 1 2 2 2" equals:[self valuesOfAttribute:names[i]] message:CPStringFromSelector(commands[i])];
+    }
+}
+
+/*
+    The storage tells its delegate of one change, although the selected text has three levels.
+*/
+- (void)testABaselineCommandIsOneChangeOfTheTextStorage
+{
+    var commands = [@selector(superscript:), @selector(lowerBaseline:), @selector(unscript:)];
+
+    for (var i = 0; i < commands.length; i++)
+    {
+        var delegate = [[_CPTextViewTestStorageDelegate alloc] init];
+
+        [self setTextWithLevels];
+        [[textView textStorage] setDelegate:delegate];
+        [textView performSelector:commands[i] withObject:nil];
+        [[textView textStorage] setDelegate:nil];
+
+        [self assert:1 equals:[delegate changeCount] message:CPStringFromSelector(commands[i])];
+    }
+}
+
+- (void)testAFontChangeInPlainTextChangesAllOfTheText
+{
+    var undoManager = [theWindow undoManager];
+
+    [textView setString:@"one two"];
+    [textView setFont:[CPFont fontWithName:@"Arial" size:10.0]];
+    [textView setSelectedRange:CPMakeRange(1, 2)];
+    [undoManager removeAllActions];
+
+    [textView changeFont:[[_CPTextViewTestBiggerFontSender alloc] init]];
+    [self assert:@"11 11 11 11 11 11 11" equals:[self fontSizesOfText]];
+    [self assert:11.0 equals:[[textView font] size]];
+
+    [undoManager undo];
+    [self assert:@"10 10 10 10 10 10 10" equals:[self fontSizesOfText] message:@"after Undo"];
+    [self assert:10.0 equals:[[textView font] size] message:@"after Undo"];
+
+    [undoManager redo];
+    [self assert:@"11 11 11 11 11 11 11" equals:[self fontSizesOfText] message:@"after Redo"];
+}
+
+- (void)testTheColorOfARange
+{
+    var undoManager = [theWindow undoManager];
+
+    [textView setRichText:YES];
+    [textView setString:@"one two"];
+    [textView setTextColor:[CPColor blueColor]];
+    [undoManager removeAllActions];
+
+    [textView setTextColor:[CPColor redColor] range:CPMakeRange(1, 2)];
+    [self assert:@"brrbbbb" equals:[self colorsOfText]];
+
+    [undoManager undo];
+    [self assert:@"bbbbbbb" equals:[self colorsOfText] message:@"after Undo"];
+
+    [undoManager redo];
+    [self assert:@"brrbbbb" equals:[self colorsOfText] message:@"after Redo"];
+
+    [textView setTextColor:nil range:CPMakeRange(1, 2)];
+    [self assert:@"b--bbbb" equals:[self colorsOfText] message:@"without a color"];
+}
+
+- (void)testTheColorOfTheTextTypedNext
+{
+    var panel = [[_CPTextViewTestColorSender alloc] init];
+
+    [textView setRichText:YES];
+    [textView setString:@"one two"];
+    [textView setTextColor:[CPColor blueColor]];
+
+    [self assertTrue:[[textView textColor] isEqual:[CPColor blueColor]]];
+    [self assertTrue:[[[textView typingAttributes] objectForKey:CPForegroundColorAttributeName] isEqual:[CPColor blueColor]]];
+
+    [panel setColor:[CPColor redColor]];
+    [textView setSelectedRange:CPMakeRange(3, 0)];
+    [textView changeColor:panel];
+    [self assert:@"bbbbbbb" equals:[self colorsOfText]];
+
+    [textView insertText:@"x"];
+    [self assert:@"bbbrbbbb" equals:[self colorsOfText]];
+}
+
+/*
+    The text at the start of the selection decides whether the underline is added or removed.
+*/
+- (void)testUnderlineChangesOnlyTheSelection
+{
+    var delegate = [[_CPTextViewTestRefusingDelegate alloc] init],
+        changes = [
+            [CPMakeRange(1, 3), @"- 1 1 1 - - -"],
+            [CPMakeRange(3, 3), @"- 1 1 - - - -"],
+            [CPMakeRange(0, 3), @"1 1 1 - - - -"]
+        ];
+
+    [textView setRichText:YES];
+    [textView setString:@"one two"];
+
+    for (var i = 0; i < changes.length; i++)
+    {
+        [textView setSelectedRange:changes[i][0]];
+        [textView underline:nil];
+        [self assert:changes[i][1] equals:[self valuesOfAttribute:CPUnderlineStyleAttributeName] message:@"change " + i];
+    }
+
+    [textView setSelectedRange:CPMakeRange(4, 2)];
+    [textView setDelegate:delegate];
+    [textView underline:nil];
+    [self assert:[@"{4, 2}"] equals:[delegate refusedRanges]];
+    [self assert:@"1 1 1 - - - -" equals:[self valuesOfAttribute:CPUnderlineStyleAttributeName] message:@"the delegate refuses"];
+
+    [textView setDelegate:nil];
+    [textView setEditable:NO];
+    [textView underline:nil];
+    [self assert:@"1 1 1 - - - -" equals:[self valuesOfAttribute:CPUnderlineStyleAttributeName] message:@"text that cannot be edited"];
+}
+
+/*
+    The last line gets a color, an underline and a font that is twice as high.
+*/
+- (void)testAChangeOfColorUnderlineAndFontIsLaidOutAndDrawn
+{
+    [self showFourLinesInWidth:300.0];
+
+    var font = [CPFont fontWithName:@"CPTextViewTestLarge" size:20.0],
+        range = CPMakeRange(29, 5),
+        origin = [textView textContainerOrigin],
+        changes = [
+            function() { [textView setTextColor:[CPColor redColor] range:range]; },
+            function() { [textView underline:nil]; },
+            function() { [textView setFont:font range:range]; }
+        ];
+
+    font._ascender = 16.0;
+    font._descender = -4.0;
+    font._lineHeight = 24.0;
+
+    [textView setMinSize:CGSizeMakeZero()];
+    [textView sizeToFit];
+    [textView setSelectedRange:range];
+
+    var height = [textView frameSize].height;
+
+    for (var i = 0; i < changes.length; i++)
+    {
+        textView._dirtyRect = nil;
+        changes[i]();
+
+        [self assertTrue:[textView needsDisplay] && CGRectContainsRect(textView._dirtyRect, CGRectOffset([self rectOfLineAtCharacterIndex:29], origin.x, origin.y))
+                 message:@"change " + i];
+    }
+
+    var run = [textView layoutManager]._lineFragments[3]._runs[0],
+        lineRect = [self rectOfLineAtCharacterIndex:29],
+        bottom = origin.y + CGRectGetMaxY(lineRect);
+
+    [self assert:@"seven" equals:[run string]];
+    [self assert:[CPColor redColor] equals:[run color]];
+    [self assert:font equals:[run font]];
+    [self assert:24.0 equals:CGRectGetHeight(lineRect)];
+
+    // The text view was too low for the new height of the line, and has grown.
+    [self assertTrue:height < bottom message:@"height before: " + height];
+    [self assertTrue:[textView frameSize].height >= bottom message:@"height after: " + [textView frameSize].height];
+}
+
+/*
+    Only one line is in view, at first the first one. The selection ends in the second line. In plain text all of the
+    text changes, and the last line comes into view.
+*/
+- (void)testAFontChangeScrollsToTheEndOfTheChangedText
+{
+    [self showFourLinesInWidth:300.0];
+
+    var clipView = [[CPClipView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 12.0)],
+        panel = [[_CPTextViewTestFontSender alloc] init];
+
+    [panel setFont:[CPFont fontWithName:@"CPTextViewTest" size:10.0]];
+    [clipView setDocumentView:textView];
+    [[theWindow contentView] addSubview:clipView];
+
+    [textView setSelectedRange:CPMakeRange(18, 4)];
+    [clipView setBoundsOrigin:CGPointMake(0.0, 0.0)];
+    [textView changeFont:panel];
+    [self assert:12.0 equals:[clipView bounds].origin.y];
+
+    [textView setRichText:NO];
+    [clipView setBoundsOrigin:CGPointMake(0.0, 0.0)];
+    [textView changeFont:panel];
+    [self assert:36.0 equals:[clipView bounds].origin.y message:@"in plain text"];
+}
+
 // MARK: - Spaces around pasted and deleted words
 
 /*
@@ -4516,6 +5011,44 @@
 - (void)textViewDidChangeSelection:(CPNotification)aNotification
 {
     selectionChangeCount++;
+}
+
+@end
+
+/*
+    Counts the changes that a text storage tells it of.
+*/
+@implementation _CPTextViewTestStorageDelegate : CPObject
+{
+    int changeCount @accessors;
+}
+
+- (id)init
+{
+    if (self = [super init])
+        changeCount = 0;
+
+    return self;
+}
+
+- (void)textStorageDidProcessEditing:(CPNotification)aNotification
+{
+    changeCount++;
+}
+
+@end
+
+/*
+    Stands for a font panel in which a font was chosen.
+*/
+@implementation _CPTextViewTestFontSender : CPObject
+{
+    CPFont font @accessors;
+}
+
+- (CPFont)convertFont:(CPFont)aFont
+{
+    return font;
 }
 
 @end

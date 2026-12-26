@@ -38,6 +38,7 @@
 @import "CPTextView+Dragging.j"
 @import "CPTextView+Drawing.j"
 @import "CPTextView+Editing.j"
+@import "CPTextView+Formatting.j"
 @import "CPTextView+Geometry.j"
 @import "CPTextView+Movement.j"
 @import "CPTextView+Selection.j"
