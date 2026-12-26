@@ -692,8 +692,8 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
     
     // SYNCHRONIZE ACTIVE PARAGRAPH MARKERS ON EDITOR FOCUS
     [self updateRuler];
-    
-    [[CPFontManager sharedFontManager] setSelectedFont:[self font] isMultiple:NO];
+
+    [self updateFontPanel];
     [self setNeedsDisplay:YES];
     [[CPRunLoop currentRunLoop] performSelector:@selector(_takeKeyboardFocus) target:self argument:nil order:0 modes:[CPDefaultRunLoopMode]];
 }
@@ -924,10 +924,22 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
     if (action === @selector(cut:) || action === @selector(delete:))
         return [self isEditable] && _selectionRange.length > 0;
 
-    if (action === @selector(paste:) || action === @selector(pasteAsPlainText:) || action === @selector(underline:) ||
-        action === @selector(changeFont:) || action === @selector(alignLeft:) || action === @selector(alignCenter:) ||
-        action === @selector(alignRight:) || action === @selector(alignJustified:))
+    if (action === @selector(paste:) || action === @selector(pasteAsPlainText:) || action === @selector(changeFont:) ||
+        action === @selector(alignLeft:) || action === @selector(alignCenter:) || action === @selector(alignRight:) ||
+        action === @selector(alignJustified:))
         return [self isEditable];
+
+    /*
+        2026-12-26: Problem: the Underline item was not checked for underlined text. Cause: this method
+        enabled the item without setting its state.
+    */
+    if (action === @selector(underline:))
+    {
+        if ([anItem respondsToSelector:@selector(setState:)])
+            [anItem setState:[self _isUnderlinedAtSelectionStart] ? CPOnState : CPOffState];
+
+        return [self isEditable];
+    }
 
     // Baseline changes apply only to editable rich text.
     if (action === @selector(superscript:) || action === @selector(subscript:) || action === @selector(unscript:) ||
@@ -1549,9 +1561,12 @@ Sets the selection to a range of characters in response to user action.
         if (doOverwrite && _placeholderString == nil && isNewSelection)
             [self setTypingAttributes:[self _typingAttributesForSelectionRange:newSelectionRange]];
 
-        // The ruler shows the paragraph style at the selection.
+        // The ruler shows the paragraph style at the selection, and the Font menu shows the font there.
         if (isNewSelection)
+        {
             [self updateRuler];
+            [self updateFontPanel];
+        }
 
         // Update the shared CPColorPanel with the active selection color
         if ([self _isFirstResponder] && [_textStorage length] > 0)
@@ -2814,6 +2829,7 @@ Sets the selection to a range of characters in response to user action.
 
     // SYNCHRONIZE ACTIVE PARAGRAPH MARKERS ON TYPING ATTRIBUTES CHANGE
     [self updateRuler];
+    [self updateFontPanel];
 
     // Synchronize CPColorPanel if text view is active
     if ([self _isFirstResponder])
@@ -2866,9 +2882,21 @@ Sets the selection to a range of characters in response to user action.
         [_textStorage setFont:_font];
         [self scrollRangeToVisible:CPMakeRange(length, 0)];
     }
+
+    [self updateFontPanel];
 }
 
 - (void)setFont:(CPFont)font range:(CPRange)range
+{
+    [self _setFont:font range:range];
+    [self updateFontPanel];
+}
+
+/*
+    Sets the font without reporting it to the font manager. -changeFont: uses this method, because the font
+    manager records the new font itself, see -setSelectedFont:isMultiple: in Apple's documentation.
+*/
+- (void)_setFont:(CPFont)font range:(CPRange)range
 {
     if (![self isRichText])
     {
@@ -2883,6 +2911,32 @@ Sets the selection to a range of characters in response to user action.
                                                         range:CPMakeRangeCopy(range)];
 
     [_textStorage addAttribute:CPFontAttributeName value:font range:CPMakeRangeCopy(range)];
+}
+
+/*!
+    Reports the font of the selected text, or of the text typed next when nothing is selected, to the font
+    manager. The Font menu shows it. The text view sends itself this message when it becomes the first
+    responder and when its selection or the font there changes. The method does nothing if the text view is
+    not the first responder, or if it does not use the font panel.
+
+    2026-12-26: Problem: the Font menu did not know the font of the selected text. Cause: the text view
+    reported its font only when it became the first responder, and then the font of the view, not that of the
+    selection.
+*/
+- (void)updateFontPanel
+{
+    if (!_usesFontPanel || ![self _isFirstResponder])
+        return;
+
+    var fontRange = CPMakeRange(0, 0);
+
+    if (_selectionRange.length)
+        [_textStorage attribute:CPFontAttributeName
+                        atIndex:_selectionRange.location
+          longestEffectiveRange:fontRange
+                        inRange:_selectionRange];
+
+    [[CPFontManager sharedFontManager] setSelectedFont:[self _fontAtSelectionStart] isMultiple:fontRange.length < _selectionRange.length];
 }
 
 - (void)changeFont:(id)sender
@@ -2910,7 +2964,7 @@ Sets the selection to a range of characters in response to user action.
                                                      inRange:_selectionRange];
                 oldFont = [attributes objectForKey:CPFontAttributeName] || [self font];
 
-                [self setFont:[sender convertFont:oldFont] range:currRange];
+                [self _setFont:[sender convertFont:oldFont] range:currRange];
             }
         }
         else
@@ -2927,7 +2981,7 @@ Sets the selection to a range of characters in response to user action.
         var length = [_textStorage length];
 
         oldFont = [self font];
-        [self setFont:[sender convertFont:oldFont] range:CPMakeRange(0, length)];
+        [self _setFont:[sender convertFont:oldFont] range:CPMakeRange(0, length)];
         scrollRange = CPMakeRange(length, 0);
     }
 
@@ -3016,14 +3070,34 @@ Sets the selection to a range of characters in response to user action.
 }
 
 /*
-    Returns the font of the text at the start of the selection, or of the text typed next when
+    Returns the attributes of the text at the start of the selection, or of the text typed next when
     nothing is selected.
+*/
+- (CPDictionary)_attributesAtSelectionStart
+{
+    return _selectionRange.length ? [_textStorage attributesAtIndex:_selectionRange.location effectiveRange:nil] : _typingAttributes;
+}
+
+/*
+    Returns the font of the text at the start of the selection, or of the text typed next when
+    nothing is selected. Plain text has one font.
 */
 - (CPFont)_fontAtSelectionStart
 {
-    var attributes = _selectionRange.length ? [_textStorage attributesAtIndex:_selectionRange.location effectiveRange:nil] : _typingAttributes;
+    if (![self isRichText])
+        return [self font];
 
-    return [attributes objectForKey:CPFontAttributeName] || [self font];
+    return [[self _attributesAtSelectionStart] objectForKey:CPFontAttributeName] || [self font];
+}
+
+/*
+    Returns whether the text at the start of the selection is underlined, or the text typed next when nothing
+    is selected. It decides whether -underline: adds the underline or removes it, and whether the Underline
+    item is checked.
+*/
+- (BOOL)_isUnderlinedAtSelectionStart
+{
+    return !![[[self _attributesAtSelectionStart] objectForKey:CPUnderlineStyleAttributeName] intValue];
 }
 
 // MARK: -
@@ -3111,6 +3185,7 @@ Sets the selection to a range of characters in response to user action.
     [_textStorage endEditing];
 
     [self _endCharacterAttributeChangeInRange:range];
+    [self updateFontPanel];
 }
 
 /* @ignore
@@ -3379,22 +3454,17 @@ Sets the selection to a range of characters in response to user action.
     if (![self _didBeginEditing] || ![self shouldChangeTextInRange:_selectionRange replacementString:nil])
         return;
 
+    var isUnderlined = [self _isUnderlinedAtSelectionStart];
+
     if (!CPEmptyRange(_selectionRange))
     {
-        var attrib = [_textStorage attributesAtIndex:_selectionRange.location effectiveRange:nil];
-
-        if ([attrib containsKey:CPUnderlineStyleAttributeName] && [[attrib objectForKey:CPUnderlineStyleAttributeName] intValue])
+        if (isUnderlined)
             [_textStorage removeAttribute:CPUnderlineStyleAttributeName range:_selectionRange];
         else
             [_textStorage addAttribute:CPUnderlineStyleAttributeName value:CPUnderlineStyleSingle range:CPMakeRangeCopy(_selectionRange)];
     }
     else
-    {
-        if ([_typingAttributes containsKey:CPUnderlineStyleAttributeName] && [[_typingAttributes  objectForKey:CPUnderlineStyleAttributeName] intValue])
-            [_typingAttributes setObject:CPUnderlineStyleNone forKey:CPUnderlineStyleAttributeName];
-        else
-            [_typingAttributes setObject:CPUnderlineStyleSingle forKey:CPUnderlineStyleAttributeName];
-    }
+        [_typingAttributes setObject:isUnderlined ? CPUnderlineStyleNone : CPUnderlineStyleSingle forKey:CPUnderlineStyleAttributeName];
 
     [_layoutManager textStorage:_textStorage edited:0 range:CPMakeRangeCopy(_selectionRange) changeInLength:0 invalidatedRange:CPMakeRangeCopy(_selectionRange)];
 }

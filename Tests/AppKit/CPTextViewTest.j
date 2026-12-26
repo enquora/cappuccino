@@ -447,6 +447,58 @@
     [self assertActions:actions areEnabled:NO];
 }
 
+/*
+    Returns the state of the Underline item when its menu opens.
+*/
+- (int)stateOfUnderlineItem
+{
+    var item = [[CPMenuItem alloc] initWithTitle:@"Underline" action:@selector(underline:) keyEquivalent:@""];
+
+    [textView validateUserInterfaceItem:item];
+
+    return [item state];
+}
+
+- (void)testUnderlineIsCheckedForUnderlinedText
+{
+    [textView setRichText:YES];
+    [self assertTrue:[theWindow makeFirstResponder:textView]];
+    [textView setSelectedRange:CPMakeRange(3, 6)];
+    [self assert:CPOffState equals:[self stateOfUnderlineItem] message:@"before the command"];
+
+    [textView underline:nil];
+    [self assert:CPOnState equals:[self stateOfUnderlineItem] message:@"after the command"];
+
+    // The text at the start of the selection decides whether the command adds the underline or removes it.
+    [textView setSelectedRange:CPMakeRange(0, 5)];
+    [self assert:CPOffState equals:[self stateOfUnderlineItem] message:@"a selection that starts in other text"];
+
+    [textView setSelectedRange:CPMakeRange(5, 8)];
+    [self assert:CPOnState equals:[self stateOfUnderlineItem] message:@"a selection that starts in underlined text"];
+
+    [textView setEditable:NO];
+    [self assert:CPOnState equals:[self stateOfUnderlineItem] message:@"text that cannot be edited"];
+
+    [textView setEditable:YES];
+    [textView setSelectedRange:CPMakeRange(3, 6)];
+    [textView underline:nil];
+    [self assert:CPOffState equals:[self stateOfUnderlineItem] message:@"after the command was chosen again"];
+}
+
+- (void)testUnderlineIsCheckedForTheTextTypedNext
+{
+    [textView setRichText:YES];
+    [self assertTrue:[theWindow makeFirstResponder:textView]];
+    [textView setSelectedRange:CPMakeRange(3, 0)];
+    [self assert:CPOffState equals:[self stateOfUnderlineItem] message:@"before the command"];
+
+    [textView underline:nil];
+    [self assert:CPOnState equals:[self stateOfUnderlineItem] message:@"after the command"];
+
+    [textView underline:nil];
+    [self assert:CPOffState equals:[self stateOfUnderlineItem] message:@"after the command was chosen again"];
+}
+
 // MARK: - Alignment of paragraphs
 
 /*

@@ -88,6 +88,15 @@ var _CPCibCustomObjectClassName = @"_CPCibCustomObjectClassName";
     if (theClass === [CPApplication class])
         return [CPApplication sharedApplication];
 
+    /*
+        2026-12-26: Problem: the items of a Font menu made in Interface Builder never showed the font of the
+        selected text. Cause: the font manager in the nib was a new object, and text views report their font to
+        the shared one. In canonical AppKit both are the same object. The class is looked up by its name because
+        this file does not import CPFontManager.j.
+    */
+    if (theClass === CPClassFromString(@"CPFontManager"))
+        return [theClass sharedFontManager];
+
     return [[theClass alloc] init];
 }
 

@@ -172,6 +172,13 @@ CPRemoveTraitFontAction = 7;
     return _CPFontDetectFontAvailable(aFontName);
 }
 
+/*!
+    Records the font of the selected text, which the Font menu shows. An object that changes fonts, such as
+    a text view, sends this message when it becomes the first responder and when its selection changes. It
+    does not send it while it handles \c -changeFont:, because the font manager records that change itself.
+    @param aFont the font of the first selected character
+    @param aFlag \c YES if the selection has more than one font
+*/
 - (void)setSelectedFont:(CPFont)aFont isMultiple:(BOOL)aFlag
 {
     _selectedFont = aFont;
@@ -221,7 +228,7 @@ CPRemoveTraitFontAction = 7;
     _activeChange = tag == nil ? @{} : @{ @"addTraits": tag };
     _fontAction = CPAddTraitFontAction;
 
-    [self sendAction];
+    [self _sendActionAndConvertSelectedFont];
 }
 
 - (BOOL)sendAction
@@ -229,10 +236,27 @@ CPRemoveTraitFontAction = 7;
     return [CPApp sendAction:_action to:_target from:self];
 }
 
+/*
+    Sends the action, with which the receiver converts its fonts, and then converts the selected font in the
+    same way.
+
+    2026-12-26: Problem: after Bold or Italic, the selected font was still the former one. Cause:
+    -addFontTrait: did not record the change. In canonical AppKit the font manager records the new selected
+    font itself after the fonts are converted, see -setSelectedFont:isMultiple: in Apple's documentation.
+*/
+- (void)_sendActionAndConvertSelectedFont
+{
+    if ([self sendAction] && _selectedFont)
+        [self setSelectedFont:[self convertFont:_selectedFont] isMultiple:_multiple];
+}
+
 /*!
     Validates the items of the Font menu. An item that changes the font, such as Bold or Bigger, is
     enabled when the object that receives the font manager's action, usually \c -changeFont:,
     accepts the action. Every other item is enabled.
+
+    The Bold and Italic items are checked if the selected font has the trait. Choosing a checked item
+    removes the trait.
 
     2026-12-23: Bold, Italic, Bigger and Smaller were enabled in text that cannot be edited, and
     changed it. The font manager is the target of these items and did not validate them, so the
@@ -246,6 +270,9 @@ CPRemoveTraitFontAction = 7;
 
     if (itemAction !== @selector(addFontTrait:) && itemAction !== @selector(modifyFont:) && itemAction !== @selector(modifyFontViaPanel:))
         return YES;
+
+    if (itemAction === @selector(addFontTrait:))
+        [self _updateTraitItem:anItem];
 
     var receiver = [CPApp targetForAction:_action to:_target from:self];
 
@@ -261,6 +288,44 @@ CPRemoveTraitFontAction = 7;
     [item setTag:[anItem tag]];
 
     return [receiver validateUserInterfaceItem:item];
+}
+
+/*
+    Checks the Bold or Italic item if the selected font has the trait. The item's tag says what the item does, so
+    a checked item gets the tag that removes the trait. An item with another tag stays as it is.
+
+    2026-12-26: Problem: the Bold and Italic items were never checked, and choosing one again did not remove the
+    trait. Cause: the font manager enabled the items without looking at the selected font. In canonical AppKit it
+    adds the check mark and changes the tag, see "Font Handling" in Apple's Cocoa Text Architecture Guide.
+*/
+- (void)_updateTraitItem:(CPMenuItem)anItem
+{
+    var hasTrait,
+        addingTag,
+        removingTag;
+
+    switch ([anItem tag])
+    {
+        case CPBoldFontMask:
+        case CPUnboldFontMask:
+            hasTrait = [_selectedFont isBold];
+            addingTag = CPBoldFontMask;
+            removingTag = CPUnboldFontMask;
+            break;
+
+        case CPItalicFontMask:
+        case CPUnitalicFontMask:
+            hasTrait = [_selectedFont isItalic];
+            addingTag = CPItalicFontMask;
+            removingTag = CPUnitalicFontMask;
+            break;
+
+        default:
+            return;
+    }
+
+    [anItem setState:hasTrait ? CPOnState : CPOffState];
+    [anItem setTag:hasTrait ? removingTag : addingTag];
 }
 
 /*!
@@ -374,10 +439,8 @@ CPRemoveTraitFontAction = 7;
 - (void)modifyFont:(id)sender
 {
     _fontAction = [sender tag];
-    [self sendAction];
 
-    if (_selectedFont)
-        [self setSelectedFont:[self convertFont:_selectedFont] isMultiple:NO];
+    [self _sendActionAndConvertSelectedFont];
 }
 
 /*!
@@ -387,10 +450,8 @@ CPRemoveTraitFontAction = 7;
 - (void)modifyFontViaPanel:(id)sender
 {
     _fontAction = CPViaPanelFontAction;
-    if (_selectedFont)
-        [self setSelectedFont:[self convertFont:_selectedFont] isMultiple:NO];
 
-    [self sendAction];
+    [self _sendActionAndConvertSelectedFont];
 }
 
 /*!
