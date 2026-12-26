@@ -2972,6 +2972,236 @@
     [self assert:@"{5, 0}" equals:CPStringFromRange([textView selectedRange])];
 }
 
+// MARK: - The delegate
+
+/*
+    Selects three letters, types another one in their place, and ends the editing.
+*/
+- (void)replaceThreeLettersAndEndEditing
+{
+    [theWindow makeFirstResponder:textView];
+    [textView setSelectedRange:CPMakeRange(0, 3)];
+    [textView insertText:@"x"];
+    [theWindow makeFirstResponder:nil];
+}
+
+/*
+    The selection changes twice: when the letters are selected, and when the insertion point moves behind the typed one.
+*/
+- (void)testTheDelegateIsToldOfEachChange
+{
+    var delegate = [[_CPTextViewTestListeningDelegate alloc] init];
+
+    [textView setDelegate:delegate];
+    [self replaceThreeLettersAndEndEditing];
+
+    [self assert:[@"typing attributes", @"selection", @"begin", @"selection", @"text", @"end"] equals:[delegate messages]];
+}
+
+- (void)testAFormerDelegateIsToldNothing
+{
+    var former = [[_CPTextViewTestListeningDelegate alloc] init],
+        present = [[_CPTextViewTestListeningDelegate alloc] init];
+
+    [textView setDelegate:former];
+    [textView setDelegate:present];
+    [self replaceThreeLettersAndEndEditing];
+
+    [self assert:[] equals:[former messages]];
+    [self assert:[@"typing attributes", @"selection", @"begin", @"selection", @"text", @"end"] equals:[present messages]];
+
+    [textView setDelegate:nil];
+    [present setMessages:[]];
+    [self replaceThreeLettersAndEndEditing];
+
+    [self assert:[] equals:[present messages]];
+}
+
+/*
+    The second delegate is set while the text view has no superview.
+*/
+- (void)testTheDelegateIsToldOnceAfterTheTextViewIsMoved
+{
+    var first = [[_CPTextViewTestListeningDelegate alloc] init],
+        second = [[_CPTextViewTestListeningDelegate alloc] init];
+
+    [textView setDelegate:first];
+    [textView removeFromSuperview];
+    [[theWindow contentView] addSubview:textView];
+    [textView setString:@"one"];
+
+    [self assert:[@"text"] equals:[first messages]];
+
+    [first setMessages:[]];
+    [textView removeFromSuperview];
+    [textView setDelegate:second];
+    [[theWindow contentView] addSubview:textView];
+    [textView setString:@"two"];
+
+    [self assert:[] equals:[first messages]];
+    [self assert:[@"text"] equals:[second messages]];
+}
+
+- (void)testTheDelegateCanReplaceTheContextMenu
+{
+    var delegate = [[_CPTextViewTestDecidingDelegate alloc] init],
+        menu = [CPMenu new],
+        otherMenu = [CPMenu new];
+
+    [delegate setMenu:otherMenu];
+    [textView setMenu:menu];
+    [textView setDelegate:delegate];
+    [textView setSelectedRange:CPMakeRange(3, 6)];
+
+    [self assert:otherMenu same:[textView menuForEvent:nil]];
+    [self assert:menu same:[delegate proposedMenu]];
+    [self assert:3 equals:[delegate characterIndex]];
+}
+
+/*
+    The delegate carries out the command for the right arrow key, and leaves the others to the text view.
+*/
+- (void)testTheDelegateCanCarryOutACommand
+{
+    [self setFourLines];
+    [textView setSelectedRange:CPMakeRange(0, 0)];
+    [textView setDelegate:[[_CPTextViewTestDecidingDelegate alloc] init]];
+
+    [textView doCommandBySelector:@selector(moveRight:)];
+    [self assert:@"{0, 0}" equals:CPStringFromRange([textView selectedRange])];
+
+    [textView doCommandBySelector:@selector(moveToEndOfDocument:)];
+    [self assert:@"{34, 0}" equals:CPStringFromRange([textView selectedRange])];
+}
+
+// MARK: - Bindings
+
+/*
+    Plain text is bound to a string, and rich text to an attributed string.
+*/
+- (void)testABoundTextViewStoresItsTextWhenEditingEnds
+{
+    var bindings = [CPValueBinding, CPAttributedStringBinding],
+        values = [@"one", [[CPAttributedString alloc] initWithString:@"one"]];
+
+    for (var i = 0; i < bindings.length; i++)
+    {
+        var model = [[_CPTextViewTestModel alloc] init];
+
+        [model setText:values[i]];
+        [textView setRichText:(i === 1)];
+        [textView bind:bindings[i] toObject:model withKeyPath:@"text" options:nil];
+
+        [self assert:@"one" equals:[textView string] message:bindings[i]];
+
+        [theWindow makeFirstResponder:textView];
+        [textView setSelectedRange:CPMakeRange(3, 0)];
+        [textView insertText:@" two"];
+
+        [self assert:values[i] same:[model text] message:bindings[i] + " while the text is typed"];
+
+        [theWindow makeFirstResponder:nil];
+
+        var storedText = [model text],
+            isAttributed = [storedText isKindOfClass:[CPAttributedString class]];
+
+        [self assert:(i === 1) equals:isAttributed message:bindings[i] + " keeps the kind of its value"];
+        [self assert:@"one two" equals:(isAttributed ? [storedText string] : storedText) message:bindings[i] + " after the text is typed"];
+
+        [textView unbind:bindings[i]];
+    }
+}
+
+- (void)testAContinuousBindingStoresTheTextWhileItIsTyped
+{
+    var model = [[_CPTextViewTestModel alloc] init];
+
+    [model setText:@"one"];
+    [textView bind:CPValueBinding toObject:model withKeyPath:@"text" options:@{ CPContinuouslyUpdatesValueBindingOption: YES }];
+
+    [theWindow makeFirstResponder:textView];
+    [textView setSelectedRange:CPMakeRange(3, 0)];
+    [textView insertText:@" two"];
+    [self assert:@"one two" equals:[model text]];
+
+    [textView deleteBackward:nil];
+    [self assert:@"one tw" equals:[model text]];
+
+    [textView unbind:CPValueBinding];
+}
+
+/*
+    The text view shows a placeholder as its text. It is not a value, and the user cannot change it.
+*/
+- (void)testATextViewShowsThePlaceholderOfItsBinding
+{
+    var model = [[_CPTextViewTestModel alloc] init];
+
+    [model setText:CPNoSelectionMarker];
+    [textView bind:CPValueBinding toObject:model withKeyPath:@"text" options:@{ CPNoSelectionPlaceholderBindingOption: @"Nothing is selected" }];
+
+    [self assert:@"Nothing is selected" equals:[textView string]];
+    [self assertNull:[textView objectValue]];
+    [self assertFalse:[textView isEditable]];
+
+    [model setText:@"one"];
+
+    [self assert:@"one" equals:[textView string]];
+    [self assert:@"one" equals:[textView objectValue]];
+    [self assertTrue:[textView isEditable]];
+
+    [model setText:nil];
+
+    [self assert:@"" equals:[textView string]];
+    [self assertTrue:[textView isEditable]];
+
+    [textView unbind:CPValueBinding];
+}
+
+// MARK: - Archiving
+
+/*
+    Every setting has another value than in a new text view.
+*/
+- (void)testADecodedTextViewHasItsSettings
+{
+    var font = [CPFont boldSystemFontOfSize:20.0],
+        original = [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 20.0)];
+
+    [original setRichText:YES];
+    [original setString:[[CPAttributedString alloc] initWithString:@"one" attributes:@{ CPFontAttributeName: font, CPForegroundColorAttributeName: [CPColor redColor] }]];
+    [original setAllowsUndo:NO];
+    [original setUsesFontPanel:NO];
+    [original setUsesRuler:NO];
+    [original setInsertionPointColor:[CPColor greenColor]];
+    [original setSelectedTextAttributes:@{ CPBackgroundColorAttributeName: [CPColor yellowColor], CPForegroundColorAttributeName: [CPColor blueColor] }];
+    [original setMaxSize:CGSizeMake(400.0, 500.0)];
+    [original setHorizontallyResizable:YES];
+    [original setVerticallyResizable:NO];
+
+    var decoded = [CPKeyedUnarchiver unarchiveObjectWithData:[CPKeyedArchiver archivedDataWithRootObject:original]],
+        selectedTextAttributes = [decoded selectedTextAttributes],
+        typingAttributes = [decoded typingAttributes];
+
+    [self assertTrue:[decoded isRichText]];
+    [self assert:@"one" equals:[decoded string]];
+    [self assertFalse:[decoded allowsUndo]];
+    [self assertFalse:[decoded usesFontPanel]];
+    [self assertFalse:[decoded usesRuler]];
+    [self assertTrue:[[CPColor greenColor] isEqual:[decoded insertionPointColor]]];
+    [self assertTrue:[[CPColor yellowColor] isEqual:[selectedTextAttributes objectForKey:CPBackgroundColorAttributeName]]];
+    [self assertTrue:[[CPColor blueColor] isEqual:[selectedTextAttributes objectForKey:CPForegroundColorAttributeName]]];
+    [self assert:@"{400, 500}" equals:CPStringFromSize([decoded maxSize])];
+    [self assertTrue:[decoded isHorizontallyResizable]];
+    [self assertFalse:[decoded isVerticallyResizable]];
+
+    // The text begins in this font and color, and so does the text that is typed next.
+    [self assert:[font cssString] equals:[[decoded font] cssString]];
+    [self assertTrue:[[CPColor redColor] isEqual:[decoded textColor]]];
+    [self assert:[font cssString] equals:[[typingAttributes objectForKey:CPFontAttributeName] cssString]];
+    [self assertTrue:[[CPColor redColor] isEqual:[typingAttributes objectForKey:CPForegroundColorAttributeName]]];
+}
+
 @end
 
 @implementation CPTextViewTest (CPTextViewTestDelegate)
@@ -3065,6 +3295,84 @@
 - (void)textViewDidChangeSelection:(CPNotification)aNotification
 {
     selectionChangeCount++;
+}
+
+@end
+
+/*
+    Writes down what a text view tells its delegate, in the order in which it does.
+*/
+@implementation _CPTextViewTestListeningDelegate : CPObject
+{
+    CPArray messages @accessors;
+}
+
+- (id)init
+{
+    if (self = [super init])
+        messages = [];
+
+    return self;
+}
+
+- (void)textDidBeginEditing:(CPNotification)aNotification
+{
+    messages.push(@"begin");
+}
+
+- (void)textDidChange:(CPNotification)aNotification
+{
+    messages.push(@"text");
+}
+
+- (void)textDidEndEditing:(CPNotification)aNotification
+{
+    messages.push(@"end");
+}
+
+- (void)textViewDidChangeSelection:(CPNotification)aNotification
+{
+    messages.push(@"selection");
+}
+
+- (void)textViewDidChangeTypingAttributes:(CPNotification)aNotification
+{
+    messages.push(@"typing attributes");
+}
+
+@end
+
+/*
+    Has a context menu of its own, and carries out the command for the right arrow key without doing anything.
+*/
+@implementation _CPTextViewTestDecidingDelegate : CPObject
+{
+    CPMenu      menu @accessors;
+    CPMenu      proposedMenu @accessors;
+    unsigned    characterIndex @accessors;
+}
+
+- (CPMenu)textView:(CPTextView)aTextView menu:(CPMenu)aMenu forEvent:(CPEvent)anEvent atIndex:(unsigned)anIndex
+{
+    proposedMenu = aMenu;
+    characterIndex = anIndex;
+
+    return menu;
+}
+
+- (BOOL)textView:(CPTextView)aTextView doCommandBySelector:(SEL)aSelector
+{
+    return aSelector === @selector(moveRight:);
+}
+
+@end
+
+/*
+    Holds the value that a text view is bound to.
+*/
+@implementation _CPTextViewTestModel : CPObject
+{
+    id text @accessors;
 }
 
 @end
