@@ -425,6 +425,15 @@ var _CPSetShadowOfText = function(aGraphicsPort, aShadow)
 }
 
 /* @ignore
+    Returns the index of the first glyph from anIndex on that the line shows. An ellipsis stands in the place of the
+    first missing glyph, and the other missing ones are not shown.
+*/
+- (unsigned)indexOfShownGlyphFromIndex:(unsigned)anIndex
+{
+    return _truncatedRange && CPLocationInRange(anIndex - 1, _truncatedRange) ? CPMaxRange(_truncatedRange) : anIndex;
+}
+
+/* @ignore
     Returns where a glyph begins on its baseline, relative to the line fragment rectangle. Raised or lowered text has a
     baseline of its own.
 */

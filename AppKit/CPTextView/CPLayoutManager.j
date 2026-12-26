@@ -32,5 +32,7 @@
 */
 
 @import "CPLayoutManagerCore.j"
+@import "CPLayoutManager+Drawing.j"
 @import "CPLayoutManager+Layout.j"
 @import "CPLayoutManager+Points.j"
+@import "CPLayoutManager+TemporaryAttributes.j"

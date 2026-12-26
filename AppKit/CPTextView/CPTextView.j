@@ -1355,6 +1355,15 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
 }
 
 /* @ignore
+    Returns whether the current graphics context is that of the text view. A text view that needs no canvas has none, and
+    there is no current one while it draws. If the context belongs to another view, that view draws the text for itself.
+*/
+- (BOOL)_ownsCurrentGraphicsContext
+{
+    return [CPGraphicsContext currentContext] === _graphicsContext;
+}
+
+/* @ignore
     Has the layout manager draw the text in a rectangle: first the background and the selection, then the glyphs. It
     always draws whole lines, because a subclass can draw where a line has no glyph, for example at its end.
 */

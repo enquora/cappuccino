@@ -2912,6 +2912,28 @@ var CPLayoutManagerTestSteps = [];
     [self assert:CGGStateCreate().fillStyle equals:graphicsPort.gState.fillStyle];
 }
 
+/*
+    Without a text view there is no selection, only the background color of the text. The point is the origin of the
+    text container.
+*/
+- (void)testABackgroundIsDrawnWithoutATextView
+{
+    var text = [self attributedStringWithString:@"abc\ndef" lineSpacing:0.0],
+        graphicsPort = [self graphicsPortThatNotesItsDrawing];
+
+    [text addAttribute:CPBackgroundColorAttributeName value:[CPColor greenColor] range:CPMakeRange(1, 5)];
+    [self layOutAttributedString:text];
+
+    [self drawInGraphicsContext:[CPGraphicsContext graphicsContextWithGraphicsPort:graphicsPort flipped:YES] with:function()
+    {
+        [layoutManager drawBackgroundForGlyphRange:CPMakeRange(0, 7) atPoint:CGPointMake(2.0, 3.0)];
+    }];
+
+    [self assert:[CPStringFromRect(CGRectMake(17.0, 3.0, 20.0, 12.0)), CPStringFromRect(CGRectMake(7.0, 15.0, 20.0, 12.0))]
+          equals:graphicsPort.fills.map(function(aFill) { return aFill.rect; })];
+    [self assert:[[CPColor greenColor] cssString] equals:graphicsPort.fills[0].color];
+}
+
 - (void)testOnlyTheRequestedGlyphsAreDrawn
 {
     [self layOutAttributedString:[self attributedStringWithString:@"abc\nde" lineSpacing:0.0]];
@@ -3059,6 +3081,33 @@ var CPLayoutManagerTestSteps = [];
     [self assert:CPStringFromRect(clips[0]) equals:CPStringFromRect(clips[1])];
     [self assert:295.0 equals:CGRectGetMaxX(clips[0])];
     [self assertTrue:CGRectGetMinX(clips[0]) < 5.0 && CGRectGetMinY(clips[0]) < 0.0 && CGRectGetMaxY(clips[0]) > 12.0];
+}
+
+/*
+    The line has 35 letters, and an ellipsis stands for the 7 from "o" to "u". The temporary color begins at "q". The
+    ellipsis has the color of the "o", and the letters after it have their own. The drawing can also begin at a missing
+    letter.
+*/
+- (void)testTheTextAfterAnEllipsisIsDrawnInItsOwnColor
+{
+    var text = [self attributedStringWithString:@"abcdefghijklmnopqrstuvwxyzabcdefghi" lineSpacing:0.0],
+        style = [[CPParagraphStyle defaultParagraphStyle] mutableCopy],
+        black = [[CPColor blackColor] cssString],
+        red = [[CPColor redColor] cssString];
+
+    [style setLineBreakMode:CPLineBreakByTruncatingMiddle];
+    [text addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(0, 35)];
+    [self layOutAttributedString:text];
+    [layoutManager addTemporaryAttribute:CPForegroundColorAttributeName value:[CPColor redColor] forCharacterRange:CPMakeRange(16, 10)];
+
+    var graphicsPort = [self graphicsPortAfterDrawingGlyphRange:CPMakeRange(0, 35) atPoint:CGPointMakeZero()];
+
+    [self assert:[@"abcdefghijklmn {5, 8}", @"\u2026 {145, 8}", @"vwxyz {155, 8}", @"abcdefghi {205, 8}"] equals:graphicsPort.texts];
+    [self assert:[black, black, red, black] equals:graphicsPort.textStyles.map(function(aStyle) { return aStyle.color; })];
+
+    [self assert:[] equals:[self graphicsPortAfterDrawingGlyphRange:CPMakeRange(16, 4) atPoint:CGPointMakeZero()].texts];
+    [self assert:[@"vwxyz {155, 8}"]
+          equals:[self graphicsPortAfterDrawingGlyphRange:CPMakeRange(16, 10) atPoint:CGPointMakeZero()].texts];
 }
 
 /*
