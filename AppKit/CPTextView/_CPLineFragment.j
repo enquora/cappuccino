@@ -381,6 +381,50 @@ var _CPSetShadowOfText = function(aGraphicsPort, aShadow)
 }
 
 /* @ignore
+    Returns the index of the glyph that is nearest to a horizontal position. To the right of the line this is its last
+    glyph, also if that has no width, as a line end has none. If the glyphs have no places, it is the first one.
+    @param x the position, in the coordinate system of the text container
+*/
+- (unsigned)indexOfGlyphNearestToX:(float)x
+{
+    var nearestIndex = 0,
+        nearestDistance = Infinity;
+
+    for (var i = 0; i < _glyphsFrames.length; i++)
+    {
+        var left = CGRectGetMinX(_glyphsFrames[i]),
+            right = CGRectGetMaxX(_glyphsFrames[i]),
+            isInside = x >= left && x < right,
+            distance = MAX(left - x, x - right, 0.0);
+
+        if (isInside || distance < nearestDistance || (distance === nearestDistance && x > right))
+        {
+            nearestDistance = distance;
+            nearestIndex = i;
+        }
+    }
+
+    return _range.location + nearestIndex;
+}
+
+/* @ignore
+    Returns how much of a glyph lies before a horizontal position, from 0 to 1.
+    @param x the position, in the coordinate system of the text container
+*/
+- (float)fractionOfGlyphAtIndex:(unsigned)anIndex beforeX:(float)x
+{
+    var frame = _glyphsFrames[anIndex - _range.location];
+
+    if (!frame || x <= CGRectGetMinX(frame))
+        return 0.0;
+
+    if (x >= CGRectGetMaxX(frame))
+        return 1.0;
+
+    return (x - CGRectGetMinX(frame)) / CGRectGetWidth(frame);
+}
+
+/* @ignore
     Returns where a glyph begins on its baseline, relative to the line fragment rectangle. Raised or lowered text has a
     baseline of its own.
 */

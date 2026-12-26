@@ -1143,6 +1143,74 @@ var CPLayoutManagerTestSteps = [];
 }
 
 /*
+    A border between two lines belongs to the lower one, and so does the middle of the space between them. A border
+    between two letters belongs to the second one. The lower edge of the last line is below the text.
+*/
+- (void)testAPointOnABorder
+{
+    [self layOutAttributedString:[self attributedStringWithString:@"abc\ndef" lineSpacing:0.0]];
+
+    [self assertGlyph:1 fraction:0.1 atPoint:CGPointMake(16.0, 0.0) inTextContainer:firstContainer];
+    [self assertGlyph:5 fraction:0.1 atPoint:CGPointMake(16.0, 12.0) inTextContainer:firstContainer];
+    [self assertGlyph:6 fraction:1.0 atPoint:CGPointMake(16.0, 24.0) inTextContainer:firstContainer];
+    [self assertGlyph:0 fraction:0.0 atPoint:CGPointMake(5.0, 5.0) inTextContainer:firstContainer];
+    [self assertGlyph:1 fraction:0.0 atPoint:CGPointMake(15.0, 5.0) inTextContainer:firstContainer];
+
+    // The lines reach from 0 to 12 and from 22 to 34 points.
+    [self layOutAttributedString:[self attributedStringWithString:@"abc\ndef" lineSpacing:10.0]];
+    [self assertGlyph:5 fraction:0.1 atPoint:CGPointMake(16.0, 17.0) inTextContainer:firstContainer];
+}
+
+/*
+    The line has room for 29 letters. An ellipsis stands for 7 of the 35. The first of them has its width, and the
+    others have none. A point after the ellipsis belongs to the letter that is shown there.
+*/
+- (void)testAPointOnALineWithAnEllipsis
+{
+    var letters = @"abcdefghijklmnopqrstuvwxyzabcdefghi",
+        layOut = function(aString, aLineBreakMode)
+        {
+            var text = [self attributedStringWithString:aString lineSpacing:0.0],
+                style = [[CPParagraphStyle defaultParagraphStyle] mutableCopy];
+
+            [style setLineBreakMode:aLineBreakMode];
+            [text addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(0, [aString length])];
+            [self layOutAttributedString:text];
+        };
+
+    layOut(letters + @"\nb", CPLineBreakByTruncatingHead);
+    [self assertGlyph:0 fraction:0.0 atPoint:CGPointMake(2.0, 5.0) inTextContainer:firstContainer];
+    [self assertGlyph:0 fraction:0.1 atPoint:CGPointMake(6.0, 5.0) inTextContainer:firstContainer];
+    [self assertGlyph:7 fraction:0.1 atPoint:CGPointMake(16.0, 5.0) inTextContainer:firstContainer];
+    [self assertGlyph:35 fraction:0.0 atPoint:CGPointMake(298.0, 5.0) inTextContainer:firstContainer];
+
+    layOut(letters + @"\nb", CPLineBreakByTruncatingMiddle);
+    [self assertGlyph:14 fraction:0.1 atPoint:CGPointMake(146.0, 5.0) inTextContainer:firstContainer];
+    [self assertGlyph:21 fraction:0.0 atPoint:CGPointMake(155.0, 5.0) inTextContainer:firstContainer];
+    [self assertGlyph:21 fraction:0.1 atPoint:CGPointMake(156.0, 5.0) inTextContainer:firstContainer];
+
+    layOut(letters + @"\nb", CPLineBreakByTruncatingTail);
+    [self assertGlyph:27 fraction:0.1 atPoint:CGPointMake(276.0, 5.0) inTextContainer:firstContainer];
+    [self assertGlyph:28 fraction:0.1 atPoint:CGPointMake(286.0, 5.0) inTextContainer:firstContainer];
+    [self assertGlyph:35 fraction:0.0 atPoint:CGPointMake(298.0, 5.0) inTextContainer:firstContainer];
+
+    // Without a line end, the last letter comes after the ellipsis.
+    layOut(letters, CPLineBreakByTruncatingTail);
+    [self assertGlyph:34 fraction:1.0 atPoint:CGPointMake(298.0, 5.0) inTextContainer:firstContainer];
+}
+
+/*
+    A typesetter of an application can store a line and leave its glyphs without a place.
+*/
+- (void)testAPointOnALineWhoseGlyphsHaveNoPlace
+{
+    [self layOutAttributedString:[self attributedStringWithString:@"abc\ndef" lineSpacing:0.0]];
+    [layoutManager._lineFragments[1] setAdvancements:[]];
+
+    [self assertGlyph:4 fraction:0.0 atPoint:CGPointMake(16.0, 17.0) inTextContainer:firstContainer];
+}
+
+/*
     The lines are 24 points high. Three of them are in the first text container, and the last is in the second.
 */
 - (void)testAPointOutsideTheTextStaysInItsTextContainer
