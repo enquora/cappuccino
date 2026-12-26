@@ -647,6 +647,32 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
 @end
 
 /*
+    The characters of a text with attributes, as the user sees them. The string says which of them belong together, see
+    -rangeOfComposedCharacterSequenceAtIndex: in CPString.j.
+*/
+@implementation CPAttributedString (CPCharacters)
+
+/* @ignore
+    Returns the end of the character at aLocation if aDirection is 1, or the start of the character before it if
+    aDirection is -1. At the end or start of the text, that is the end or start itself.
+
+    2026-12-25: Problem: an emoji, or a letter with a separate accent, needed several presses of an arrow key to pass,
+    and Delete left a broken character. Cause: each place in the text counted as a character, but such a character takes
+    up several. This method keeps it whole.
+*/
+- (int)_locationOfCharacterFromLocation:(int)aLocation direction:(int)aDirection
+{
+    var string = [self string];
+
+    if (aDirection > 0)
+        return aLocation < string.length ? CPMaxRange([string rangeOfComposedCharacterSequenceAtIndex:aLocation]) : aLocation;
+
+    return aLocation > 0 ? [string rangeOfComposedCharacterSequenceAtIndex:aLocation - 1].location : 0;
+}
+
+@end
+
+/*
     The paragraphs and line ends of a text with attributes. The string says where its paragraphs begin and end, see
     -paragraphRangeForRange: in CPString.j. That method raises an exception if a range reaches outside the text. The
     methods here limit the range to the text, and there is no line end outside it.
@@ -671,6 +697,33 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
 - (CPRange)_paragraphRangeForIndex:(unsigned)anIndex
 {
     return [self _paragraphRangeForRange:CPMakeRange(anIndex, 0)];
+}
+
+/* @ignore
+    Returns the end of the paragraph at aLocation, before its line end if it has one.
+*/
+- (int)_endOfParagraphAtLocation:(int)aLocation
+{
+    var end = CPMaxRange([self _paragraphRangeForIndex:aLocation]);
+
+    return end > aLocation && [self _isLineEndAtIndex:end - 1] ? end - 1 : end;
+}
+
+/* @ignore
+    Returns the start of the next paragraph after aLocation if aDirection is 1, or the start of the paragraph before it
+    if aDirection is -1. In the middle of a paragraph, the latter is the start of this paragraph. Behind the last
+    paragraph it is the end of the text.
+
+    2026-12-26: Problem: next to the last letter of a paragraph, the commands that move forward passed over the next
+    paragraph. From an empty line, the commands that move backward passed over the paragraph above. Cause: they found
+    the paragraph with a regular expression, which looked one character too far.
+*/
+- (int)_locationOfParagraphFromLocation:(int)aLocation direction:(int)aDirection
+{
+    if (aDirection > 0)
+        return CPMaxRange([self _paragraphRangeForIndex:aLocation]);
+
+    return aLocation > 0 ? [self _paragraphRangeForIndex:aLocation - 1].location : 0;
 }
 
 /* @ignore

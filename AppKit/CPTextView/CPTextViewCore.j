@@ -102,24 +102,6 @@ _MidRange = function(a1)
     return Math.floor((CPMaxRange(a1) + a1.location) / 2);
 };
 
-_characterTripletFromStringAtIndex = function(string, index)
-{
-    if ([string isKindOfClass:CPAttributedString])
-        string = string._string;
-
-    var tripletRange = _MakeRangeFromAbs(MAX(0, index - 1), MIN(string.length, index + 2));
-
-    return [string substringWithRange:tripletRange];
-}
-
-_regexMatchesStringAtIndex=function(regex, string, index)
-{
-    var triplet = _characterTripletFromStringAtIndex(string, index);
-
-    return regex.exec(triplet)  !== null;
-}
-
-
 /*
     CPSelectionGranularity
 */
@@ -1368,7 +1350,7 @@ CPSelectByParagraph = 2;
     if (index === CPNotFound)
         index = [_layoutManager numberOfCharacters];
     else if (fraction[0] > 0.5)
-        index = [self _locationAfterCharacterAtLocation:index];
+        index = [_textStorage _locationOfCharacterFromLocation:index direction:1];
 
     return index;
 }
@@ -1609,15 +1591,6 @@ CPSelectByParagraph = 2;
 }
 
 /* @ignore
-    Returns the column that Up or Down goes to. Successive commands keep the column of the first one, also with
-    Shift. The first one takes the column of aLocation.
-*/
-- (float)_columnForMovingFromLocation:(int)aLocation
-{
-    return _stickyXLocation === nil ? [self _columnOfLocation:aLocation] : _stickyXLocation;
-}
-
-/* @ignore
     Returns the column of aLocation: the distance of the insertion point from the left edge of the text
     container.
 
@@ -1677,32 +1650,6 @@ CPSelectByParagraph = 2;
 }
 
 /* @ignore
-    Returns the location after the character at aLocation, or aLocation at the end of the text.
-
-    2026-12-25: Problem: an emoji, or a letter with a separate accent, needed several presses of an arrow key to
-    pass, and Delete left a broken character. Cause: each place in the text counted as a character, but such a
-    character takes up several. This method and those below keep it whole.
-*/
-- (int)_locationAfterCharacterAtLocation:(int)aLocation
-{
-    if (aLocation >= [_layoutManager numberOfCharacters])
-        return aLocation;
-
-    return CPMaxRange([[_textStorage string] rangeOfComposedCharacterSequenceAtIndex:aLocation]);
-}
-
-/* @ignore
-    Returns the location before the character that ends at aLocation, or 0 at the start of the text.
-*/
-- (int)_locationBeforeCharacterEndingAtLocation:(int)aLocation
-{
-    if (aLocation < 1)
-        return 0;
-
-    return [[_textStorage string] rangeOfComposedCharacterSequenceAtIndex:aLocation - 1].location;
-}
-
-/* @ignore
     Returns where the Delete key begins to delete from aLocation. That is the start of the character before it.
     In the scripts from Armenian to Limbu, among them Hebrew, Arabic, Hindi and Thai, a character is typed mark
     by mark, and Delete removes only the last mark. Korean letters are in this range, but make up one syllable.
@@ -1711,7 +1658,7 @@ CPSelectByParagraph = 2;
 - (int)_startOfDeletionBeforeLocation:(int)aLocation
 {
     var string = [_textStorage string],
-        characterStart = [self _locationBeforeCharacterEndingAtLocation:aLocation];
+        characterStart = [_textStorage _locationOfCharacterFromLocation:aLocation direction:-1];
 
     for (var location = aLocation - 1; location > characterStart; location--)
     {
@@ -1722,357 +1669,6 @@ CPSelectByParagraph = 2;
     }
 
     return characterStart;
-}
-
-/* @ignore
-    Returns the location on the line below aLocation that is nearest to aColumn, or the end of the
-    text that is laid out if there is no line below.
-*/
-- (int)_locationBelowLocation:(int)aLocation atColumn:(float)aColumn
-{
-    var textEnd = [self _endOfLaidOutText];
-
-    if (aLocation >= textEnd)
-        return aLocation;
-
-    var nextLine = CPMaxRange([[_layoutManager _lineFragmentForLocation:aLocation] range]);
-
-    return nextLine < textEnd ? [self _locationAtColumn:aColumn onLineOfCharacterAtIndex:nextLine] : textEnd;
-}
-
-/* @ignore
-    Returns the location on the line of the character at anIndex that is nearest to aColumn.
-
-    2026-12-25: Problem: in text with line spacing, the Down arrow key went to the end of the text. Cause: the
-    next line was expected 2 points below the line. The layout manager knows where each line is.
-
-    2026-12-25: Problem: if the line above was wrapped and shorter, the Up arrow key went to the start of the
-    line that it came from, and stayed there. Down passed over such a line. Cause: the place after a wrapped
-    line is shown at the start of the next line. The insertion point now stays before the last character of the
-    line, as it does with the command for the right end of the line.
-
-    2026-12-25: Problem: Up and Down did not return to the left edge of a text container without line fragment
-    padding. Cause: column 0 counted as no column.
-*/
-- (int)_locationAtColumn:(float)aColumn onLineOfCharacterAtIndex:(int)anIndex
-{
-    var fraction = [],
-        lineRect = [_layoutManager lineFragmentRectForGlyphAtIndex:anIndex effectiveRange:nil],
-        point = CGPointMake(aColumn, CGRectGetMinY(lineRect)),
-        container = [_layoutManager textContainerForGlyphAtIndex:anIndex effectiveRange:nil],
-        location = [_layoutManager glyphIndexForPoint:point inTextContainer:container fractionOfDistanceThroughGlyph:fraction];
-
-    if (fraction[0] <= 0.5)
-        return location;
-
-    var locationAfter = [self _locationAfterCharacterAtLocation:location],
-        lineEnd = CPMaxRange([[_layoutManager _lineFragmentForLocation:anIndex] range]);
-
-    return locationAfter === lineEnd && lineEnd < [self _endOfLaidOutText] ? location : locationAfter;
-}
-
-- (void)moveDown:(id)sender
-{
-    if (![self isSelectable])
-        return;
-
-    var column = [self _columnForMovingFromLocation:_selectionRange.location],
-        location = [self _locationBelowLocation:CPMaxRange(_selectionRange) atColumn:column];
-
-    [self _performSelectionFixupForRange:CPMakeRange(location, 0)];
-    _stickyXLocation = column;
-    [self scrollRangeToVisible:CPMakeRange(location, 0)];
-}
-
-- (void)moveDownAndModifySelection:(id)sender
-{
-    if (![self isSelectable])
-        return;
-
-    var fixedEnd = [self _fixedSelectionEndForDirection:1],
-        movingEnd = [self _movingSelectionEndForDirection:1],
-        column = [self _columnForMovingFromLocation:movingEnd],
-        location = [self _locationBelowLocation:movingEnd atColumn:column];
-
-    [self _selectFromFixedEnd:fixedEnd toMovingEnd:location];
-    _stickyXLocation = column;
-    [self scrollRangeToVisible:CPMakeRange(location, 0)];
-}
-
-/* @ignore
-    Returns the location on the line above aLocation that is nearest to aColumn, or
-    \c CPNotFound if there is no line above.
-*/
-- (int)_locationAboveLocation:(int)aLocation atColumn:(float)aColumn
-{
-    var lineStart = [self _startOfLineAtLocation:aLocation];
-
-    return lineStart > 0 ? [self _locationAtColumn:aColumn onLineOfCharacterAtIndex:lineStart - 1] : CPNotFound;
-}
-
-- (void)moveUp:(id)sender
-{
-    if (![self isSelectable])
-        return;
-
-    var column = [self _columnForMovingFromLocation:_selectionRange.location],
-        location = [self _locationAboveLocation:_selectionRange.location atColumn:column];
-
-    if (location === CPNotFound)
-        return;
-
-    [self _performSelectionFixupForRange:CPMakeRange(location, 0)];
-    _stickyXLocation = column;
-    [self scrollRangeToVisible:CPMakeRange(location, 0)];
-}
-
-- (void)moveUpAndModifySelection:(id)sender
-{
-    if (![self isSelectable])
-        return;
-
-    var fixedEnd = [self _fixedSelectionEndForDirection:-1],
-        movingEnd = [self _movingSelectionEndForDirection:-1],
-        column = [self _columnForMovingFromLocation:movingEnd],
-        location = [self _locationAboveLocation:movingEnd atColumn:column];
-
-    if (location === CPNotFound)
-        return;
-
-    [self _selectFromFixedEnd:fixedEnd toMovingEnd:location];
-    _stickyXLocation = column;
-    [self scrollRangeToVisible:CPMakeRange(location, 0)];
-}
-
-/* @ignore
-    Returns the start of the line at aLocation. In text that is not laid out, that is the start of the last
-    line, where the insertion point is shown.
-*/
-- (int)_startOfLineAtLocation:(int)aLocation
-{
-    if ([self _isOnEmptyLastLineAtLocation:aLocation])
-        return [_layoutManager numberOfCharacters];
-
-    var fragment = [_layoutManager _lineFragmentForLocation:[self _indexOfLaidOutCharacterAtLocation:aLocation]];
-
-    return fragment ? [fragment range].location : aLocation;
-}
-
-/* @ignore
-    Returns the end of the line at aLocation, before its line break if it has one. In text that is not laid
-    out, that is aLocation.
-
-    2026-12-24: Problem: in text after the maximum number of lines, the command that deletes to the end of the
-    line deleted the text before the insertion point. Cause: the end of the last line was returned, which is
-    before aLocation.
-*/
-- (int)_endOfLineAtLocation:(int)aLocation
-{
-    if (aLocation >= [self _endOfLaidOutText])
-        return MIN(aLocation, [_layoutManager numberOfCharacters]);
-
-    var fragment = [_layoutManager _lineFragmentForLocation:aLocation],
-        end = fragment ? CPMaxRange([fragment range]) : aLocation;
-
-    return end > aLocation && [_textStorage _isLineEndAtIndex:end - 1] ? end - 1 : end;
-}
-
-/* @ignore
-    Returns the end of the paragraph at aLocation, before its line break if it has one.
-*/
-- (int)_endOfParagraphAtLocation:(int)aLocation
-{
-    var end = CPMaxRange([_textStorage _paragraphRangeForIndex:aLocation]);
-
-    return end > aLocation && [_textStorage _isLineEndAtIndex:end - 1] ? end - 1 : end;
-}
-
-- (unsigned)_calculateMoveSelectionFromRange:(CPRange)aRange intoDirection:(int)move granularity:(CPSelectionGranularity)granularity
-{
-    if (granularity === CPSelectByWord)
-        return [_textStorage _locationOfWordFromLocation:(move > 0 ? CPMaxRange(aRange) : aRange.location) direction:move];
-
-    var inWord = _regexMatchesStringAtIndex([[self class] _paragraphBoundaryRegex], [_textStorage string], (move > 0 ? CPMaxRange(aRange) : aRange.location) + move),
-        aSel = [self selectionRangeForProposedRange:CPMakeRange((move > 0 ? CPMaxRange(aRange) : aRange.location) + move, 0) granularity:granularity],
-        bSel = [self selectionRangeForProposedRange:CPMakeRange((move > 0 ? CPMaxRange(aSel) : aSel.location) + move, 0) granularity:granularity];
-
-    return move > 0 ? CPMaxRange(inWord? aSel:bSel) : (inWord? aSel:bSel).location;
-}
-
-- (void)_moveSelectionIntoDirection:(int)move granularity:(CPSelectionGranularity)granularity
-{
-    var pos = [self _calculateMoveSelectionFromRange:_selectionRange intoDirection:move granularity:granularity];
-
-    [self _performSelectionFixupForRange:CPMakeRange(pos, 0)];
-}
-
-- (void)_extendSelectionIntoDirection:(int)move granularity:(CPSelectionGranularity)granularity
-{
-    var fixedEnd = [self _fixedSelectionEndForDirection:move],
-        movingEnd = [self _movingSelectionEndForDirection:move],
-        newEnd;
-
-    if (granularity === CPSelectByCharacter)
-        newEnd = move > 0 ? [self _locationAfterCharacterAtLocation:movingEnd] : [self _locationBeforeCharacterEndingAtLocation:movingEnd];
-    else
-    {
-        newEnd = [self _calculateMoveSelectionFromRange:CPMakeRange(movingEnd, 0) intoDirection:move granularity:granularity];
-
-        // As on the Mac, a word or paragraph that reaches past the fixed end stops there, see FrameSelection::modify in WebKit.
-        if ((movingEnd < fixedEnd && newEnd > fixedEnd) || (movingEnd > fixedEnd && newEnd < fixedEnd))
-            newEnd = fixedEnd;
-    }
-
-    [self _selectFromFixedEnd:fixedEnd toMovingEnd:newEnd];
-}
-
-- (void)moveLeftAndModifySelection:(id)sender
-{
-    if ([self isSelectable])
-    {
-       [self _extendSelectionIntoDirection:-1 granularity:CPSelectByCharacter];
-       [self scrollRangeToVisible:_selectionRange];
-    }
-}
-
-- (void)moveBackward:(id)sender
-{
-    [self moveLeft:sender];
-}
-
-- (void)moveBackwardAndModifySelection:(id)sender
-{
-    [self moveLeftAndModifySelection:sender];
-}
-
-- (void)moveRightAndModifySelection:(id)sender
-{
-    if ([self isSelectable])
-       [self _extendSelectionIntoDirection:1 granularity:CPSelectByCharacter];
-}
-
-- (void)moveLeft:(id)sender
-{
-    if ([self isSelectable])
-    {
-        var location = _selectionRange.length ? _selectionRange.location : [self _locationBeforeCharacterEndingAtLocation:_selectionRange.location];
-
-        [self _performSelectionFixupForRange:CPMakeRange(location, 0)];
-        [self scrollRangeToVisible:_selectionRange];
-    }
-}
-
-- (void)moveToEndOfParagraph:(id)sender
-{
-    if (![self isSelectable])
-        return;
-
-    if (![_textStorage _isLineEndAtIndex:_selectionRange.location])
-       [self _moveSelectionIntoDirection:1 granularity:CPSelectByParagraph];
-
-    if ([_textStorage _isLineEndAtIndex:MAX(0, _selectionRange.location - 1)])
-       [self moveLeft:sender];
-}
-
-- (void)moveToEndOfParagraphAndModifySelection:(id)sender
-{
-    if ([self isSelectable])
-        [self _growSelectionToLocation:[self _endOfParagraphAtLocation:CPMaxRange(_selectionRange)] direction:1];
-}
-
-- (void)moveParagraphForwardAndModifySelection:(id)sender
-{
-    if ([self isSelectable])
-       [self _extendSelectionIntoDirection:1 granularity:CPSelectByParagraph];
-}
-
-- (void)moveParagraphForward:(id)sender
-{
-    if ([self isSelectable])
-       [self _moveSelectionIntoDirection:1 granularity:CPSelectByParagraph];
-}
-
-- (void)moveWordBackwardAndModifySelection:(id)sender
-{
-    [self moveWordLeftAndModifySelection:sender];
-}
-
-- (void)moveWordBackward:(id)sender
-{
-    [self moveWordLeft:sender];
-}
-
-- (void)moveWordForwardAndModifySelection:(id)sender
-{
-    [self moveWordRightAndModifySelection:sender];
-}
-
-- (void)moveWordForward:(id)sender
-{
-    [self moveWordRight:sender];
-}
-
-- (void)moveToBeginningOfDocument:(id)sender
-{
-    if ([self isSelectable])
-        [self _performSelectionFixupForRange:CPMakeRange(0, 0)];
-}
-
-- (void)moveToBeginningOfDocumentAndModifySelection:(id)sender
-{
-    if ([self isSelectable])
-        [self _growSelectionToLocation:0 direction:-1];
-}
-
-- (void)moveToEndOfDocument:(id)sender
-{
-    if ([self isSelectable])
-        [self _performSelectionFixupForRange:CPMakeRange([_layoutManager numberOfCharacters], 0)];
-}
-
-- (void)moveToEndOfDocumentAndModifySelection:(id)sender
-{
-    if ([self isSelectable])
-        [self _growSelectionToLocation:[_layoutManager numberOfCharacters] direction:1];
-}
-
-- (void)moveWordRight:(id)sender
-{
-    if ([self isSelectable])
-        [self _moveSelectionIntoDirection:1 granularity:CPSelectByWord];
-}
-
-- (void)moveToBeginningOfParagraph:(id)sender
-{
-    if (![self isSelectable])
-        return;
-
-    if (![_textStorage _isLineEndAtIndex:MAX(0, _selectionRange.location - 1)])
-        [self _moveSelectionIntoDirection:-1 granularity:CPSelectByParagraph];
-}
-
-- (void)moveToBeginningOfParagraphAndModifySelection:(id)sender
-{
-    if ([self isSelectable])
-        [self _growSelectionToLocation:[_textStorage _paragraphRangeForIndex:_selectionRange.location].location direction:-1];
-}
-
-- (void)moveParagraphBackward:(id)sender
-{
-    if ([self isSelectable])
-        [self _moveSelectionIntoDirection:-1 granularity:CPSelectByParagraph];
-}
-
-- (void)moveParagraphBackwardAndModifySelection:(id)sender
-{
-    if ([self isSelectable])
-       [self _extendSelectionIntoDirection:-1 granularity:CPSelectByParagraph];
-}
-
-- (void)moveWordRightAndModifySelection:(id)sender
-{
-    if ([self isSelectable])
-         [self _extendSelectionIntoDirection:+1 granularity:CPSelectByWord];
 }
 
 /* @ignore
@@ -2115,7 +1711,7 @@ CPSelectByParagraph = 2;
 
 - (void)deleteToEndOfParagraph:(id)sender
 {
-    [self _deleteToEnd:[self _endOfParagraphAtLocation:_selectionRange.location]];
+    [self _deleteToEnd:[_textStorage _endOfParagraphAtLocation:_selectionRange.location]];
 }
 
 - (void)deleteToBeginningOfParagraph:(id)sender
@@ -2141,80 +1737,6 @@ CPSelectByParagraph = 2;
 - (void)deleteWordForward:(id)sender
 {
     [self _deleteToLocation:[_textStorage _locationOfWordFromLocation:_selectionRange.location direction:1]];
-}
-
-- (void)moveToLeftEndOfLine:(id)sender byExtending:(BOOL)flag
-{
-    if (![self isSelectable])
-        return;
-
-    var location = [self _startOfLineAtLocation:_selectionRange.location];
-
-    if (flag)
-        [self _growSelectionToLocation:location direction:_selectionDirection || -1];
-    else
-        [self _performSelectionFixupForRange:CPMakeRange(location, 0)];
-}
-
-- (void)moveToLeftEndOfLine:(id)sender
-{
-    [self moveToLeftEndOfLine:sender byExtending:NO];
-}
-
-- (void)moveToLeftEndOfLineAndModifySelection:(id)sender
-{
-    [self moveToLeftEndOfLine:sender byExtending:YES];
-}
-
-- (void)moveToRightEndOfLine:(id)sender byExtending:(BOOL)flag
-{
-    if (![self isSelectable])
-        return;
-
-    var start = flag ? CPMaxRange(_selectionRange) : _selectionRange.location,
-        location = [self _endOfLineAtLocation:start];
-
-    // FIXME: The place after a line that is wrapped is shown at the start of the next line, so stay before its last character.
-    if ([self _startOfLineAtLocation:location] > start)
-        location--;
-
-    if (flag)
-        [self _growSelectionToLocation:location direction:_selectionDirection || 1];
-    else
-        [self _performSelectionFixupForRange:CPMakeRange(location, 0)];
-}
-
-- (void)moveToRightEndOfLine:(id)sender
-{
-    [self moveToRightEndOfLine:sender byExtending:NO];
-}
-
-- (void)moveToRightEndOfLineAndModifySelection:(id)sender
-{
-    [self moveToRightEndOfLine:sender byExtending:YES];
-}
-
-- (void)moveWordLeftAndModifySelection:(id)sender
-{
-    if ([self isSelectable])
-        [self _extendSelectionIntoDirection:-1 granularity:CPSelectByWord];
-}
-
-- (void)moveWordLeft:(id)sender
-{
-    if ([self isSelectable])
-        [self _moveSelectionIntoDirection:-1 granularity:CPSelectByWord];
-}
-
-- (void)moveRight:(id)sender
-{
-    if ([self isSelectable])
-    {
-        var location = _selectionRange.length ? CPMaxRange(_selectionRange) : [self _locationAfterCharacterAtLocation:_selectionRange.location];
-
-        [self _performSelectionFixupForRange:CPMakeRange(location, 0)];
-        [self scrollRangeToVisible:_selectionRange];
-    }
 }
 
 - (void)_deleteForRange:(CPRange)changedRange
@@ -2289,7 +1811,7 @@ CPSelectByParagraph = 2;
     var changedRange;
 
     if (CPEmptyRange(_selectionRange) && _selectionRange.location < [_layoutManager numberOfCharacters])
-        changedRange = _MakeRangeFromAbs(_selectionRange.location, [self _locationAfterCharacterAtLocation:_selectionRange.location]);
+        changedRange = _MakeRangeFromAbs(_selectionRange.location, [_textStorage _locationOfCharacterFromLocation:_selectionRange.location direction:1]);
     else
         changedRange = _selectionRange;
 
@@ -3219,11 +2741,6 @@ CPSelectByParagraph = 2;
     rect.origin.y += _textContainerOrigin.y;
 
     [self scrollRectToVisible:rect];
-}
-
-+ (JSObject)_paragraphBoundaryRegex
-{
-    return new RegExp("^.[^\\n\\r]", "m");
 }
 
 - (BOOL)shouldDrawInsertionPoint
@@ -4412,7 +3929,7 @@ var CPTextViewTextListStyles = {
         return NO;
 
     var startsInMarker = start < CPMaxRange(markerRange),
-        textEnd = [self _endOfParagraphAtLocation:paragraphRange.location];
+        textEnd = [_textStorage _endOfParagraphAtLocation:paragraphRange.location];
 
     if (!_selectionRange.length && !startsInMarker && CPMaxRange(markerRange) === textEnd)
     {

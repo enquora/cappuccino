@@ -35,4 +35,5 @@
 @import "CPTextView+Bindings.j"
 @import "CPTextView+Coding.j"
 @import "CPTextView+Delegate.j"
+@import "CPTextView+Movement.j"
 @import "CPTextView+Selection.j"

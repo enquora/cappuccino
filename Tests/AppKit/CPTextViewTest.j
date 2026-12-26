@@ -1233,6 +1233,59 @@
     [self assert:[@"{34, 0}"] equals:[self selectionsFrom:CPMakeRange(30, 0) afterCommands:[toEnd]] message:@"at the end of the text"];
 }
 
+/*
+    The commands count the last letter of a paragraph and an empty line like any other place. The first paragraph has its
+    last letter at 12 and its line break at 13, and the empty line is at 28.
+*/
+- (void)testMovingByParagraphFromTheEndOfAParagraphAndFromAnEmptyLine
+{
+    var forward = @selector(moveParagraphForward:),
+        backward = @selector(moveParagraphBackward:),
+        toStart = @selector(moveToBeginningOfParagraph:),
+        toEnd = @selector(moveToEndOfParagraph:),
+        extendForward = @selector(moveParagraphForwardAndModifySelection:),
+        extendBackward = @selector(moveParagraphBackwardAndModifySelection:);
+
+    [self assert:[@"{14, 0}"] equals:[self selectionsFrom:CPMakeRange(12, 0) afterCommands:[forward]] message:@"before the last letter"];
+    [self assert:[@"{14, 0}"] equals:[self selectionsFrom:CPMakeRange(13, 0) afterCommands:[forward]] message:@"behind the last letter"];
+    [self assert:[@"{29, 0}"] equals:[self selectionsFrom:CPMakeRange(28, 0) afterCommands:[forward]] message:@"from the empty line"];
+    [self assert:[@"{28, 0}", @"{14, 0}"] equals:[self selectionsFrom:CPMakeRange(29, 0) afterCommands:[backward, backward]]];
+
+    [self assert:[@"{13, 0}"] equals:[self selectionsFrom:CPMakeRange(12, 0) afterCommands:[toEnd]]];
+    [self assert:[@"{28, 0}", @"{28, 0}"] equals:[self selectionsFrom:CPMakeRange(28, 0) afterCommands:[toEnd, toStart]]];
+
+    [self assert:[@"{12, 2}", @"{12, 16}"] equals:[self selectionsFrom:CPMakeRange(12, 0) afterCommands:[extendForward, extendForward]]];
+    [self assert:[@"{28, 1}", @"{14, 15}"] equals:[self selectionsFrom:CPMakeRange(29, 0) afterCommands:[extendBackward, extendBackward]]];
+}
+
+/*
+    With a selection, the commands for the ends of a paragraph take the paragraph in which the selection starts or ends.
+*/
+- (void)testMovingToTheEndsOfAParagraphFromASelection
+{
+    var toStart = @selector(moveToBeginningOfParagraph:),
+        toEnd = @selector(moveToEndOfParagraph:);
+
+    [self assert:[@"{14, 0}"] equals:[self selectionsFrom:CPMakeRange(14, 4) afterCommands:[toStart]]];
+    [self assert:[@"{0, 0}"] equals:[self selectionsFrom:CPMakeRange(4, 14) afterCommands:[toStart]]];
+    [self assert:[@"{27, 0}"] equals:[self selectionsFrom:CPMakeRange(13, 5) afterCommands:[toEnd]]];
+    [self assert:[@"{27, 0}"] equals:[self selectionsFrom:CPMakeRange(4, 14) afterCommands:[toEnd]]];
+}
+
+- (void)testMovingToTheEndOfAParagraphIsReportedOnce
+{
+    var delegate = [[_CPTextViewTestListeningDelegate alloc] init];
+
+    [self setFourLines];
+    [textView setDelegate:delegate];
+    [textView setSelectedRange:CPMakeRange(4, 0)];
+    [delegate setMessages:[]];
+
+    [textView moveToEndOfParagraph:nil];
+
+    [self assert:[@"typing attributes", @"selection"] equals:[delegate messages]];
+}
+
 // MARK: - Extending the selection from the keyboard
 
 /*
@@ -1411,6 +1464,154 @@
     [self assert:@"one two ree/four five six//seven {8, 0}" equals:[self textAfter:@selector(deleteToBeginningOfLine:) withSelection:insideThree]];
     [self assert:@"ree/four five six//seven {0, 0}" equals:[self textAfter:@selector(deleteToBeginningOfParagraph:) withSelection:insideThree]];
     [self assert:@"one two three/four five six//seven {8, 0}" equals:[self textAfter:@selector(deleteToBeginningOfLine:) withSelection:CPMakeRange(8, 0)] message:@"at the start of the line"];
+}
+
+// MARK: - Moving the insertion point
+
+/*
+    "two" is selected. The first command goes to one of its ends, or extends the selection there.
+*/
+- (void)testMovingByCharacterStartsAtTheEndsOfTheSelection
+{
+    var two = CPMakeRange(4, 3),
+        left = @selector(moveLeft:),
+        right = @selector(moveRight:),
+        backward = @selector(moveBackward:),
+        extendBackward = @selector(moveBackwardAndModifySelection:);
+
+    [self assert:[@"{4, 0}", @"{3, 0}"] equals:[self selectionsFrom:two afterCommands:[left, left]]];
+    [self assert:[@"{7, 0}", @"{8, 0}"] equals:[self selectionsFrom:two afterCommands:[right, right]]];
+    [self assert:[@"{4, 0}", @"{3, 0}"] equals:[self selectionsFrom:two afterCommands:[backward, backward]]];
+    [self assert:[@"{3, 4}", @"{2, 5}"] equals:[self selectionsFrom:two afterCommands:[extendBackward, extendBackward]]];
+}
+
+/*
+    Forward and Backward are other names for Right and Left.
+*/
+- (void)testMovingByWordStartsAtTheEndsOfTheSelection
+{
+    var two = CPMakeRange(4, 3),
+        extendForward = @selector(moveWordForwardAndModifySelection:),
+        extendBackward = @selector(moveWordBackwardAndModifySelection:);
+
+    [self assert:[@"{0, 0}"] equals:[self selectionsFrom:two afterCommands:[@selector(moveWordLeft:)]]];
+    [self assert:[@"{0, 0}"] equals:[self selectionsFrom:two afterCommands:[@selector(moveWordBackward:)]]];
+    [self assert:[@"{13, 0}"] equals:[self selectionsFrom:two afterCommands:[@selector(moveWordRight:)]]];
+    [self assert:[@"{13, 0}"] equals:[self selectionsFrom:two afterCommands:[@selector(moveWordForward:)]]];
+
+    [self assert:[@"{4, 9}", @"{4, 14}"] equals:[self selectionsFrom:two afterCommands:[extendForward, extendForward]]];
+    [self assert:[@"{0, 7}", @"{0, 7}"] equals:[self selectionsFrom:two afterCommands:[extendBackward, extendBackward]]];
+}
+
+/*
+    Both commands take the column of the start of the selection. Up looks for the line above the start, and Down for
+    the line below the end.
+*/
+- (void)testMovingByLineStartsAtTheEndsOfTheSelection
+{
+    var up = @selector(moveUp:),
+        down = @selector(moveDown:);
+
+    [self showFourLinesInWidth:300.0];
+
+    [self assert:[@"{28, 0}", @"{33, 0}"] equals:[self selectionsFrom:CPMakeRange(4, 14) afterCommands:[down, down]]];
+    [self assert:[@"{4, 0}", @"{4, 0}"] equals:[self selectionsFrom:CPMakeRange(18, 14) afterCommands:[up, up]]];
+}
+
+- (void)testMovingToTheEndsOfTheText
+{
+    var toStart = @selector(moveToBeginningOfDocument:),
+        toEnd = @selector(moveToEndOfDocument:);
+
+    [self assert:[@"{0, 0}", @"{0, 0}"] equals:[self selectionsFrom:CPMakeRange(18, 2) afterCommands:[toStart, toStart]]];
+    [self assert:[@"{34, 0}", @"{34, 0}"] equals:[self selectionsFrom:CPMakeRange(18, 2) afterCommands:[toEnd, toEnd]]];
+}
+
+/*
+    With a selection, both commands go to the ends of the line in which it starts. In the narrow text view, the line
+    "one two " is wrapped. The place behind it is shown in front of "three", so the insertion point stays before the
+    last space.
+*/
+- (void)testMovingToTheEndsOfALine
+{
+    var toLeftEnd = @selector(moveToLeftEndOfLine:),
+        toRightEnd = @selector(moveToRightEndOfLine:),
+        extendToRightEnd = @selector(moveToRightEndOfLineAndModifySelection:);
+
+    [self showFourLinesInWidth:300.0];
+
+    [self assert:[@"{0, 0}", @"{13, 0}", @"{13, 0}"] equals:[self selectionsFrom:CPMakeRange(4, 3) afterCommands:[toLeftEnd, toRightEnd, toRightEnd]]];
+    [self assert:[@"{13, 0}"] equals:[self selectionsFrom:CPMakeRange(4, 14) afterCommands:[toRightEnd]] message:@"two lines"];
+    [self assert:[@"{28, 0}", @"{28, 0}"] equals:[self selectionsFrom:CPMakeRange(28, 0) afterCommands:[toRightEnd, toLeftEnd]] message:@"an empty line"];
+    [self assert:[@"{34, 0}", @"{29, 0}"] equals:[self selectionsFrom:CPMakeRange(34, 0) afterCommands:[toRightEnd, toLeftEnd]] message:@"the last line"];
+
+    [self showFourLinesInWidth:125.0];
+
+    [self assert:[@"{7, 0}", @"{7, 0}", @"{0, 0}"] equals:[self selectionsFrom:CPMakeRange(2, 0) afterCommands:[toRightEnd, toRightEnd, toLeftEnd]]];
+    [self assert:[@"{8, 0}", @"{13, 0}"] equals:[self selectionsFrom:CPMakeRange(10, 0) afterCommands:[toLeftEnd, toRightEnd]]];
+    [self assert:[@"{2, 5}"] equals:[self selectionsFrom:CPMakeRange(2, 0) afterCommands:[extendToRightEnd]]];
+    [self assert:[@"{2, 11}"] equals:[self selectionsFrom:CPMakeRange(2, 9) afterCommands:[extendToRightEnd]] message:@"from the end of the selection"];
+}
+
+/*
+    Each command changes the selection of two characters in the second line, unless the text cannot be selected.
+*/
+- (void)testTheMovementCommandsNeedSelectableText
+{
+    var commands = [@selector(moveLeft:), @selector(moveLeftAndModifySelection:),
+                    @selector(moveRight:), @selector(moveRightAndModifySelection:),
+                    @selector(moveBackward:), @selector(moveBackwardAndModifySelection:),
+                    @selector(moveUp:), @selector(moveUpAndModifySelection:),
+                    @selector(moveDown:), @selector(moveDownAndModifySelection:),
+                    @selector(moveWordLeft:), @selector(moveWordLeftAndModifySelection:),
+                    @selector(moveWordRight:), @selector(moveWordRightAndModifySelection:),
+                    @selector(moveWordBackward:), @selector(moveWordBackwardAndModifySelection:),
+                    @selector(moveWordForward:), @selector(moveWordForwardAndModifySelection:),
+                    @selector(moveToLeftEndOfLine:), @selector(moveToLeftEndOfLineAndModifySelection:),
+                    @selector(moveToRightEndOfLine:), @selector(moveToRightEndOfLineAndModifySelection:),
+                    @selector(moveParagraphBackward:), @selector(moveParagraphBackwardAndModifySelection:),
+                    @selector(moveParagraphForward:), @selector(moveParagraphForwardAndModifySelection:),
+                    @selector(moveToBeginningOfParagraph:), @selector(moveToBeginningOfParagraphAndModifySelection:),
+                    @selector(moveToEndOfParagraph:), @selector(moveToEndOfParagraphAndModifySelection:),
+                    @selector(moveToBeginningOfDocument:), @selector(moveToBeginningOfDocumentAndModifySelection:),
+                    @selector(moveToEndOfDocument:), @selector(moveToEndOfDocumentAndModifySelection:)];
+
+    [self showFourLinesInWidth:300.0];
+
+    for (var i = 0; i < commands.length; i++)
+    {
+        [textView setSelectable:YES];
+        [self assertFalse:[self selectionsFrom:CPMakeRange(18, 2) afterCommands:[commands[i]]][0] === @"{18, 2}" message:commands[i]];
+
+        [textView setSelectable:NO];
+        [self assert:[@"{18, 2}"] equals:[self selectionsFrom:CPMakeRange(18, 2) afterCommands:[commands[i]]] message:commands[i] + " in text that cannot be selected"];
+    }
+}
+
+/*
+    Only the first line is in view. Each command moves an end of the selection in the second line, or into it.
+*/
+- (void)testMovingByCharacterOrLineScrollsToTheInsertionPoint
+{
+    [self showFourLinesInWidth:300.0];
+
+    var clipView = [[CPClipView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 12.0)],
+        commands = [@selector(moveLeft:), @selector(moveLeftAndModifySelection:), @selector(moveRight:),
+                    @selector(moveUp:), @selector(moveUpAndModifySelection:),
+                    @selector(moveDown:), @selector(moveDownAndModifySelection:)],
+        locations = [28, 18, 13, 28, 28, 4, 4];
+
+    [clipView setDocumentView:textView];
+    [[theWindow contentView] addSubview:clipView];
+
+    for (var i = 0; i < commands.length; i++)
+    {
+        [textView setSelectedRange:CPMakeRange(locations[i], 0)];
+        [clipView setBoundsOrigin:CGPointMake(0.0, 0.0)];
+        [textView performSelector:commands[i] withObject:nil];
+
+        [self assert:12.0 equals:[clipView bounds].origin.y message:commands[i]];
+    }
 }
 
 // MARK: - Extending the selection with the pointer

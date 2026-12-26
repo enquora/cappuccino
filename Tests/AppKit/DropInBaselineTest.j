@@ -101,6 +101,12 @@ var DropInTextBackgroundColor = "CPColor:rgba(255, 255, 255, 1)",
     notification of a text view's new frame. NSTextContainer has no such
     method. The text view now fits its text container itself, and nothing
     takes the method's place.
+
+    2026-12-26: -[CPTextView moveToLeftEndOfLine:byExtending:] and
+    -moveToRightEndOfLine:byExtending: were each a step of two commands.
+    NSTextView has only the commands, which are still here:
+    -moveToLeftEndOfLine:, -moveToLeftEndOfLineAndModifySelection:, and the
+    same two for the right end.
 */
 var DropInRemovedInstanceMethods = {
         "CPComboBox":           ["comboBoxCompletedString:", "comboBoxSelectionDidChange:",
@@ -120,7 +126,8 @@ var DropInRemovedInstanceMethods = {
         "CPSecureTextField":    ["isSecure"],
         "CPTextContainer":      ["textViewFrameChanged:"],
         "CPTextField":          ["isSecure", "setSecure:"],
-        "CPTextStorage":        ["setChangeInLength:", "setEditedMask:"]
+        "CPTextStorage":        ["setChangeInLength:", "setEditedMask:"],
+        "CPTextView":           ["moveToLeftEndOfLine:byExtending:", "moveToRightEndOfLine:byExtending:"]
     };
 
 @implementation DropInBaselineTest : OJTestCase

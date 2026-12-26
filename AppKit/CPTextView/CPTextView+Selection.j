@@ -294,10 +294,13 @@
 /* @ignore
     Extends the selection to aLocation, the start or end of a line, of a paragraph or of the
     text. As in NSTextView, the selection only grows, whichever end stayed before. Shift commands
-    then move the end in aDirection.
+    then move the end in aDirection. The method does nothing if the text cannot be selected.
 */
 - (void)_growSelectionToLocation:(int)aLocation direction:(int)aDirection
 {
+    if (![self isSelectable])
+        return;
+
     [self _performSelectionFixupForRange:CPUnionRange(CPMakeRange(aLocation, 0), _selectionRange)];
     _selectionDirection = aDirection;
 }
