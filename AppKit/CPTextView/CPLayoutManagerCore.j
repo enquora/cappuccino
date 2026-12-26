@@ -26,10 +26,7 @@
 
 @import "CPText.j"
 @import "CPTypesetter.j"
-@import "CPFont.j"
 @import "_CPLineFragment.j"
-
-@global _MakeRangeFromAbs
 
 @class CPTextContainer
 @class CPTextView
@@ -37,6 +34,19 @@
 function _isNewlineCharacter(chr)
 {
     return (chr === '\n' || chr === '\r');
+}
+
+/*
+    Returns aRange to the sender of a method through a range that the sender has passed, such as an effective range. The
+    sender can pass nil if it does not need it.
+*/
+function _CPReturnRangeByReference(aRange, aReference)
+{
+    if (!aReference)
+        return;
+
+    aReference.location = aRange.location;
+    aReference.length = aRange.length;
 }
 
 /*
@@ -252,8 +262,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     _textStorage = aTextStorage;
     [self _removeAllTemporaryAttributes];
 
-    for (var i = 0, count = [_textContainers count]; i < count; i++)
-        [[_textContainers[i] textView] _textObjectsDidChange];
+    [[self _textViews] makeObjectsPerformSelector:@selector(_textObjectsDidChange)];
 
     [self _layOutAllText];
 }
@@ -370,181 +379,6 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
         [aLayoutManager addTextContainer:textContainers[i]];
 }
 
-
-// MARK: -
-// MARK: The text and its first text view
-
-// <!> fixme
-- (int)numberOfGlyphs
-{
-    return [_textStorage length];
-}
-
-- (int)numberOfCharacters
-{
-    return [_textStorage length];
-}
-
-- (CPTextView)firstTextView
-{
-    return [_textContainers[0] textView];
-}
-
-// from cocoa (?)
-- (CPTextView)textViewForBeginningOfSelection
-{
-   return [[_textContainers objectAtIndex:0] textView];
-}
-
-- (BOOL)layoutManagerOwnsFirstResponderInWindow:(CPWindow)aWindow
-{
-    var firstResponder = [aWindow firstResponder],
-        c = [_textContainers count];
-
-    for (var i = 0; i < c; i++)
-    {
-        if ([_textContainers[i] textView] === firstResponder)
-            return YES;
-    }
-
-    return NO;
-}
-
-/*!
-    Returns the smallest rectangle around the glyphs of a range that are in a text container. Only these glyphs
-    count: the rectangle is empty if none of the range is in the text container, or if the range begins after the
-    end of the text.
-    @param aRange the range of the glyphs, which may go on after the end of the text
-    @param container the text container
-    @return the rectangle, in the coordinate system of the text container
-
-    2026-12-25: Problem: for a range that went on after the end of the text, the rectangle was that of the last
-    glyph alone. Cause: such a range was replaced by the range of the last glyph.
-*/
-- (CGRect)boundingRectForGlyphRange:(CPRange)aRange inTextContainer:(CPTextContainer)container
-{
-    [self _ensureLayout];
-
-    if (![self numberOfGlyphs])
-        return CGRectMake(0, 0, 1, 12);    // crude hack to give a cursor in an empty doc.
-
-    var rect = nil;
-
-    [_lineFragments _objectsAroundGlyphRange:aRange].forEach(function(aFragment)
-    {
-        var lineRect = [aFragment textContainer] === container ? [aFragment rectOfGlyphsInRange:aRange] : nil;
-
-        if (lineRect)
-            rect = rect ? CGRectUnion(rect, lineRect) : lineRect;
-    });
-
-    return rect || CGRectMakeZero();
-}
-
-- (CPRange)glyphRangeForTextContainer:(CPTextContainer)aTextContainer
-{
-    [self _ensureLayout];
-
-    return [self _rangeOfLinesInTextContainer:aTextContainer];
-}
-
-/* @ignore
-    Returns the range of the lines in a text container, and does not lay the text out. If there are none, the
-    location of the range is \c CPNotFound and its length is 0.
-*/
-- (CPRange)_rangeOfLinesInTextContainer:(CPTextContainer)aTextContainer
-{
-    return [self _rangeOfLineFragments:[self _lineFragmentsInTextContainer:aTextContainer]] || CPMakeRange(CPNotFound, 0);
-}
-
-/* @ignore
-    Returns the lines in a text container, and does not lay the text out.
-*/
-- (CPArray)_lineFragmentsInTextContainer:(CPTextContainer)aTextContainer
-{
-    return _lineFragments.filter(function(aFragment) { return [aFragment textContainer] === aTextContainer; });
-}
-
-/* @ignore
-    Returns the range from the start of the first to the end of the last of some lines, or \c nil if there are none.
-*/
-- (CPRange)_rangeOfLineFragments:(CPArray)someLineFragments
-{
-    if (!someLineFragments.length)
-        return nil;
-
-    return CPUnionRange([someLineFragments[0] range], [[someLineFragments lastObject] range]);
-}
-
-/* @ignore
-    Returns how many lines are laid out in aTextContainer. When a layout begins, these are the lines above the invalid
-    ones.
-*/
-- (unsigned)_numberOfLinesInTextContainer:(CPTextContainer)aTextContainer
-{
-    [self _ensureLayout];
-
-    return [self _lineFragmentsInTextContainer:aTextContainer].filter(function(aFragment) { return ![aFragment isInvalid]; }).length;
-}
-
-- (CPRange)glyphRangeForBoundingRect:(CGRect)aRect inTextContainer:(CPTextContainer)container
-{
-    [self _ensureLayout];
-
-    return [self glyphRangeForBoundingRectWithoutAdditionalLayout:aRect inTextContainer:container];
-}
-
-/*!
-    Returns the same range as \c -glyphRangeForBoundingRect:inTextContainer:, but does not lay the text out. If
-    its layout is invalid, the range is that of the last layout.
-*/
-- (CPRange)glyphRangeForBoundingRectWithoutAdditionalLayout:(CGRect)aRect inTextContainer:(CPTextContainer)container
-{
-    var range = nil;
-
-    [self _lineFragmentsInTextContainer:container].forEach(function(aFragment)
-    {
-        var glyphRange = [aFragment range];
-
-        if (!CGRectContainsRect(aRect, [aFragment usedRect]))
-        {
-            glyphRange = [aFragment rangeOfGlyphsInRect:aRect];
-
-            if (glyphRange.location === CPNotFound)
-                return;
-
-            // Only the first place of an emoji has a width. The lines can be older than the text.
-            if (CPMaxRange(glyphRange) <= [_textStorage length])
-                glyphRange = [[_textStorage string] rangeOfComposedCharacterSequencesForRange:glyphRange];
-        }
-
-        range = range ? CPUnionRange(range, glyphRange) : CPMakeRangeCopy(glyphRange);
-    });
-
-    return range || CPMakeRange(0, 0);
-}
-
-/* @ignore
-    Returns the range of the lines that are at least partly in a rectangle, from the start of the first line to the
-    end of the last one. If there are none, both the location and the length of the range are 0.
-    @param aRect the rectangle, in the coordinate system of the text container
-*/
-- (CPRange)_rangeOfLinesInRect:(CGRect)aRect inTextContainer:(CPTextContainer)aTextContainer
-{
-    [self _ensureLayout];
-
-    var lineFragments = [self _lineFragmentsInTextContainer:aTextContainer].filter(function(aFragment)
-        {
-            return CGRectIntersectsRect(aRect, [aFragment fragmentRect]);
-        });
-
-    return [self _rangeOfLineFragments:lineFragments] || CPMakeRange(0, 0);
-}
-
-
-// MARK: -
-// MARK: Text container geometry
-
 /*!
     Lays the text out again after the size or the shape of a text container has changed. A text container
     sends this message when its size or its padding changes. A subclass of CPTextContainer that changes its
@@ -567,12 +401,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     [self _removeAllLineFragments];
     [self _layOutAllText];
 
-    /*
-        2026-12-24: Problem: after a change of width, the ruler showed the end of the lines where it had
-        been before. Cause: the markers were placed only after a change of the selection, the text or the
-        paragraph style.
-    */
-    [[aContainer textView] _updateRulerIfClient];
+    [[aContainer textView] _textContainerGeometryDidChange];
 }
 
 /*!
@@ -590,318 +419,79 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
         [[aContainer textView] sizeToFit];
 }
 
-/* @ignore
-    Adds a line fragment for the characters in glyphRange after the existing ones, and returns it. The first one of a
-    layout takes the place of the lines whose layout is invalid.
-*/
-- (_CPLineFragment)_appendNewLineFragmentInTextContainer:(CPTextContainer)aTextContainer forGlyphRange:(CPRange)glyphRange
-{
-    [self _takeOutInvalidLineFragments];
 
-    var fragment = [[_lineFragmentFactory alloc] initWithRange:glyphRange textContainer:aTextContainer textStorage:_textStorage];
-
-    _lineFragments.push(fragment);
-
-    return fragment;
-}
-
-- (void)setTextContainer:(CPTextContainer)aTextContainer forGlyphRange:(CPRange)glyphRange
-{
-    [_lineFragments _objectsAroundGlyphRange:glyphRange].forEach(function(aFragment) { [aFragment setTextContainer:aTextContainer]; });
-}
+// MARK: -
+// MARK: Text views
 
 /* @ignore
-    Returns the line fragment of the line with the character at aLocation. After the last character that is laid
-    out, it is that of the last line. Returns \c nil if there is no line.
+    Returns the text view of each text container, in the order of the text containers. It is \c nil for a text
+    container without one.
+
+    nib2cib reads a layout manager from a nib only to write its text storage to the cib. That layout manager is made
+    without a list of text containers, but the text container from the nib is added to it, which asks for the text
+    views. An application is converted with its own AppKit, also by an older nib2cib, so this has to work here.
 */
-- (_CPLineFragment)_lineFragmentForLocation:(unsigned)aLocation
+- (CPArray)_textViews
 {
-    return [_lineFragments _objectWithGlyphAtIndex:aLocation] || [_lineFragments lastObject];
-}
+    if (!_textContainers)
+        return [];
 
-/* @ignore
-    Returns the distance from the top of its line down to the top of the character at aLocation.
-*/
-- (double)_characterOffsetAtLocation:(unsigned)aLocation
-{
-    return [[_lineFragments _objectWithGlyphAtIndex:aLocation] offsetOfGlyphAtIndex:aLocation] || 0.0;
-}
-
-- (void)setLineFragmentRect:(CGRect)fragmentRect forGlyphRange:(CPRange)glyphRange usedRect:(CGRect)usedRect
-{
-    [[_lineFragments _objectWithGlyphAtIndex:glyphRange.location] setFragmentRect:fragmentRect usedRect:usedRect];
-}
-
-- (void)_setAdvancements:(CPArray)someAdvancements forGlyphRange:(CPRange)glyphRange
-{
-    [[_lineFragments _objectWithGlyphAtIndex:glyphRange.location] setAdvancements:someAdvancements];
-}
-
-- (void)setLocation:(CGPoint)aPoint forStartOfGlyphRange:(CPRange)glyphRange
-{
-    [[_lineFragments _objectWithGlyphAtIndex:glyphRange.location] setLocation:aPoint];
+    return _textContainers.map(function(aContainer) { return [aContainer textView]; });
 }
 
 /*!
-    Returns the rectangle of the empty line after a text that ends with a line end. This method does not lay
-    the text out, nor do \c -extraLineFragmentUsedRect and \c -extraLineFragmentTextContainer.
+    Returns the text view of the first text container, or \c nil if it has none.
 */
-- (CGRect)extraLineFragmentRect
+- (CPTextView)firstTextView
 {
-    return _extraLineFragment ? CGRectMakeCopy(_extraLineFragment.fragmentRect) : CGRectMakeZero();
-}
-
-- (CPTextContainer)extraLineFragmentTextContainer
-{
-    return _extraLineFragment ? _extraLineFragment.textContainer : nil;
-}
-
-- (CGRect)extraLineFragmentUsedRect
-{
-    return _extraLineFragment ? CGRectMakeCopy(_extraLineFragment.usedRect) : CGRectMakeZero();
-}
-
-- (void)setExtraLineFragmentRect:(CGRect)rect usedRect:(CGRect)usedRect textContainer:(CPTextContainer)textContainer
-{
-    _extraLineFragment = textContainer ? {fragmentRect: CGRectMakeCopy(rect), usedRect: CGRectMakeCopy(usedRect), textContainer: textContainer} : nil;
+    return [_textContainers[0] textView];
 }
 
 /*!
-    Returns the rectangle around the used rectangles of all lines that are laid out in a text container. This
-    method does not lay the text out. To measure text whose layout has been invalidated, send
-    \c -ensureLayoutForTextContainer: first.
-    @param textContainer the text container
-    @return the rectangle, in the coordinate system of the text container
+    Returns the text view of the first text container.
 */
-- (CGRect)usedRectForTextContainer:(CPTextContainer)textContainer
+- (CPTextView)textViewForBeginningOfSelection
 {
-    var rect,
-        l = [self _numberOfLaidOutLineFragments];
-
-    for (var i = 0; i < l; i++)
-    {
-        var usedRect = [_lineFragments[i] usedRect];
-
-        if ([_lineFragments[i] textContainer] === textContainer)
-            rect = rect ? CGRectUnion(rect, usedRect) : CGRectMakeCopy(usedRect);
-    }
-
-    return rect || CGRectMakeZero();
-}
-
-- (CGRect)lineFragmentRectForGlyphAtIndex:(unsigned)glyphIndex effectiveRange:(CPRangePointer)effectiveGlyphRange
-{
-    return [self lineFragmentRectForGlyphAtIndex:glyphIndex effectiveRange:effectiveGlyphRange withoutAdditionalLayout:NO];
+    return [[_textContainers objectAtIndex:0] textView];
 }
 
 /*!
-    Returns the rectangle of the line fragment with a glyph. It is as wide as the text container, and includes
-    the line fragment padding, the indents and the space beside aligned text.
-    @param glyphIndex the index of the glyph
-    @param effectiveGlyphRange returns the range of the line fragment. May be \c nil.
-    @param flag if \c YES, the text is not laid out. If its layout is invalid, the rectangle and the range are
-    those of the last layout.
+    Returns whether the first responder of a window is one of the text views that show the text of this layout manager.
+    @param aWindow the window
 */
-- (CGRect)lineFragmentRectForGlyphAtIndex:(unsigned)glyphIndex effectiveRange:(CPRangePointer)effectiveGlyphRange withoutAdditionalLayout:(BOOL)flag
+- (BOOL)layoutManagerOwnsFirstResponderInWindow:(CPWindow)aWindow
 {
-    if (!flag)
-        [self _ensureLayout];
-
-    var lineFragment = [_lineFragments _objectWithGlyphAtIndex:glyphIndex];
-
-    if (!lineFragment)
-        return CGRectMakeZero();
-
-    if (effectiveGlyphRange)
-    {
-        effectiveGlyphRange.location = [lineFragment range].location;
-        effectiveGlyphRange.length = [lineFragment range].length;
-    }
-
-    return CGRectMakeCopy([lineFragment fragmentRect]);
+    return [[self _textViews] containsObjectIdenticalTo:[aWindow firstResponder]];
 }
 
-- (CGRect)lineFragmentUsedRectForGlyphAtIndex:(unsigned)glyphIndex effectiveRange:(CPRangePointer)effectiveGlyphRange
-{
-    return [self lineFragmentUsedRectForGlyphAtIndex:glyphIndex effectiveRange:effectiveGlyphRange withoutAdditionalLayout:NO];
-}
+
+// MARK: -
+// MARK: Characters and glyphs
 
 /*!
-    Returns the part of the rectangle of a line fragment that holds its text, with the line fragment padding at
-    both ends. See \c -lineFragmentRectForGlyphAtIndex:effectiveRange:withoutAdditionalLayout:.
+    Returns the number of glyphs. Each character has one glyph.
 */
-- (CGRect)lineFragmentUsedRectForGlyphAtIndex:(unsigned)glyphIndex effectiveRange:(CPRangePointer)effectiveGlyphRange withoutAdditionalLayout:(BOOL)flag
+- (int)numberOfGlyphs
 {
-    if (!flag)
-        [self _ensureLayout];
-
-    var lineFragment = [_lineFragments _objectWithGlyphAtIndex:glyphIndex];
-
-    if (!lineFragment)
-        return CGRectMakeZero();
-
-    if (effectiveGlyphRange)
-    {
-        effectiveGlyphRange.location = [lineFragment range].location;
-        effectiveGlyphRange.length = [lineFragment range].length;
-    }
-
-    return CGRectMakeCopy([lineFragment usedRect]);
+    return [_textStorage length];
 }
 
-/*!
-    Returns the range of the text that is missing from the line with a character, because the line is too long
-    and shows an ellipsis instead. If nothing is missing, the location of the range is \c CPNotFound and its
-    length is 0.
-
-    Text is missing if the line break mode is \c CPLineBreakByTruncatingHead, \c CPLineBreakByTruncatingTail
-    or \c CPLineBreakByTruncatingMiddle.
-    @param glyphIndex the index of any character on the line
-*/
-- (CPRange)truncatedGlyphRangeInLineFragmentForGlyphAtIndex:(unsigned)glyphIndex
+- (int)numberOfCharacters
 {
-    [self _ensureLayout];
-
-    var truncatedRange = [[_lineFragments _objectWithGlyphAtIndex:glyphIndex] truncatedRange];
-
-    return truncatedRange ? CPMakeRangeCopy(truncatedRange) : CPMakeRange(CPNotFound, 0);
-}
-
-/*!
-    Returns the location of a glyph in its line fragment: the place on the baseline where the glyph begins. It
-    is relative to the origin of the line fragment rectangle, see
-    \c -lineFragmentRectForGlyphAtIndex:effectiveRange:. Raised or lowered text has a baseline of its own.
-    @param index the index of the glyph
-*/
-- (CGPoint)locationForGlyphAtIndex:(unsigned)index
-{
-    /*
-        2026-12-25: Problem: only the first glyph of a line had its location in the line. For the others, this
-        method returned the upper left corner of their frame in the text container. Cause: the frames were
-        returned as they are stored. Every location is relative to the line fragment rectangle, see
-        locationForGlyphAtIndex: in Apple's NSLayoutManager.h.
-    */
-    [self _ensureLayout];
-
-    return [[_lineFragments _objectWithGlyphAtIndex:index] locationOfGlyphAtIndex:index] || CGPointMakeZero();
-}
-
-/*!
-    Returns the text container in which a glyph is laid out.
-
-    2026-12-25: Problem: an application that went through the text one text container at a time got one line at a
-    time. For text that has no room in any text container, it got the last one. Cause: the range was that of the
-    line with the glyph, and the last text container stood in for a missing one.
-    @param index the index of the glyph
-    @param effectiveGlyphRange returns the range of all glyphs in this text container. May be \c nil.
-    @param flag if \c YES, the text is not laid out. If its layout is invalid, the text container and the range
-    are those of the last layout.
-    @return the text container, or \c nil if the glyph is not laid out, for example because it comes after the
-    maximum number of lines of the last text container. The range is not changed then.
-*/
-- (CPTextContainer)textContainerForGlyphAtIndex:(unsigned)index effectiveRange:(CPRangePointer)effectiveGlyphRange withoutAdditionalLayout:(BOOL)flag
-{
-    if (!flag)
-        [self _ensureLayout];
-
-    var textContainer = [[_lineFragments _objectWithGlyphAtIndex:index] textContainer];
-
-    if (textContainer && effectiveGlyphRange)
-    {
-        var range = [self _rangeOfLinesInTextContainer:textContainer];
-
-        effectiveGlyphRange.location = range.location;
-        effectiveGlyphRange.length = range.length;
-    }
-
-    return textContainer;
-}
-
-/*!
-    Returns the text container in which a glyph is laid out, and lays the text out first if needed. See
-    \c -textContainerForGlyphAtIndex:effectiveRange:withoutAdditionalLayout:.
-*/
-- (CPTextContainer)textContainerForGlyphAtIndex:(unsigned)index effectiveRange:(CPRangePointer)effectiveGlyphRange
-{
-    return [self textContainerForGlyphAtIndex:index effectiveRange:effectiveGlyphRange withoutAdditionalLayout:NO];
+    return [_textStorage length];
 }
 
 - (CPRange)characterRangeForGlyphRange:(CPRange)aRange actualGlyphRange:(CPRangePointer)actualRange
 {
-    return _MakeRangeFromAbs([self characterIndexForGlyphAtIndex:aRange.location],
-                             [self characterIndexForGlyphAtIndex:CPMaxRange(aRange)]);
+    var start = [self characterIndexForGlyphAtIndex:aRange.location];
+
+    return CPMakeRange(start, [self characterIndexForGlyphAtIndex:CPMaxRange(aRange)] - start);
 }
 
 - (unsigned)characterIndexForGlyphAtIndex:(unsigned)index
 {
     /* FIXME: stub */
     return index;
-}
-
-/*!
-    Returns the rectangles that hold characters, to draw their background or their highlight. Each line has a
-    rectangle of its own. The rectangles are in the coordinate system of the text container.
-    @param charRange the range of the characters
-    @param selectedCharRange the selection, if the rectangles are for drawing it. It has to contain charRange. Where it
-    goes on in the next line, the rectangle reaches to the edge of the text container. For rectangles that hold only
-    the characters, pass a range with the location \c CPNotFound and the length 0.
-    @param container the text container. Characters in another one have no rectangle.
-    @param rectCount not used. The array has a length.
-
-    2026-12-25: Problem: only the rectangles of the whole selection could be had. Cause: charRange was not used, and
-    without a selection the result was empty.
-*/
-- (CPArray)rectArrayForCharacterRange:(CPRange)charRange
-         withinSelectedCharacterRange:(CPRange)selectedCharRange
-                      inTextContainer:(CPTextContainer)container
-                            rectCount:(CGRectPointer)rectCount
-{
-    [self _ensureLayout];
-
-    var rectArray = [],
-        containerWidth = [container _layoutSize].width,
-        endOfSelection = selectedCharRange.location === CPNotFound ? 0 : MIN(CPMaxRange(selectedCharRange), [_textStorage length]);
-
-    [_lineFragments _objectsAroundGlyphRange:charRange].forEach(function(aFragment)
-    {
-        var rect = [aFragment textContainer] === container ? [aFragment rectOfGlyphsInRange:charRange] : nil;
-
-        if (!rect)
-            return;
-
-        if (endOfSelection > CPMaxRange([aFragment range]))
-            rect.size.width = containerWidth - rect.origin.x;
-
-        rectArray.push(rect);
-    });
-
-    return rectArray;
-}
-
-@end
-
-
-var CPLayoutManagerTextStorageKey  = @"CPLayoutManagerTextStorageKey";
-
-@implementation CPLayoutManager (CPCoding)
-
-- (id)initWithCoder:(CPCoder)aCoder
-{
-    self = [super init];
-
-    if (self)
-    {
-        [self _init];
-
-        [[aCoder decodeObjectForKey:CPLayoutManagerTextStorageKey] addLayoutManager:self];
-    }
-
-    return self;
-}
-
-- (void)encodeWithCoder:(CPCoder)aCoder
-{
-    [aCoder encodeObject:_textStorage forKey:CPLayoutManagerTextStorageKey];
 }
 
 @end

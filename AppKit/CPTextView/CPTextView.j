@@ -1121,6 +1121,18 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
     [self setNeedsDisplay:YES];
 }
 
+/* @ignore
+    Updates the ruler, which shows where the lines begin and end. The layout manager sends this message when the size
+    or the shape of the text container has changed, and the text is laid out again.
+
+    2026-12-24: Problem: after a change of width, the ruler showed the end of the lines where it had been before.
+    Cause: the markers were placed only after a change of the selection, the text or the paragraph style.
+*/
+- (void)_textContainerGeometryDidChange
+{
+    [self _updateRulerIfClient];
+}
+
 - (void)setTextContainerInset:(CGSize)aSize
 {
     _textContainerInset = aSize;

@@ -26,13 +26,15 @@
 
 /*
     CPLayoutManager is divided by responsibility. CPLayoutManagerCore.j holds the class, its
-    instance variables and everything that has no file of its own yet; each other file holds a
-    category and imports CPLayoutManagerCore.j. This file imports them all, so an import of
+    instance variables, its delegate and the text objects that it connects; each other file holds
+    a category and imports CPLayoutManagerCore.j. This file imports them all, so an import of
     CPLayoutManager.j brings the complete class.
 */
 
 @import "CPLayoutManagerCore.j"
+@import "CPLayoutManager+Coding.j"
 @import "CPLayoutManager+Drawing.j"
 @import "CPLayoutManager+Layout.j"
+@import "CPLayoutManager+LineFragments.j"
 @import "CPLayoutManager+Points.j"
 @import "CPLayoutManager+TemporaryAttributes.j"

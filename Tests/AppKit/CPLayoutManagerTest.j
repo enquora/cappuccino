@@ -1308,6 +1308,66 @@ var CPLayoutManagerTestSteps = [];
     }
 }
 
+// MARK: - The rectangles of a line
+
+/*
+    Asserts that both rectangles of the line with a glyph begin at aTop, and come with the range of the line. The
+    ranges are {7, 7} before.
+*/
+- (void)assertLineOfGlyphAtIndex:(unsigned)anIndex hasRange:(CPString)aRange top:(float)aTop
+{
+    var range = CPMakeRange(7, 7),
+        usedRange = CPMakeRange(7, 7),
+        rect = [layoutManager lineFragmentRectForGlyphAtIndex:anIndex effectiveRange:range],
+        usedRect = [layoutManager lineFragmentUsedRectForGlyphAtIndex:anIndex effectiveRange:usedRange];
+
+    [self assert:[aRange, aRange] equals:[CPStringFromRange(range), CPStringFromRange(usedRange)] message:@"glyph " + anIndex];
+    [self assert:[aTop, aTop] equals:[CGRectGetMinY(rect), CGRectGetMinY(usedRect)] message:@"glyph " + anIndex];
+}
+
+/*
+    The text has 18 characters. A glyph after them is on no line, so its rectangles are empty and the ranges stay as
+    they were.
+*/
+- (void)testTheRectanglesOfALineComeWithTheRangeOfItsGlyphs
+{
+    [self layOutFourLines];
+
+    [self assertLineOfGlyphAtIndex:0 hasRange:@"{0, 4}" top:0.0];
+    [self assertLineOfGlyphAtIndex:7 hasRange:@"{4, 4}" top:12.0];
+    [self assertLineOfGlyphAtIndex:17 hasRange:@"{14, 4}" top:36.0];
+
+    [self assertLineOfGlyphAtIndex:18 hasRange:@"{7, 7}" top:0.0];
+    [self assertTrue:CGRectIsEmpty([layoutManager lineFragmentRectForGlyphAtIndex:18 effectiveRange:nil])];
+    [self assertTrue:CGRectIsEmpty([layoutManager lineFragmentUsedRectForGlyphAtIndex:18 effectiveRange:nil])];
+}
+
+/*
+    All four lines are in the first text container. When they are 24 points high, the last one is in the second.
+*/
+- (void)testTheUsedRectangleHoldsTheLinesInOneTextContainer
+{
+    [self layOutFourLines];
+    [self assert:48.0 equals:CGRectGetHeight([layoutManager usedRectForTextContainer:firstContainer])];
+    [self assertTrue:CGRectIsEmpty([layoutManager usedRectForTextContainer:secondContainer])];
+
+    [self makeTheLinesTaller];
+    [layoutManager ensureLayoutForTextContainer:firstContainer];
+    [self assert:72.0 equals:CGRectGetHeight([layoutManager usedRectForTextContainer:firstContainer])];
+    [self assert:24.0 equals:CGRectGetHeight([layoutManager usedRectForTextContainer:secondContainer])];
+}
+
+/*
+    Each character has one glyph.
+*/
+- (void)testTheCharactersOfGlyphsHaveTheSameRange
+{
+    [self layOutFourLines];
+
+    [self assert:@"{4, 3}" equals:CPStringFromRange([layoutManager characterRangeForGlyphRange:CPMakeRange(4, 3) actualGlyphRange:nil])];
+    [self assert:@"{4, 0}" equals:CPStringFromRange([layoutManager characterRangeForGlyphRange:CPMakeRange(4, 0) actualGlyphRange:nil])];
+}
+
 // MARK: - Colors
 
 /*
@@ -3293,6 +3353,61 @@ var CPLayoutManagerTestSteps = [];
     [textStorage replaceCharactersInRange:CPMakeRange([textStorage length], 0) withString:@"\nseven"];
 
     [self assert:[60.0, height + 12.0] equals:[[firstView frameSize].height, [secondView frameSize].height]];
+}
+
+/*
+    The two text views share one layout manager. After an invalidation, both are laid out before they are drawn. Both
+    show the text of a new text storage.
+*/
+- (void)testEveryTextViewIsToldOfAnInvalidLayoutAndOfANewTextStorage
+{
+    [self layOutFourLines];
+
+    var frame = CGRectMake(0.0, 0.0, 300.0, 50.0),
+        firstView = [[CPTextView alloc] initWithFrame:frame textContainer:firstContainer],
+        secondView = [[CPTextView alloc] initWithFrame:frame textContainer:secondContainer],
+        newStorage = [[CPTextStorage alloc] initWithString:@"five" attributes:@{CPFontAttributeName: font}];
+
+    [firstView layoutIfNeeded];
+    [secondView layoutIfNeeded];
+    [self assertFalse:[firstView needsLayout]];
+    [self assertFalse:[secondView needsLayout]];
+
+    [self makeTheLinesTaller];
+    [self assertTrue:[firstView needsLayout]];
+    [self assertTrue:[secondView needsLayout]];
+
+    [layoutManager replaceTextStorage:newStorage];
+    [self assert:newStorage same:[firstView textStorage]];
+    [self assert:newStorage same:[secondView textStorage]];
+}
+
+/*
+    The third text view has a layout manager of its own.
+*/
+- (void)testALayoutManagerOwnsTheFirstResponderIfItIsOneOfItsTextViews
+{
+    [self layOutFourLines];
+
+    var frame = CGRectMake(0.0, 0.0, 300.0, 50.0),
+        theWindow = [[CPWindow alloc] initWithContentRect:CGRectMake(0.0, 0.0, 300.0, 150.0) styleMask:CPTitledWindowMask],
+        firstView = [[CPTextView alloc] initWithFrame:frame textContainer:firstContainer],
+        secondView = [[CPTextView alloc] initWithFrame:frame textContainer:secondContainer],
+        otherView = [[CPTextView alloc] initWithFrame:frame];
+
+    [[theWindow contentView] setSubviews:[firstView, secondView, otherView]];
+    [self assertFalse:[layoutManager layoutManagerOwnsFirstResponderInWindow:theWindow] message:@"the window"];
+
+    [theWindow makeFirstResponder:firstView];
+    [self assertTrue:[layoutManager layoutManagerOwnsFirstResponderInWindow:theWindow] message:@"the first text view"];
+
+    [theWindow makeFirstResponder:secondView];
+    [self assertTrue:[layoutManager layoutManagerOwnsFirstResponderInWindow:theWindow] message:@"the second text view"];
+
+    [theWindow makeFirstResponder:otherView];
+    [self assertFalse:[layoutManager layoutManagerOwnsFirstResponderInWindow:theWindow] message:@"another text view"];
+
+    [theWindow makeFirstResponder:nil];
 }
 
 /*

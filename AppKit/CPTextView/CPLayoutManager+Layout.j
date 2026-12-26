@@ -162,8 +162,7 @@
     _invalidCharacterRange = _hasInvalidLayout ? CPUnionRange(_invalidCharacterRange, aRange) : CPMakeRangeCopy(aRange);
     _hasInvalidLayout = YES;
 
-    for (var i = 0, count = [_textContainers count]; i < count; i++)
-        [[_textContainers[i] textView] setNeedsLayout:YES];
+    [[self _textViews] makeObjectsPerformSelector:@selector(setNeedsLayout)];
 
     var range = [self _invalidateLineFragmentsFromLocation:aRange.location];
 
@@ -174,11 +173,7 @@
     else if (CPMaxRange(range) < CPMaxRange(aRange))
         range = CPUnionRange(range, aRange);
 
-    if (actualCharRange)
-    {
-        actualCharRange.location = range.location;
-        actualCharRange.length = range.length;
-    }
+    _CPReturnRangeByReference(range, actualCharRange);
 
     [self _sendDelegateDidInvalidateLayout];
 }
@@ -234,8 +229,7 @@
         2026-12-25: Problem: after a change of a text with several text views, all but the first one kept their
         height, and could be too short for their text. Cause: only the first text view was fitted to its text.
     */
-    for (var i = 0, count = [_textContainers count]; i < count; i++)
-        [[_textContainers[i] textView] sizeToFit];
+    [[self _textViews] makeObjectsPerformSelector:@selector(sizeToFit)];
 
     /*
         2026-12-24: Problem: a line added through the text storage was laid out but not drawn, if the
@@ -272,13 +266,11 @@
     [self _sendDelegateDidInvalidateLayout];
     [self _validateLayoutAndGlyphs];
 
-    for (var i = 0, count = [_textContainers count]; i < count; i++)
+    [self _textViews].forEach(function(aTextView)
     {
-        var textView = [_textContainers[i] textView];
-
-        [textView sizeToFit];
-        [textView setNeedsDisplay:YES];
-    }
+        [aTextView sizeToFit];
+        [aTextView setNeedsDisplay:YES];
+    });
 }
 
 /* @ignore

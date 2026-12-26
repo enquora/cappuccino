@@ -93,8 +93,7 @@
         if (!CPLocationInRange(anIndex, range))
             range = CPMakeRange(anIndex, 1);
 
-        aRange.location = range.location;
-        aRange.length = range.length;
+        _CPReturnRangeByReference(range, aRange);
     }
 
     if ([temporaryAttributes count])
@@ -126,8 +125,7 @@
         end = CPMaxRange(range);
     }
 
-    aRange.location = rangeLimit.location;
-    aRange.length = MIN(end, CPMaxRange(rangeLimit)) - rangeLimit.location;
+    _CPReturnRangeByReference(CPMakeRange(rangeLimit.location, MIN(end, CPMaxRange(rangeLimit)) - rangeLimit.location), aRange);
 
     return color;
 }
