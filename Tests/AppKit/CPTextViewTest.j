@@ -1725,6 +1725,137 @@
 }
 
 /*
+    From "two" to "five", and back.
+*/
+- (void)testADoubleClickAndADragSelectWholeWords
+{
+    [self showFourLinesInWidth:300.0];
+
+    [self assert:@"{4, 19}" equals:[self selectionAfterPressingAt:[5, 20] modifierFlags:0 clickCount:2]];
+
+    [textView setSelectedRange:CPMakeRange(34, 0)];
+    [self assert:@"{4, 19}" equals:[self selectionAfterPressingAt:[20, 5] modifierFlags:0 clickCount:2]];
+}
+
+- (void)testThePointerSelectsOnlySelectableText
+{
+    [self showFourLinesInWidth:300.0];
+    [textView setSelectedRange:CPMakeRange(18, 2)];
+    [textView setSelectable:NO];
+
+    [self assert:@"{18, 2}" equals:[self selectionAfterPressingAt:[4, 7] modifierFlags:0]];
+    [self assert:@"{18, 2}" equals:[self selectionAfterPressingAt:[4, 7] modifierFlags:CPShiftKeyMask]];
+}
+
+- (CPEvent)mouseEventWithType:(CPEventType)aType atCharacter:(int)aCharacter modifierFlags:(unsigned)someFlags clickCount:(int)aClickCount
+{
+    return [CPEvent mouseEventWithType:aType
+                              location:[self windowPointOfCharacter:aCharacter]
+                         modifierFlags:someFlags
+                             timestamp:0
+                          windowNumber:[theWindow windowNumber]
+                               context:nil
+                           eventNumber:0
+                            clickCount:aClickCount
+                              pressure:0];
+}
+
+/*
+    Presses at a character. The pointer stays down.
+*/
+- (void)pressAtCharacter:(int)aCharacter modifierFlags:(unsigned)someFlags clickCount:(int)aClickCount
+{
+    [textView mouseDown:[self mouseEventWithType:CPLeftMouseDown atCharacter:aCharacter modifierFlags:someFlags clickCount:aClickCount]];
+}
+
+/*
+    Only the first line is in view.
+*/
+- (void)testTheTextScrollsToThePointerWhileItSelects
+{
+    [self showFourLinesInWidth:300.0];
+
+    var clipView = [[CPClipView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 12.0)];
+
+    [clipView setDocumentView:textView];
+    [[theWindow contentView] addSubview:clipView];
+
+    [self assert:@"{4, 14}" equals:[self selectionAfterPressingAt:[4, 18] modifierFlags:0]];
+    [self assert:12.0 equals:[clipView bounds].origin.y];
+}
+
+/*
+    A pointer that is held still sends no events. The text view looks for it again and again, so that the text goes on
+    scrolling.
+*/
+- (void)testTheSelectionFollowsThePointerUntilItIsReleased
+{
+    [self showFourLinesInWidth:300.0];
+    [self pressAtCharacter:4 modifierFlags:0 clickCount:1];
+
+    var timer = textView._scrollingTimer;
+
+    CPApp._currentEvent = [self mouseEventWithType:CPLeftMouseDragged atCharacter:18 modifierFlags:0 clickCount:1];
+    [timer fire];
+    [self assert:@"{4, 14}" equals:CPStringFromRange([textView selectedRange])];
+    [self assertTrue:[timer isValid] message:@"while the pointer is down"];
+
+    [textView mouseUp:nil];
+    [self assertFalse:[timer isValid] message:@"after the release"];
+    [self assert:@"{4, 14}" equals:CPStringFromRange([textView selectedRange])];
+}
+
+- (void)testTheInsertionPointIsHiddenWhileThePointerIsDown
+{
+    [self showFourLinesInWidth:300.0];
+
+    var titledWindow = [self putTextViewInKeyWindow],
+        insertionPoint = textView._caret;
+
+    [self assertTrue:[insertionPoint isBlinking] message:@"at first"];
+
+    [self pressAtCharacter:7 modifierFlags:0 clickCount:1];
+    [self assertFalse:[insertionPoint isBlinking] message:@"while the pointer is down"];
+
+    [textView mouseUp:nil];
+    [self assertTrue:[insertionPoint isBlinking] message:@"after the release"];
+
+    [titledWindow makeFirstResponder:nil];
+}
+
+// MARK: - The contextual menu
+
+- (void)testTheContextualMenuHasTheCommandsOfTheClipboard
+{
+    var items = [[textView menuForEvent:nil] itemArray],
+        actions = [];
+
+    for (var i = 0; i < items.length; i++)
+        actions.push([items[i] action]);
+
+    [self assert:[@selector(cut:), @selector(copy:), @selector(paste:)] equals:actions];
+}
+
+/*
+    The delegate returns no menu, so none opens.
+*/
+- (void)testARightPressMakesOnlySelectableTextFirstResponder
+{
+    [textView setDelegate:[[_CPTextViewTestDecidingDelegate alloc] init]];
+    [textView setSelectable:NO];
+
+    [textView rightMouseDown:nil];
+    [self assertFalse:[theWindow firstResponder] === textView];
+
+    [textView setSelectable:YES];
+
+    [textView rightMouseDown:nil];
+    [self assertTrue:[theWindow firstResponder] === textView];
+}
+
+// MARK: - Words
+
+/*
     Spaces next to each other are selected together, and a line end alone. Of a range, the words at both ends are
     selected, and all text between them.
 */
@@ -1989,15 +2120,7 @@
 */
 - (CPString)dragImageAfterPressingAt:(int)aCharacter
 {
-    [textView mouseDown:[CPEvent mouseEventWithType:CPLeftMouseDown
-                                           location:[self windowPointOfCharacter:aCharacter]
-                                      modifierFlags:0
-                                          timestamp:0
-                                       windowNumber:[theWindow windowNumber]
-                                            context:nil
-                                        eventNumber:0
-                                         clickCount:1
-                                           pressure:0]];
+    [self pressAtCharacter:aCharacter modifierFlags:0 clickCount:1];
 
     var text = [[theWindow draggedView] textStorage],
         result = "";
@@ -2010,6 +2133,133 @@
     }
 
     return result.replace(/\n/g, "/");
+}
+
+/*
+    Shows the four lines in a window that keeps what is to be dragged.
+*/
+- (void)showFourLinesInDragWindow
+{
+    theWindow = [[_CPTextViewTestDragWindow alloc] initWithContentRect:CGRectMake(0.0, 0.0, 1024.0, 768.0) styleMask:CPWindowNotSizable];
+    [self showFourLinesInWidth:300.0];
+}
+
+/*
+    Selects "two" in the first line, presses at a character and releases the pointer. Returns whether that starts a drag.
+*/
+- (BOOL)selectionIsDraggedAfterPressingAt:(int)aCharacter modifierFlags:(unsigned)someFlags clickCount:(int)aClickCount
+{
+    [theWindow setDraggedView:nil];
+    [textView setSelectedRange:CPMakeRange(4, 3)];
+    [self pressAtCharacter:aCharacter modifierFlags:someFlags clickCount:aClickCount];
+    [textView mouseUp:nil];
+
+    return [theWindow draggedView] !== nil;
+}
+
+/*
+    The place after the last selected letter is not on the selection.
+*/
+- (void)testAPressOnTheSelectionStartsToDragIt
+{
+    [self showFourLinesInDragWindow];
+
+    var characters = [3, 4, 6, 7],
+        expected = [NO, YES, YES, NO];
+
+    for (var i = 0; i < characters.length; i++)
+        [self assert:expected[i] equals:[self selectionIsDraggedAfterPressingAt:characters[i] modifierFlags:0 clickCount:1] message:@"at " + characters[i]];
+
+    [self assertFalse:[self selectionIsDraggedAfterPressingAt:5 modifierFlags:CPShiftKeyMask clickCount:1] message:@"with Shift"];
+    [self assertFalse:[self selectionIsDraggedAfterPressingAt:5 modifierFlags:0 clickCount:2] message:@"with a double-click"];
+
+    [textView setEditable:NO];
+    [self assertTrue:[self selectionIsDraggedAfterPressingAt:5 modifierFlags:0 clickCount:1] message:@"in text that cannot be edited"];
+
+    [textView setSelectable:NO];
+    [self assertFalse:[self selectionIsDraggedAfterPressingAt:5 modifierFlags:0 clickCount:1] message:@"in text that cannot be selected"];
+}
+
+/*
+    The pasteboard has the text with its attributes for a text view, and without them for others. While the text is
+    dragged, the pointer does not select.
+*/
+- (void)testADragCarriesTheSelectedTextAndLeavesItSelected
+{
+    [self showFourLinesInDragWindow];
+    [textView setTextColor:[CPColor redColor] range:CPMakeRange(4, 3)];
+    [textView setSelectedRange:CPMakeRange(4, 3)];
+    [self pressAtCharacter:5 modifierFlags:0 clickCount:1];
+
+    var pasteboard = [CPPasteboard pasteboardWithName:CPDragPboard],
+        text = [CPKeyedUnarchiver unarchiveObjectWithData:[CPData dataWithRawString:[pasteboard stringForType:_CPASPboardType]]];
+
+    [self assert:@"two" equals:[pasteboard stringForType:CPStringPboardType]];
+    [self assert:@"two" equals:[text string]];
+    [self assert:[[CPColor redColor] cssString] equals:[[text attribute:CPForegroundColorAttributeName atIndex:0 effectiveRange:nil] cssString]];
+    [self assertTrue:[theWindow dragSource] === textView];
+
+    [textView mouseDragged:[self mouseEventWithType:CPLeftMouseDragged atCharacter:18 modifierFlags:0 clickCount:1]];
+    [textView mouseUp:nil];
+    [self assert:@"{4, 3}" equals:CPStringFromRange([textView selectedRange])];
+}
+
+/*
+    Selects aRange in the four lines, drags it to a character and drops it there. Returns the text and the selection.
+    The text has a slash for each line break.
+
+    The text view inserts dropped text only after a moment. Here that happens at once.
+*/
+- (CPString)textAfterDragging:(CPRange)aRange toCharacter:(int)aCharacter
+{
+    var draggingInfo = [[_CPTextViewTestDraggingInfo alloc] init],
+        savedSetTimeout = global.setTimeout;
+
+    [self setFourLines];
+    [textView setSelectedRange:aRange];
+    [self pressAtCharacter:aRange.location modifierFlags:0 clickCount:1];
+
+    [draggingInfo setDraggingPasteboard:[CPPasteboard pasteboardWithName:CPDragPboard]];
+    [draggingInfo setDraggingLocation:[self windowPointOfCharacter:aCharacter]];
+    [textView draggingUpdated:draggingInfo];
+
+    global.setTimeout = function(aFunction) { aFunction(); };
+
+    try
+    {
+        [textView performDragOperation:draggingInfo];
+    }
+    finally
+    {
+        global.setTimeout = savedSetTimeout;
+    }
+
+    return [textView string].replace(/\n/g, "/") + " " + CPStringFromRange([textView selectedRange]);
+}
+
+/*
+    "two " is dragged. The insertion point stands behind the dropped text.
+*/
+- (void)testDroppedTextMovesToItsNewPlace
+{
+    [self showFourLinesInDragWindow];
+
+    var two = CPMakeRange(4, 4);
+
+    [self assert:@"two one three/four five six//seven {4, 0}" equals:[self textAfterDragging:two toCharacter:0]];
+    [self assert:@"one three/two four five six//seven {14, 0}" equals:[self textAfterDragging:two toCharacter:14]];
+    [self assert:@"one three/four five six/two /seven {28, 0}" equals:[self textAfterDragging:two toCharacter:28] message:@"on the empty line"];
+    [self assert:@"one three/four five six//seventwo  {34, 0}" equals:[self textAfterDragging:two toCharacter:34] message:@"at the end of the text"];
+    [self assert:@"one two three/four five six//seven {5, 0}" equals:[self textAfterDragging:two toCharacter:5] message:@"on the selection itself"];
+}
+
+- (void)testTextThatCannotBeEditedStaysWhenItIsDropped
+{
+    [self showFourLinesInDragWindow];
+    [textView setEditable:NO];
+    [self textAfterDragging:CPMakeRange(4, 4) toCharacter:0];
+
+    [self assert:@"one two three\nfour five six\n\nseven" equals:[textView string]];
 }
 
 // MARK: - Deleting
@@ -4095,16 +4345,18 @@
 @end
 
 /*
-    Keeps the view that is to be dragged, and starts no drag.
+    Keeps the view that is to be dragged and the object that it comes from, and starts no drag.
 */
 @implementation _CPTextViewTestDragWindow : CPWindow
 {
-    CPView draggedView @accessors;
+    CPView  draggedView @accessors;
+    id      dragSource @accessors;
 }
 
 - (void)dragView:(CPView)aView at:(CGPoint)viewLocation offset:(CGSize)mouseOffset event:(CPEvent)anEvent pasteboard:(CPPasteboard)aPasteboard source:(id)aSourceObject slideBack:(BOOL)slideBack
 {
     draggedView = aView;
+    dragSource = aSourceObject;
 }
 
 @end

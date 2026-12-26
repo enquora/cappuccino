@@ -95,11 +95,6 @@ _MakeRangeFromAbs = function(a1, a2)
     return (a1 < a2) ? CPMakeRange(a1, a2 - a1) : CPMakeRange(a2, a1 - a2);
 };
 
-_MidRange = function(a1)
-{
-    return Math.floor((CPMaxRange(a1) + a1.location) / 2);
-};
-
 /*
     CPSelectionGranularity
 */
@@ -149,7 +144,7 @@ CPSelectByParagraph = 2;
 
     _CPCaret                    _caret;
 
-    BOOL                        _scrollingDownward;
+    /* The place where dragged text would go. */
     CPRange                     _movingSelection;
 
     /* The column that Up and Down keep, nil after any other change of the selection. */
@@ -169,18 +164,6 @@ CPSelectByParagraph = 2;
     BOOL                        _firstResponderButNotEditingYet;
 
     CPRange                     _mouseDownOldSelection;
-}
-
-+ (CPMenu)defaultMenu
-{
-    var editMenu = [CPMenu new];
-
-    // FIXME I8N
-    [editMenu addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
-    [editMenu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
-    [editMenu addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
-
-    return editMenu;
 }
 
 // MARK: -
@@ -1087,231 +1070,9 @@ CPSelectByParagraph = 2;
                           }, 1000);
 }
 
-- (int)_characterIndexFromRawPoint:(CGPoint)point
-{
-    var fraction = [],
-        point = [self convertPoint:point fromView:nil];
-
-    // convert to container coordinate
-    point.x -= _textContainerOrigin.x;
-    point.y -= _textContainerOrigin.y;
-
-    var index = [_layoutManager glyphIndexForPoint:point inTextContainer:_textContainer fractionOfDistanceThroughGlyph:fraction];
-
-    if (index === CPNotFound)
-        index = [_layoutManager numberOfCharacters];
-    else if (fraction[0] > 0.5)
-        index = [_textStorage _locationOfCharacterFromLocation:index direction:1];
-
-    return index;
-}
-
-- (int)_characterIndexFromEvent:(CPEvent)event
-{
-    return [self _characterIndexFromRawPoint:[event locationInWindow]];
-}
-
 - (BOOL)needsPanelToBecomeKey
 {
     return YES;
-}
-
-/* @ignore
-    Makes the characters in rangeToHide invisible in placeholderString. The string holds the characters
-    of the text in placeholderRange, and both ranges are ranges of the text.
-*/
-- (void)_hideRange:(CPRange)rangeToHide inDragPlaceholderString:(CPAttributedString)placeholderString ofRange:(CPRange)placeholderRange
-{
-    /*
-        2026-12-24: Problem: if a dragged selection began above the part of the text in view, the image
-        under the pointer hid selected letters and showed letters that were not selected. Cause: the
-        image holds only the lines in view, but the letters to hide were counted from the first line of
-        the selection.
-    */
-    var hiddenRange = CPIntersectionRange(rangeToHide, placeholderRange);
-
-    if (!hiddenRange.length)
-        return;
-
-    hiddenRange.location -= placeholderRange.location;
-
-    [placeholderString addAttribute:CPForegroundColorAttributeName
-                              value:[CPColor colorWithRed:1 green:1 blue:1 alpha:0] // invisibleInk
-                              range:hiddenRange];
-    [placeholderString addAttribute:_CPAttachmentInvisible value:YES range:hiddenRange];
-}
-
-// MARK: -
-// MARK: Mouse Events
-
-- (void)mouseDown:(CPEvent)event
-{
-    if (![self isSelectable])
-        return;
-
-    /*
-        A tablet shows its keyboard only when the focus moves during the press.
-
-        2026-12-22: The focus moved even if the press had not made the text view
-        first responder, because a field refused to end editing.
-    */
-    if ([self _isFocused])
-        [_CPNativeInputManager focusForClipboardOfTextView:self];
-
-    [_CPNativeInputManager cancelCurrentInputSessionIfNeeded];
-    [_caret hide];
-
-    var pressedLocation = [self _characterIndexFromEvent:event],
-        extendsSelection = [event modifierFlags] & CPShiftKeyMask,
-        granularities = [CPNotFound, CPSelectByCharacter, CPSelectByWord, CPSelectByParagraph];
-
-    [self setSelectionGranularity:granularities[[event clickCount]]];
-
-    /*
-        Dragging the selection. A press below the last line is not on selected text, even if text that is
-        not laid out is selected.
-    */
-    if (!extendsSelection && [self selectionGranularity] == CPSelectByCharacter && CPLocationInRange(pressedLocation, _selectionRange) &&
-        pressedLocation < [self _endOfLaidOutText])
-    {
-        var visibleRange = [_layoutManager glyphRangeForBoundingRect:[self exposedRect] inTextContainer:_textContainer],
-            firstFragment = [_layoutManager _lineFragmentForLocation:_selectionRange.location],
-            lastFragment = [_layoutManager _lineFragmentForLocation:CPMaxRange(_selectionRange)],
-            lineBeginningIndex = [firstFragment range].location,
-            lineEndIndex = CPMaxRange([lastFragment range]),
-            placeholderRange = CPIntersectionRange(_MakeRangeFromAbs(lineBeginningIndex, lineEndIndex), visibleRange),
-            placeholderString = [_textStorage attributedSubstringFromRange:placeholderRange],
-            placeholderFrame = CGRectIntersection([_layoutManager boundingRectForGlyphRange:placeholderRange inTextContainer:_textContainer], _frame),
-            rangeToHideLHS = _MakeRangeFromAbs(lineBeginningIndex, _selectionRange.location),
-            rangeToHideRHS = _MakeRangeFromAbs(CPMaxRange(_selectionRange), lineEndIndex),
-            dragPlaceholder;
-
-        // hide the left/right parts of the first/last lines of the selection that are not included
-        [self _hideRange:rangeToHideLHS inDragPlaceholderString:placeholderString ofRange:placeholderRange];
-        [self _hideRange:rangeToHideRHS inDragPlaceholderString:placeholderString ofRange:placeholderRange];
-
-        _movingSelection = CPMakeRange(pressedLocation, 0);
-
-        dragPlaceholder = [[CPTextView alloc] initWithFrame:_frame];
-        [dragPlaceholder._textStorage replaceCharactersInRange:CPMakeRange(0, 0) withAttributedString:placeholderString];
-
-        [dragPlaceholder setBackgroundColor:[CPColor colorWithRed:1 green:1 blue:1 alpha:0]];
-        [dragPlaceholder setAlphaValue:0.5];
-
-        var stringForPasting = [_textStorage attributedSubstringFromRange:CPMakeRangeCopy(_selectionRange)],
-            draggingPasteboard = [CPPasteboard pasteboardWithName:CPDragPboard];
-        [draggingPasteboard declareTypes:[_CPASPboardType, CPStringPboardType] owner:nil];
-        [draggingPasteboard setString:[[CPKeyedArchiver archivedDataWithRootObject:stringForPasting] rawString] forType:_CPASPboardType];
-        // this is necessary because the drag will not work without data of kind CPStringPboardType
-        [draggingPasteboard setString:stringForPasting._string forType:CPStringPboardType];
-
-        [self dragView:dragPlaceholder
-                    at:placeholderFrame.origin
-                offset:nil
-                 event:event
-            pasteboard:draggingPasteboard
-                source:self
-             slideBack:YES];
-
-        return;
-    }
-
-    if (extendsSelection)
-    {
-        /*
-            A Shift-press moves the end of the selection that is nearer to it, or the start if
-            both are equally near, as WebKit bug 36542 describes for NSTextView.
-
-            2026-12-23: Problem: the selection collapsed when the pointer moved after a Shift-press,
-            and a Shift-press inside the selection started to drag the text. Cause: the place
-            pressed became the end that stays, instead of the other end of the selection.
-        */
-        _startTrackingLocation = pressedLocation <= _MidRange(_selectionRange) ? CPMaxRange(_selectionRange) : _selectionRange.location;
-    }
-    else
-    {
-        _startTrackingLocation = pressedLocation;
-        _scrollingTimer = [CPTimer scheduledTimerWithTimeInterval:0.1 target:self selector:@selector(_supportScrolling:) userInfo:nil repeats:YES];  // fixme: only start if we are in the scrolling areas
-    }
-
-    // Save old selection so we can only send textViewDidChangeTypingAttribute notification when selection is changed on mouse up.
-    _mouseDownOldSelection = _selectionRange;
-    [self setSelectedRange:_MakeRangeFromAbs(pressedLocation, _startTrackingLocation) affinity:0 stillSelecting:YES];
-}
-
-/*
-    A right click in a selectable text view makes it the first responder before the contextual
-    menu opens, as in AppKit, so the menu's commands act on this text view.
-
-    2026-11-26: the first responder stayed where it was. The contextual menu's items, which
-    have no target, went to that responder: Cut, Copy and Paste acted on another view, or did
-    nothing.
-*/
-- (void)rightMouseDown:(CPEvent)anEvent
-{
-    if ([self isSelectable] && [[self window] firstResponder] !== self)
-        [[self window] makeFirstResponder:self];
-
-    [super rightMouseDown:anEvent];
-}
-
-/*
-    2026-12-23: The context menu offered Cut and Paste in text that cannot be edited. The default
-    menu did not validate its items. This method disabled the first two items instead when nothing
-    was selected, also in a menu set by the application, where they stayed disabled. The default
-    menu now validates its items as it opens, like any other menu.
-*/
-- (CPMenu)menuForEvent:(CPEvent)anEvent
-{
-    return [self _sendDelegateMenu:[super menuForEvent:anEvent] forEvent:anEvent atIndex:_selectionRange.location];
-}
-
-- (void)_supportScrolling:(CPTimer)aTimer
-{
-    [self mouseDragged:[CPApp currentEvent]];
-}
-
-- (void)mouseDragged:(CPEvent)event
-{
-    if (![self isSelectable])
-        return;
-
-    if (_movingSelection)
-        return;
-
-    var oldRange = [self selectedRange],
-        index = [self _characterIndexFromEvent:event];
-
-    if (index > oldRange.location)
-        _scrollingDownward = YES;
-
-    if (index < CPMaxRange(oldRange))
-        _scrollingDownward = NO;
-
-    [self setSelectedRange:_MakeRangeFromAbs(index, _startTrackingLocation)
-                  affinity:0
-            stillSelecting:YES];
-
-    [self scrollRangeToVisible:CPMakeRange(index, 0)];
-}
-
-// handle all the other methods from CPKeyBinding.j
-
-- (void)mouseUp:(CPEvent)event
-{
-    _movingSelection = nil;
-
-    // will post CPTextViewDidChangeSelectionNotification
-    _previousSelectionGranularity = [self selectionGranularity];
-    [self setSelectionGranularity:CPSelectByCharacter];
-    [self setSelectedRange:[self selectedRange] affinity:0 stillSelecting:NO];
-    _mouseDownOldSelection = nil;
-
-    if (_scrollingTimer)
-    {
-        [_scrollingTimer invalidate];
-        _scrollingTimer = nil;
-    }
 }
 
 /* @ignore
@@ -2277,58 +2038,6 @@ CPSelectByParagraph = 2;
 - (void)replaceCharactersInRange:(CPRange)aRange withString:(CPString)aString
 {
     [_textStorage replaceCharactersInRange:aRange withString:aString];
-}
-
-- (void)draggingUpdated:(CPDraggingInfo)info
-{
-    var point = [info draggingLocation],
-        location = [self _characterIndexFromRawPoint:CGPointCreateCopy(point)];
-
-    _movingSelection = CPMakeRange(location, 0);
-
-    if (CPLocationInRange(location, _selectionRange))
-        return;
-
-    // FIXME: The origin of the text container is missing.
-    [_caret setRect:[self _insertionPointRectAtLocation:location]];
-    [_caret setVisible:YES];
-}
-
-// MARK: -
-// MARK: Dragging operation
-
-- (void)performDragOperation:(CPDraggingInfo)aSender
-{
-    var location = [self convertPoint:[aSender draggingLocation] fromView:nil],
-        pasteboard = [aSender draggingPasteboard];
-
-    if ([pasteboard availableTypeFromArray:[_CPASPboardType]])
-    {
-        [_caret hide];
-
-        if (CPLocationInRange(_movingSelection.location, _selectionRange))
-        {
-            [self setSelectedRange:_movingSelection];
-            _movingSelection = nil;
-            return;
-        }
-
-        if (_movingSelection.location > CPMaxRange(_selectionRange))
-            _movingSelection.location -= _selectionRange.length;
-
-        [self _deleteForRange:_selectionRange];
-        [self setSelectedRange:_movingSelection];
-
-        var stringForPasting = [CPKeyedUnarchiver unarchiveObjectWithData:[CPData dataWithRawString:[pasteboard stringForType:_CPASPboardType]]];
-        //  setTimeout is to a work around a transaction issue with the undomanager
-        setTimeout(function(){
-            [self insertText:stringForPasting];
-        }, 0);
-    }
-
-    // A dropped color does not change text that cannot be edited. See -changeColor:.
-    if ([self isEditable] && [pasteboard availableTypeFromArray:[CPColorDragType]])
-        [self setTextColor:[CPKeyedUnarchiver unarchiveObjectWithData:[pasteboard dataForType:CPColorDragType]] range:_selectionRange];
 }
 
 - (BOOL)isSelectable
