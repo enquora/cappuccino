@@ -43,6 +43,7 @@
 - (void)tearDown
 {
     [delegateSpy reset];
+    [[CPPasteboard generalPasteboard] declareTypes:[] owner:nil];
 
     if (measuringMethod)
         class_replaceMethod([CPString class], @selector(_widthWithFont:spacing:), measuringMethod);
@@ -236,6 +237,47 @@
 
     [textView setSelectedRange:CPMakeRange(length - 4, 2)];
     [self assert:[font cssString] equals:[[[textView typingAttributes] objectForKey:CPFontAttributeName] cssString] message:@"for a selection"];
+}
+
+/*
+    Selects each location in turn, and returns the font sizes of text that would be typed there.
+*/
+- (CPArray)typingFontSizesAtLocations:(CPArray)someLocations
+{
+    var sizes = [];
+
+    for (var i = 0; i < someLocations.length; i++)
+    {
+        [textView setSelectedRange:CPMakeRange(someLocations[i], 0)];
+        sizes.push([[[textView typingAttributes] objectForKey:CPFontAttributeName] size]);
+    }
+
+    return sizes;
+}
+
+/*
+    The first paragraph is larger than the second. An empty last paragraph has no text of its own, so it takes the
+    attributes of the line end before it.
+*/
+- (void)testTypingAttributesAtTheStartOfAParagraphAreItsOwn
+{
+    var lineEnds = [@"\n", @"\r", @"\u2029"],
+        large = @{CPFontAttributeName: [CPFont systemFontOfSize:20.0]};
+
+    [textView setRichText:YES];
+
+    for (var i = 0; i < lineEnds.length; i++)
+    {
+        var text = [[CPAttributedString alloc] initWithString:@"one" + lineEnds[i] + @"two" attributes:large],
+            message = @"character " + lineEnds[i].charCodeAt(0);
+
+        [text addAttribute:CPFontAttributeName value:[CPFont systemFontOfSize:10.0] range:CPMakeRange(4, 3)];
+        [textView setString:text];
+        [self assert:[20.0, 10.0, 10.0, 20.0] equals:[self typingFontSizesAtLocations:[3, 4, 7, 0]] message:message];
+
+        [textView setString:[[CPAttributedString alloc] initWithString:@"one" + lineEnds[i] attributes:large]];
+        [self assert:[20.0] equals:[self typingFontSizesAtLocations:[4]] message:message + @", empty last paragraph"];
+    }
 }
 
 - (void)testPasteOfSystemClipboardText
@@ -1481,6 +1523,29 @@
     [self assert:@"{2, 21}" equals:[self selectionAfterPressingAt:[5, 2] modifierFlags:CPShiftKeyMask]];
 }
 
+/*
+    Spaces next to each other are selected together, and a line end alone. Of a range, the words at both ends are
+    selected, and all text between them.
+*/
+- (void)testSelectingByWord
+{
+    var lineEnds = [@"\n", @"\r"],
+        ranges = [CPMakeRange(1, 0), CPMakeRange(3, 0), CPMakeRange(4, 0), CPMakeRange(7, 0), CPMakeRange(8, 0),
+                  CPMakeRange(9, 0), CPMakeRange(14, 0), CPMakeRange(1, 5), CPMakeRange(4, 2), CPMakeRange(1, 9)],
+        expected = [@"{0, 3}", @"{3, 2}", @"{3, 2}", @"{5, 3}", @"{8, 1}",
+                    @"{9, 5}", @"{9, 5}", @"{0, 8}", @"{3, 5}", @"{0, 14}"];
+
+    for (var i = 0; i < lineEnds.length; i++)
+    {
+        [textView setString:@"one  two" + lineEnds[i] + @"three"];
+
+        for (var j = 0; j < ranges.length; j++)
+            [self assert:expected[j]
+                  equals:CPStringFromRange([textView selectionRangeForProposedRange:ranges[j] granularity:CPSelectByWord])
+                 message:CPStringFromRange(ranges[j])];
+    }
+}
+
 // MARK: - Dragging the selection
 
 /*
@@ -1759,6 +1824,180 @@
 
     [delegateSpy verifyThatAllExpectationsHaveBeenMet];
     [self assertTrue:[undoManager canRedo]];
+}
+
+// MARK: - Spaces around pasted and deleted words
+
+/*
+    Puts a word on the pasteboard, as a double-click and Copy do. -tearDown empties the pasteboard, which all tests
+    share.
+*/
+- (void)copyWord:(CPString)aString
+{
+    var pasteboard = [CPPasteboard generalPasteboard];
+
+    [pasteboard declareTypes:[CPStringPboardType, _CPSmartPboardType] owner:nil];
+    [pasteboard setString:aString forType:CPStringPboardType];
+    [pasteboard setString:CPSelectByWord + @"" forType:_CPSmartPboardType];
+}
+
+/*
+    Returns the text and the selection. The text has a slash for each line end.
+*/
+- (CPString)textAndSelection
+{
+    return [textView string].replace(/[\n\r]/g, "/") + " " + CPStringFromRange([textView selectedRange]);
+}
+
+/*
+    Each line has the insertion point, the pasted text and the result. A line end next to the pasted word does the
+    same as a space.
+*/
+- (void)testAPastedWordIsSetApartWithSpaces
+{
+    var lineEnds = [@"\n", @"\r"],
+        pastes = [
+            [0, @"x", @"x one two/three {2, 0}"],
+            [3, @"x", @"one x two/three {5, 0}"],
+            [4, @"x", @"one x two/three {6, 0}"],
+            [4, @" x", @"one x two/three {6, 0}"],
+            [7, @"x", @"one two x/three {9, 0}"],
+            [8, @"x", @"one two/x three {10, 0}"],
+            [8, @"x\n", @"one two/x/three {10, 0}"],
+            [13, @"x", @"one two/three x {15, 0}"]
+        ];
+
+    for (var i = 0; i < lineEnds.length; i++)
+    {
+        for (var j = 0; j < pastes.length; j++)
+        {
+            [self copyWord:pastes[j][1].replace("\n", lineEnds[i])];
+            [textView setString:@"one two" + lineEnds[i] + @"three"];
+            [textView setSelectedRange:CPMakeRange(pastes[j][0], 0)];
+            [textView pasteAsPlainText:nil];
+
+            [self assert:pastes[j][2] equals:[self textAndSelection]];
+        }
+    }
+}
+
+/*
+    Each line has the selected range and the result. A line end before the word does the same as a space.
+*/
+- (void)testADeletedWordTakesTheSpaceBehindItAlong
+{
+    var lineEnds = [@"\n", @"\r"],
+        deletions = [
+            [CPMakeRange(0, 3), @" two three/four five {0, 0}"],
+            [CPMakeRange(4, 3), @"one three/four five {4, 0}"],
+            [CPMakeRange(5, 1), @"one to three/four five {5, 0}"],
+            [CPMakeRange(14, 4), @"one two three/five {14, 0}"],
+            [CPMakeRange(19, 4), @"one two three/four  {19, 0}"]
+        ];
+
+    [self copyWord:@"x"];
+
+    for (var i = 0; i < lineEnds.length; i++)
+    {
+        for (var j = 0; j < deletions.length; j++)
+        {
+            [textView setString:@"one two three" + lineEnds[i] + @"four five"];
+            [textView setSelectedRange:CPMakeRangeCopy(deletions[j][0])];
+            [textView deleteBackward:nil];
+
+            [self assert:deletions[j][1] equals:[self textAndSelection]];
+        }
+    }
+}
+
+// MARK: - Carriage returns
+
+/*
+    A carriage return ends a line and a paragraph like a line feed. So each command that moves the insertion point or
+    deletes text does the same in both texts, from every location.
+*/
+- (void)testACarriageReturnEndsALineLikeALineFeed
+{
+    var string = @"ab cd\n\nef\n",
+        commands = [self deleteCommands].concat([
+            @selector(moveToBeginningOfParagraph:), @selector(moveToEndOfParagraph:), @selector(moveToLeftEndOfLine:),
+            @selector(moveToRightEndOfLine:), @selector(moveWordLeft:), @selector(moveWordRight:)
+        ]);
+
+    for (var i = 0; i < commands.length; i++)
+    {
+        for (var location = 0; location <= string.length; location++)
+        {
+            var expected = [self textAfter:commands[i] inString:string atLocation:location],
+                result = [self textAfter:commands[i] inString:string.replace(/\n/g, "\r") atLocation:location];
+
+            [self assert:expected equals:result.replace(/\r/g, "\n") message:CPStringFromSelector(commands[i]) + @" at " + location];
+        }
+    }
+}
+
+// MARK: - Tab stops on the ruler
+
+/*
+    Drags a tab stop to the left edge of the ruler, and returns where the text view stops it. The text begins at 7:
+    after the inset of 2 and the line fragment padding of 5.
+    @param aTab a tab stop of the selected text, or another one, which is then added
+    @param aRange the selection
+*/
+- (float)leftmostLocationOfTabStop:(CPTextTab)aTab withSelection:(CPRange)aRange
+{
+    var ruler = [[CPRulerView alloc] initWithScrollView:nil orientation:CPHorizontalRuler],
+        marker = [[CPRulerMarker alloc] initWithRulerView:ruler markerLocation:0.0 image:nil imageOrigin:CGPointMakeZero()];
+
+    [marker setRepresentedObject:aTab];
+    [ruler addMarker:marker];
+    [textView setSelectedRange:aRange];
+
+    return [textView rulerView:ruler willMoveMarker:marker toLocation:0.0];
+}
+
+- (void)setString:(CPString)aString paragraphStyle:(CPParagraphStyle)aStyle
+{
+    [textView setString:aString];
+    [[textView textStorage] addAttribute:CPParagraphStyleAttributeName value:aStyle range:CPMakeRange(0, aString.length)];
+}
+
+/*
+    Each letter is 10 points wide, and the first line of a paragraph is indented by 20 points. The text before a tab is
+    that of its own paragraph. A new tab stop stays behind the text before every tab, and one that is moved behind the
+    text before its own tab.
+*/
+- (void)testATabStopStaysBehindTheTextBeforeItsTab
+{
+    var lineEnds = [@"\n", @"\r"],
+        style = [[CPParagraphStyle defaultParagraphStyle] mutableCopy],
+        first = [[CPTextTab alloc] initWithType:CPLeftTabStopType location:200.0],
+        second = [[CPTextTab alloc] initWithType:CPLeftTabStopType location:250.0],
+        added = [[CPTextTab alloc] initWithType:CPLeftTabStopType location:0.0];
+
+    [style setFirstLineHeadIndent:20.0];
+    [style setHeadIndent:60.0];
+    [style setTabStops:[first, second]];
+    [self showFourLinesInWidth:300.0];
+
+    for (var i = 0; i < lineEnds.length; i++)
+    {
+        [self setString:@"ab\ttwo" + lineEnds[i] + @"\tone" paragraphStyle:style];
+        [self assert:54.0 equals:[self leftmostLocationOfTabStop:added withSelection:CPMakeRange(0, 0)]];
+        [self assert:29.0 equals:[self leftmostLocationOfTabStop:added withSelection:CPMakeRange(8, 0)] message:@"a tab at the start of a paragraph"];
+        [self assert:54.0 equals:[self leftmostLocationOfTabStop:added withSelection:CPMakeRange(0, 11)]];
+
+        [self setString:@"one" + lineEnds[i] + @"\ttwo" paragraphStyle:style];
+        [self assert:29.0 equals:[self leftmostLocationOfTabStop:added withSelection:CPMakeRange(0, 8)]];
+
+        [self setString:@"a\tb\tc" + lineEnds[i] + @"abc\td" paragraphStyle:style];
+        [self assert:44.0 equals:[self leftmostLocationOfTabStop:first withSelection:CPMakeRange(0, 0)]];
+        [self assert:64.0 equals:[self leftmostLocationOfTabStop:first withSelection:CPMakeRange(0, 11)] message:@"the longer text of two paragraphs"];
+        [self assert:224.0 equals:[self leftmostLocationOfTabStop:second withSelection:CPMakeRange(0, 11)]];
+    }
+
+    [self setString:@"one\u2029\ttwo" paragraphStyle:style];
+    [self assert:29.0 equals:[self leftmostLocationOfTabStop:added withSelection:CPMakeRange(5, 0)] message:@"after a paragraph separator"];
 }
 
 // MARK: - Keys as the browser reports them

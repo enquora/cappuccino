@@ -102,11 +102,6 @@ _MidRange = function(a1)
     return Math.floor((CPMaxRange(a1) + a1.location) / 2);
 };
 
-function _isWhitespaceCharacter(chr)
-{
-    return (chr === '\n' || chr === '\r' || chr === ' '); //  || chr === '\t'
-}
-
 _characterTripletFromStringAtIndex = function(string, index)
 {
     if ([string isKindOfClass:CPAttributedString])
@@ -573,17 +568,17 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
 
     if (shouldUseSmartPasting)
     {
-        if (_isWhitespaceCharacter([[stringForPasting string] characterAtIndex:0]))
+        if ([stringForPasting _isSpaceOrLineEndAtIndex:0])
         {
             if (_selectionRange.location == 0 ||
-                _isWhitespaceCharacter([[_textStorage string] characterAtIndex:_selectionRange.location - 1]) &&
+                [_textStorage _isSpaceOrLineEndAtIndex:_selectionRange.location - 1] &&
                 _selectionRange.location != [_layoutManager numberOfCharacters])
                 [stringForPasting deleteCharactersInRange:CPMakeRange(0, 1)];
         }
         else
         {
             if (_selectionRange.location > 0 &
-                !_isWhitespaceCharacter([[_textStorage string] characterAtIndex:_selectionRange.location - 1]))
+                ![_textStorage _isSpaceOrLineEndAtIndex:_selectionRange.location - 1])
                 [self insertText:" "];
         }
     }
@@ -592,8 +587,8 @@ var kDelegateRespondsTo_textShouldBeginEditing                                  
 
     if (shouldUseSmartPasting)
     {
-        if (!_isWhitespaceCharacter([[_textStorage string] characterAtIndex:CPMaxRange(_selectionRange)]) &&
-            !_isNewlineCharacter([[_textStorage string] characterAtIndex:MAX(0, _selectionRange.location - 1)]) &&
+        if (![_textStorage _isSpaceOrLineEndAtIndex:CPMaxRange(_selectionRange)] &&
+            ![_textStorage _isLineEndAtIndex:MAX(0, _selectionRange.location - 1)] &&
             _selectionRange.location != [_layoutManager numberOfCharacters])
         {
             [self insertText:" "];
@@ -1505,8 +1500,7 @@ Sets the selection to a range of characters in response to user action.
 */
 - (CPDictionary)_typingAttributesForSelectionRange:(CPRange)aRange
 {
-    var string = [_textStorage string],
-        length = [_textStorage length],
+    var length = [_textStorage length],
         index = aRange.location;
 
     if (!length)
@@ -1514,8 +1508,7 @@ Sets the selection to a range of characters in response to user action.
 
     if (!aRange.length && index > 0)
     {
-        var previousCharCode = string.charCodeAt(index - 1),
-            isParagraphStart = previousCharCode === 10 || previousCharCode === 13 || previousCharCode === 0x2029;
+        var isParagraphStart = [_textStorage _paragraphRangeForIndex:index].location === index;
 
         if (!isParagraphStart || index >= length)
             index--;
@@ -1992,7 +1985,7 @@ Sets the selection to a range of characters in response to user action.
 {
     var length = [_layoutManager numberOfCharacters];
 
-    if (!length || aLocation < length || !_isNewlineCharacter([[_textStorage string] characterAtIndex:length - 1]))
+    if (!length || aLocation < length || ![_textStorage _isLineEndAtIndex:length - 1])
         return NO;
 
     var lastContainer = [[_layoutManager textContainers] lastObject],
@@ -2273,7 +2266,7 @@ Sets the selection to a range of characters in response to user action.
     var fragment = [_layoutManager _lineFragmentForLocation:aLocation],
         end = fragment ? CPMaxRange([fragment range]) : aLocation;
 
-    return end > aLocation && _isNewlineCharacter([[_textStorage string] characterAtIndex:end - 1]) ? end - 1 : end;
+    return end > aLocation && [_textStorage _isLineEndAtIndex:end - 1] ? end - 1 : end;
 }
 
 /* @ignore
@@ -2283,7 +2276,7 @@ Sets the selection to a range of characters in response to user action.
 {
     var end = CPMaxRange([_textStorage _paragraphRangeForIndex:aLocation]);
 
-    return end > aLocation && _isNewlineCharacter([[_textStorage string] characterAtIndex:end - 1]) ? end - 1 : end;
+    return end > aLocation && [_textStorage _isLineEndAtIndex:end - 1] ? end - 1 : end;
 }
 
 /* @ignore
@@ -2292,10 +2285,10 @@ Sets the selection to a range of characters in response to user action.
 - (BOOL)_isWordCharacterAtIndex:(int)anIndex
 {
     var string = [_textStorage string],
-        previousCharacter = anIndex > 0 ? string.charAt(anIndex - 1) : " ";
+        previousCharacter = string.charAt(anIndex - 1);
 
     // The expression looks at the second of two characters, and the first can't be a line break.
-    if (_isNewlineCharacter(previousCharacter))
+    if (anIndex <= 0 || [_textStorage _isLineEndAtIndex:anIndex - 1])
         previousCharacter = " ";
 
     return [[self class] _wordBoundaryRegex].test(previousCharacter + string.charAt(anIndex));
@@ -2414,10 +2407,10 @@ Sets the selection to a range of characters in response to user action.
     if (![self isSelectable])
         return;
 
-    if (!_isNewlineCharacter([[_textStorage string] characterAtIndex:_selectionRange.location]))
+    if (![_textStorage _isLineEndAtIndex:_selectionRange.location])
        [self _moveSelectionIntoDirection:1 granularity:CPSelectByParagraph];
 
-    if (_isNewlineCharacter([[_textStorage string] characterAtIndex:MAX(0, _selectionRange.location - 1)]))
+    if ([_textStorage _isLineEndAtIndex:MAX(0, _selectionRange.location - 1)])
        [self moveLeft:sender];
 }
 
@@ -2494,7 +2487,7 @@ Sets the selection to a range of characters in response to user action.
     if (![self isSelectable])
         return;
 
-    if (!_isNewlineCharacter([[_textStorage string] characterAtIndex:MAX(0, _selectionRange.location - 1)]))
+    if (![_textStorage _isLineEndAtIndex:MAX(0, _selectionRange.location - 1)])
         [self _moveSelectionIntoDirection:-1 granularity:CPSelectByParagraph];
 }
 
@@ -2716,8 +2709,8 @@ Sets the selection to a range of characters in response to user action.
 
     // smart delete
     if (handleSmart &&
-        changedRange.location > 0 && _isWhitespaceCharacter([[_textStorage string] characterAtIndex:_selectionRange.location - 1]) &&
-        changedRange.location < [[self string] length] && _isWhitespaceCharacter([[_textStorage string] characterAtIndex:CPMaxRange(changedRange)]))
+        changedRange.location > 0 && [_textStorage _isSpaceOrLineEndAtIndex:_selectionRange.location - 1] &&
+        changedRange.location < [[self string] length] && [_textStorage _isSpaceOrLineEndAtIndex:CPMaxRange(changedRange)])
         changedRange.length++;
 
     [self _deleteForRange:changedRange];
@@ -3732,15 +3725,14 @@ Sets the selection to a range of characters in response to user action.
 */
 - (CPRange)_rangeOfWordsInRange:(CPRange)aRange
 {
-    var string = [_textStorage string],
-        start = aRange.location,
+    var start = aRange.location,
         end = CPMaxRange(aRange);
 
-    if (!aRange.length && _isNewlineCharacter([string characterAtIndex:start]))
+    if (!aRange.length && [_textStorage _isLineEndAtIndex:start])
         return CPMakeRange(start, 1);
 
-    var leftRegex = _isWhitespaceCharacter([string characterAtIndex:start]) ? [[self class] _whitespaceRegex] : [[self class] _wordBoundaryRegex],
-        rightRegex = _isWhitespaceCharacter([string characterAtIndex:end]) ? [[self class] _whitespaceRegex] : [[self class] _wordBoundaryRegex],
+    var leftRegex = [_textStorage _isSpaceOrLineEndAtIndex:start] ? [[self class] _whitespaceRegex] : [[self class] _wordBoundaryRegex],
+        rightRegex = [_textStorage _isSpaceOrLineEndAtIndex:end] ? [[self class] _whitespaceRegex] : [[self class] _wordBoundaryRegex],
         range = [self _characterRangeForIndex:start asDefinedByLRegex:leftRegex andRRegex:rightRegex];
 
     if (aRange.length)
@@ -4571,7 +4563,7 @@ var _CPTextViewRulerImageNameForTab = function(aTab)
     {
         var charCode = theString.charCodeAt(i);
 
-        if (charCode === 10 || charCode === 13)
+        if (_CPIsLineEndCharacter(charCode))
         {
             tabCountInLine = 0;
             lineStart = i + 1;
@@ -4585,11 +4577,9 @@ var _CPTextViewRulerImageNameForTab = function(aTab)
         {
             var precedingX;
 
+            // A tab without text before it is on the first line of its paragraph.
             if (i === lineStart)
-            {
-                var isFirstLine = lineStart === 0 || theString.charCodeAt(lineStart - 1) === 10 || theString.charCodeAt(lineStart - 1) === 13;
-                precedingX = isFirstLine ? [paragraphStyle firstLineHeadIndent] : [paragraphStyle headIndent];
-            }
+                precedingX = [paragraphStyle firstLineHeadIndent];
             else
                 precedingX = CGRectGetMaxX([_layoutManager boundingRectForGlyphRange:CPMakeRange(i - 1, 1) inTextContainer:_textContainer]);
 
@@ -4966,12 +4956,8 @@ var CPTextViewTextListStyles = {
     if (!markerRange || markerRange.location === CPNotFound)
         return NO;
 
-    var string = [_textStorage string],
-        startsInMarker = start < CPMaxRange(markerRange),
-        textEnd = CPMaxRange(paragraphRange);
-
-    if (textEnd > paragraphRange.location && string.charCodeAt(textEnd - 1) === 10)
-        textEnd--;
+    var startsInMarker = start < CPMaxRange(markerRange),
+        textEnd = [self _endOfParagraphAtLocation:paragraphRange.location];
 
     if (!_selectionRange.length && !startsInMarker && CPMaxRange(markerRange) === textEnd)
     {
@@ -5285,15 +5271,8 @@ var CPTextViewTextListStyles = {
         return CPMakeRange(CPNotFound, 0);
 
     for (var i = start + 1; i < end; i++)
-    {
-        var charCode = string.charCodeAt(i);
-
-        if (charCode === 9)
+        if (string.charCodeAt(i) === 9)
             return CPMakeRange(start, i - start + 1);
-
-        if (charCode === 10 || charCode === 13 || charCode === 0x2029)
-            break;
-    }
 
     return CPMakeRange(CPNotFound, 0);
 }
@@ -5306,7 +5285,7 @@ var CPTextViewTextListStyles = {
 {
     var length = [_textStorage length];
 
-    if (aTextStart < CPMaxRange(aParagraphRange) && aTextStart < length && [_textStorage string].charCodeAt(aTextStart) !== 10)
+    if (aTextStart < CPMaxRange(aParagraphRange) && aTextStart < length && ![_textStorage _isLineEndAtIndex:aTextStart])
         return [_textStorage attributesAtIndex:aTextStart effectiveRange:nil];
 
     if (aParagraphRange.location < length)

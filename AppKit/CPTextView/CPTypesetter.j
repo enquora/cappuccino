@@ -71,14 +71,6 @@ var _CPTypesetterDecimalSeparator = function()
     return _CPTypesetterCachedDecimalSeparator;
 };
 
-/*
-    Returns whether a character ends its line and its paragraph.
-*/
-var _CPTypesetterIsLineEnd = function(aCharCode)
-{
-    return aCharCode === 10 || aCharCode === 13;
-};
-
 @implementation CPTypesetter : CPObject
 
 
@@ -280,7 +272,7 @@ var _CPTypesetterIsLineEnd = function(aCharCode)
         [self _fillLine];
 
         _nextGlyphIndex = CPMaxRange([_line range]);
-        isAtEndOfParagraph = _CPTypesetterIsLineEnd(_string.charCodeAt(_nextGlyphIndex - 1));
+        isAtEndOfParagraph = _CPIsLineEndCharacter(_string.charCodeAt(_nextGlyphIndex - 1));
 
         [self endLineWithGlyphRange:[_line range]];
     }
@@ -296,7 +288,7 @@ var _CPTypesetterIsLineEnd = function(aCharCode)
 */
 - (void)beginParagraph
 {
-    _isFirstLineOfParagraph = !_nextGlyphIndex || _CPTypesetterIsLineEnd(_string.charCodeAt(_nextGlyphIndex - 1));
+    _isFirstLineOfParagraph = !_nextGlyphIndex || _CPIsLineEndCharacter(_string.charCodeAt(_nextGlyphIndex - 1));
 }
 
 /*!
@@ -333,7 +325,7 @@ var _CPTypesetterIsLineEnd = function(aCharCode)
     var isUnchangedBelow = [self _storeLineWithGlyphRange:lineGlyphRange];
 
     // The text ends in this line, without a line end. No line follows.
-    if (![_line isWordWrapped] && !_CPTypesetterIsLineEnd(_string.charCodeAt(CPMaxRange(lineGlyphRange) - 1)))
+    if (![_line isWordWrapped] && !_CPIsLineEndCharacter(_string.charCodeAt(CPMaxRange(lineGlyphRange) - 1)))
         return;
 
     if (isUnchangedBelow)
@@ -561,7 +553,7 @@ var _CPTypesetterIsLineEnd = function(aCharCode)
         return YES;
     }
 
-    if (_CPTypesetterIsLineEnd(charCode))
+    if (_CPIsLineEndCharacter(charCode))
         return YES;
 
     if (isTab || isAttachment)
@@ -603,7 +595,7 @@ var _CPTypesetterIsLineEnd = function(aCharCode)
         2026-12-24: Problem: if a word was longer than its line, the last letter on the line stood outside the
         margin. Cause: the line broke after the first character that does not fit, not before it.
     */
-    else if (!_CPTypesetterIsLineEnd(aCharCode) && (breaksAtCharacter || aCharCode !== 9))
+    else if (!_CPIsLineEndCharacter(aCharCode) && (breaksAtCharacter || aCharCode !== 9))
         [_line returnToBeginningOfCharacter];
 }
 
@@ -630,7 +622,7 @@ var _CPTypesetterIsLineEnd = function(aCharCode)
         return MAX(0.0, _rightMargin - _lineOrigin.x);
     }
 
-    if (!_CPTypesetterIsLineEnd(_string.charCodeAt(glyphIndex)))
+    if (!_CPIsLineEndCharacter(_string.charCodeAt(glyphIndex)))
         [_line setTooLong:isTooLong];
 
     // Text without spaces is measured in parts that are about as long as a line, because it can be very long.
@@ -771,7 +763,7 @@ var _CPTypesetterIsLineEnd = function(aCharCode)
     var end = anIndex,
         numberOfGlyphs = _string.length;
 
-    while (end < numberOfGlyphs && _string.charCodeAt(end) !== 9 && !_CPTypesetterIsLineEnd(_string.charCodeAt(end)))
+    while (end < numberOfGlyphs && _string.charCodeAt(end) !== 9 && !_CPIsLineEndCharacter(_string.charCodeAt(end)))
         end++;
 
     var text = _string.substring(anIndex, end),
@@ -869,7 +861,7 @@ var _CPTypesetterIsLineEnd = function(aCharCode)
     {
         var charCode = _string.charCodeAt(lineRange.location + visibleLength - 1);
 
-        if (charCode !== 32 && !_CPTypesetterIsLineEnd(charCode))
+        if (charCode !== 32 && !_CPIsLineEndCharacter(charCode))
             break;
 
         visibleLength--;
@@ -1007,7 +999,7 @@ var _CPTypesetterIsLineEnd = function(aCharCode)
         availableWidth = MAX(0.0, _rightMargin - _lineOrigin.x),
         frames = [aFragment glyphFrames];
 
-    if (_CPTypesetterIsLineEnd(_string.charCodeAt(lineEnd - 1)))
+    if (_CPIsLineEndCharacter(_string.charCodeAt(lineEnd - 1)))
         lineEnd--;
 
     var line = _string.substring(lineStart, lineEnd),

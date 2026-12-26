@@ -65,6 +65,17 @@ _CPAttachmentCharacterAsString = String.fromCharCode(CPAttachmentCharacter);
 _CPAttachmentView      = "_CPAttachmentView";
 _CPAttachmentInvisible = "_CPAttachmentInvisible";
 
+/*
+    Returns whether a character ends its line and its paragraph when text is laid out. The whole text system asks this
+    function. It counts a line feed and a carriage return, each for itself. -[CPString paragraphRangeForRange:] knows
+    U+2029 as well, and takes a carriage return with a line feed after it for one line end.
+    @param aCharCode the code of the character, or NaN outside the text
+*/
+function _CPIsLineEndCharacter(aCharCode)
+{
+    return aCharCode === 10 || aCharCode === 13;
+}
+
 var CPTextStorageDelegate_textStorageWillProcessEditing_                            = 1 << 1,
     CPTextStorageDelegate_textStorageDidProcessEditing_                             = 1 << 2,
     CPTextStorageDelegate_textStorage_willProcessEditing_range_changeInLength_      = 1 << 3,
@@ -636,8 +647,9 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
 @end
 
 /*
-    The paragraphs of a text with attributes. The string says where they begin and end, see -paragraphRangeForRange: in
-    CPString.j. That method raises an exception if a range reaches outside the text. These limit the range to the text.
+    The paragraphs and line ends of a text with attributes. The string says where its paragraphs begin and end, see
+    -paragraphRangeForRange: in CPString.j. That method raises an exception if a range reaches outside the text. The
+    methods here limit the range to the text, and there is no line end outside it.
 */
 @implementation CPAttributedString (CPParagraphs)
 
@@ -659,6 +671,22 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
 - (CPRange)_paragraphRangeForIndex:(unsigned)anIndex
 {
     return [self _paragraphRangeForRange:CPMakeRange(anIndex, 0)];
+}
+
+/* @ignore
+    Returns YES if the character at an index ends its line.
+*/
+- (BOOL)_isLineEndAtIndex:(int)anIndex
+{
+    return _CPIsLineEndCharacter([self string].charCodeAt(anIndex));
+}
+
+/* @ignore
+    Returns YES if the character at an index is a space or ends its line. Both stand between words.
+*/
+- (BOOL)_isSpaceOrLineEndAtIndex:(int)anIndex
+{
+    return [self string].charCodeAt(anIndex) === 32 || [self _isLineEndAtIndex:anIndex];
 }
 
 @end

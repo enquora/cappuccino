@@ -1893,6 +1893,34 @@ var CPTypesetterTestMaximumLineCount = 20;
     [self assert:305.0 equals:[self originOfLineFragmentAtIndex:1].x];
 }
 
+/*
+    The text after the tab ends at the stop, 100 points in, and the line end does not belong to it. The next paragraph
+    begins with the indent of a first line, and the last line is empty.
+*/
+- (void)testALineFeedAndACarriageReturnEndALineAndAParagraph
+{
+    var lineEnds = [@"\n", @"\r"],
+        lastLines = [],
+        style = [self styleWithFirstLineHeadIndent:20.0 headIndent:40.0 tailIndent:0.0];
+
+    [style setTabStops:[[[CPTextTab alloc] initWithType:CPRightTabStopType location:100.0]]];
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < lineEnds.length; i++)
+    {
+        [self layOutString:@"\tab" + lineEnds[i] + @"cd" + lineEnds[i] attachments:[] style:style];
+
+        [self assert:[@"{0, 4}", @"{4, 3}"] equals:[self rangesOfLineFragments]];
+        [self assert:[85.0, 10.0] equals:[self extentOfCharacterAtIndex:1]];
+        [self assertOrigin:CGPointMake(25.0, 20.0) ofLineFragmentAtIndex:4];
+
+        [self assert:container same:[layoutManager extraLineFragmentTextContainer]];
+        lastLines.push(CPStringFromRect([layoutManager extraLineFragmentRect]));
+    }
+
+    [self assert:lastLines[0] equals:lastLines[1]];
+}
+
 // MARK: Lines with several fonts
 
 /*

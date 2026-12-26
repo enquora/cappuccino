@@ -244,9 +244,14 @@
 */
 - (void)setTwoItems
 {
+    [self setTwoItemsWithLineEnd:@"\n"];
+}
+
+- (void)setTwoItemsWithLineEnd:(CPString)aLineEnd
+{
     [self setUp];
 
-    [textView setString:@"ab\none\ntwo\ncd"];
+    [textView setString:[@"ab", @"one", @"two", @"cd"].join(aLineEnd)];
     [textView setSelectedRange:CPMakeRange(3, 7)];
     [textView setTextList:[[CPTextList alloc] initWithMarkerFormat:@"{decimal}." options:0]];
 }
@@ -256,7 +261,7 @@
 */
 - (CPString)state
 {
-    return [textView string].replace(/\n/g, "/").replace(/\t/g, ">") + " " + CPStringFromRange([textView selectedRange]);
+    return [textView string].replace(/[\n\r]/g, "/").replace(/\t/g, ">") + " " + CPStringFromRange([textView selectedRange]);
 }
 
 - (int)numberOfListsAtIndex:(int)anIndex
@@ -339,6 +344,53 @@
 
     [self assert:[@"{8, 1} \n"] equals:[delegate requests]];
     [self assert:@"ab/>1.>one/>2.>two/cd {8, 1}" equals:[self state] message:@"the delegate refused"];
+}
+
+// MARK: Items Without Text
+
+- (void)setTwoItemsAndEmptyTheFirstWithLineEnd:(CPString)aLineEnd
+{
+    [self setTwoItemsWithLineEnd:aLineEnd];
+    [textView setSelectedRange:CPMakeRange(7, 3)];
+    [textView deleteBackward:nil];
+
+    [self assert:@"ab/>1.>/>2.>two/cd {7, 0}" equals:[self state]];
+}
+
+- (void)testReturnInAnEmptyItemBeforeOthersTakesItOutOfTheList
+{
+    var lineEnds = [@"\n", @"\r"];
+
+    for (var i = 0; i < lineEnds.length; i++)
+    {
+        [self setTwoItemsAndEmptyTheFirstWithLineEnd:lineEnds[i]];
+        [textView insertNewline:nil];
+
+        [self assert:@"ab//>1.>two/cd {3, 0}" equals:[self state]];
+    }
+}
+
+/*
+    Tab makes the item nested, with a new marker. The marker has the color of the old one, and not that of the line end.
+*/
+- (void)testTheMarkerOfAnEmptyItemKeepsItsColor
+{
+    var lineEnds = [@"\n", @"\r"],
+        red = [CPColor redColor];
+
+    for (var i = 0; i < lineEnds.length; i++)
+    {
+        [self setTwoItemsAndEmptyTheFirstWithLineEnd:lineEnds[i]];
+
+        var textStorage = [textView textStorage];
+
+        [textStorage addAttribute:CPForegroundColorAttributeName value:red range:CPMakeRange(7, 1)];
+        [textView insertTab:nil];
+
+        [self assert:2 equals:[self numberOfListsAtIndex:3]];
+        [self assertFalse:[red isEqual:[textStorage attribute:CPForegroundColorAttributeName atIndex:3 effectiveRange:nil]] message:@"the marker"];
+        [self assertTrue:[red isEqual:[textStorage attribute:CPForegroundColorAttributeName atIndex:7 effectiveRange:nil]] message:@"the line end"];
+    }
 }
 
 // MARK: Backspace in a List

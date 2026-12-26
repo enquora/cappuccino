@@ -31,11 +31,6 @@
 @class CPTextContainer
 @class CPTextView
 
-function _isNewlineCharacter(chr)
-{
-    return (chr === '\n' || chr === '\r');
-}
-
 /*
     Returns aRange to the sender of a method through a range that the sender has passed, such as an effective range. The
     sender can pass nil if it does not need it.

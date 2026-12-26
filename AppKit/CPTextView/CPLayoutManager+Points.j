@@ -109,7 +109,7 @@
         fraction = [fragment fractionOfGlyphAtIndex:index beforeX:aPoint.x];
 
     // A point beside a line is before the line end, never on the next line.
-    if (_isNewlineCharacter([[_textStorage string] characterAtIndex:index]))
+    if ([_textStorage _isLineEndAtIndex:index])
         fraction = 0.0;
 
     // Behind an emoji, the nearest glyph is the last of its places in the text.

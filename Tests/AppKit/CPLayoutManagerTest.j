@@ -1124,6 +1124,14 @@ var CPLayoutManagerTestSteps = [];
     [self assertGlyph:0 fraction:0.0 atPoint:CGPointMake(right, 5.0) inTextContainer:firstContainer];
 }
 
+- (void)testAPointBesideALineIsBeforeItsCarriageReturn
+{
+    [self layOutAttributedString:[self attributedStringWithString:@"abc\rdef\r" lineSpacing:0.0]];
+
+    [self assertGlyph:3 fraction:0.0 atPoint:CGPointMake(200.0, 5.0) inTextContainer:firstContainer];
+    [self assertGlyph:7 fraction:0.0 atPoint:CGPointMake(200.0, 17.0) inTextContainer:firstContainer];
+}
+
 - (void)testAPointBesideALineWithATabOrAnAttachment
 {
     [self layOutAttributedString:[self attributedStringWithString:@"one\ttwo" lineSpacing:0.0]];
