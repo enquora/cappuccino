@@ -643,6 +643,81 @@
     [self assert:CPRangeException equals:nameOfExceptionIn(function() { [string rangeOfComposedCharacterSequencesForRange:CPMakeRange(1, 2)]; })];
 }
 
+- (void)testParagraphRangeForRange
+{
+    // The paragraphs begin at 0, 4, 14 and 15. The third is empty, and the fourth has no line end.
+    var string = @"one\ntwo three\n\nx",
+        paragraphsFor = function(aLocation, aLength)
+        {
+            return CPStringFromRange([string paragraphRangeForRange:CPMakeRange(aLocation, aLength)]);
+        };
+
+    [self assert:@"{0, 4}" equals:paragraphsFor(0, 0) message:@"at the start"];
+    [self assert:@"{0, 4}" equals:paragraphsFor(3, 0) message:@"before a line end"];
+    [self assert:@"{4, 10}" equals:paragraphsFor(4, 0) message:@"after a line end"];
+    [self assert:@"{14, 1}" equals:paragraphsFor(14, 0) message:@"in an empty paragraph"];
+    [self assert:@"{15, 1}" equals:paragraphsFor(15, 0) message:@"before a single letter"];
+    [self assert:@"{15, 1}" equals:paragraphsFor(16, 0) message:@"at the end"];
+
+    [self assert:@"{4, 10}" equals:paragraphsFor(5, 2) message:@"a part of one paragraph"];
+    [self assert:@"{0, 14}" equals:paragraphsFor(2, 5) message:@"parts of two paragraphs"];
+    [self assert:@"{0, 4}" equals:paragraphsFor(0, 4) message:@"up to the end of a line end"];
+    [self assert:@"{0, 14}" equals:paragraphsFor(0, 5) message:@"up to the first letter of the next paragraph"];
+    [self assert:@"{0, 16}" equals:paragraphsFor(0, 16) message:@"the whole string"];
+
+    [self assert:@"{4, 0}" equals:CPStringFromRange([@"one\n" paragraphRangeForRange:CPMakeRange(4, 0)]) message:@"behind the last line end"];
+    [self assert:@"{0, 0}" equals:CPStringFromRange([@"" paragraphRangeForRange:CPMakeRange(0, 0)]) message:@"an empty string"];
+}
+
+/*
+    A carriage return and a line feed in this order are one line end. The other way round they are two.
+*/
+- (void)testTheCharactersThatEndAParagraph
+{
+    var lineEnds = [@"\n", @"\r", @"\r\n", @"\u2029"];
+
+    for (var i = 0; i < lineEnds.length; i++)
+    {
+        var string = @"ab" + lineEnds[i] + @"cd",
+            nextStart = 2 + lineEnds[i].length;
+
+        for (var location = 0; location <= string.length; location++)
+        {
+            var expected = location < nextStart ? CPMakeRange(0, nextStart) : CPMakeRange(nextStart, 2);
+
+            [self assert:CPStringFromRange(expected)
+                  equals:CPStringFromRange([string paragraphRangeForRange:CPMakeRange(location, 0)])
+                 message:@"line end " + i + ", location " + location];
+        }
+    }
+
+    [self assert:@"{2, 1}" equals:CPStringFromRange([@"a\n\rb" paragraphRangeForRange:CPMakeRange(2, 0)])];
+
+    // A tab, a form feed, a next line character and a line separator end no paragraph.
+    [self assert:@"{0, 9}" equals:CPStringFromRange([@"a\tb\u000Cc\u0085d\u2028e" paragraphRangeForRange:CPMakeRange(4, 0)])];
+}
+
+- (void)testParagraphsOutsideTheStringRaise
+{
+    var ranges = [CPMakeRange(-1, 0), CPMakeRange(4, 0), CPMakeRange(2, 2)];
+
+    for (var i = 0; i < ranges.length; i++)
+    {
+        var name = nil;
+
+        try
+        {
+            [@"abc" paragraphRangeForRange:ranges[i]];
+        }
+        catch (anException)
+        {
+            name = [anException name];
+        }
+
+        [self assert:CPRangeException equals:name message:CPStringFromRange(ranges[i])];
+    }
+}
+
 /*
     A browser without Intl.Segmenter still keeps the two halves of an emoji together.
 */

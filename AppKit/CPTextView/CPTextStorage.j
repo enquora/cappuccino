@@ -635,6 +635,33 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
 
 @end
 
+/*
+    The paragraphs of a text with attributes. The string says where they begin and end, see -paragraphRangeForRange: in
+    CPString.j. That method raises an exception if a range reaches outside the text. These limit the range to the text.
+*/
+@implementation CPAttributedString (CPParagraphs)
+
+/* @ignore
+    Returns the range of the paragraphs that contain the characters of a range, with the line end of the last one.
+*/
+- (CPRange)_paragraphRangeForRange:(CPRange)aRange
+{
+    var string = [self string],
+        start = MIN(MAX(aRange.location, 0), string.length),
+        end = MIN(MAX(CPMaxRange(aRange), start), string.length);
+
+    return [string paragraphRangeForRange:CPMakeRange(start, end - start)];
+}
+
+/* @ignore
+    Returns the range of the paragraph at an index, with its line end.
+*/
+- (CPRange)_paragraphRangeForIndex:(unsigned)anIndex
+{
+    return [self _paragraphRangeForRange:CPMakeRange(anIndex, 0)];
+}
+
+@end
 
 /*
     Raises an exception if aRange reaches outside aText.

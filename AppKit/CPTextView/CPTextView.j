@@ -3412,7 +3412,7 @@ Sets the selection to a range of characters in response to user action.
 */
 - (void)_setAlignment:(CPTextAlignment)anAlignment
 {
-    var paragraphsRange = [self _textListParagraphsRangeForRange:_selectionRange];
+    var paragraphsRange = [_textStorage _paragraphRangeForRange:_selectionRange];
 
     if (![self _didBeginEditing] || ![self shouldChangeTextInRange:CPMakeRangeCopy(paragraphsRange) replacementString:nil])
         return;
@@ -3704,51 +3704,49 @@ Sets the selection to a range of characters in response to user action.
     if (CPMaxRange(proposedRange) > textStorageLength)
         proposedRange.length = textStorageLength - proposedRange.location;
 
-    var string = [_textStorage string],
-        lregex,
-        rregex,
-        lloc = proposedRange.location,
-        rloc = CPMaxRange(proposedRange);
-
     switch (granularity)
     {
         case CPSelectByWord:
-            lregex = _isWhitespaceCharacter([string characterAtIndex:lloc])? [[self class] _whitespaceRegex] : [[self class] _wordBoundaryRegex];
-            rregex = _isWhitespaceCharacter([string characterAtIndex:CPMaxRange(proposedRange)])? [[self class] _whitespaceRegex] : [[self class] _wordBoundaryRegex];
-            break;
+            return [self _rangeOfWordsInRange:proposedRange];
+
         case CPSelectByParagraph:
-            lregex = rregex = [[self class] _paragraphBoundaryRegex];
+            /*
+                The paragraphs at both ends and all between them. If the range ends at the start of a paragraph, that
+                paragraph belongs to it.
 
-            // triple click right in last line of a paragraph-> select this paragraph completely
-            if (lloc > 0 && _isNewlineCharacter([string characterAtIndex:lloc]) &&
-                !_isNewlineCharacter([string characterAtIndex:lloc - 1]))
-                lloc--;
+                2026-12-26: Problem: a triple-click behind a last paragraph of one letter selected nothing. In a
+                text with Windows line ends, the line feed was left out. Cause: the paragraph was found with a
+                regular expression on three characters at a time.
+            */
+            return CPUnionRange([_textStorage _paragraphRangeForIndex:proposedRange.location],
+                                [_textStorage _paragraphRangeForIndex:CPMaxRange(proposedRange)]);
 
-            if (rloc > 0 && _isNewlineCharacter([string characterAtIndex:rloc]))
-                rloc--;
-
-            break;
         default:
             return [self _rangeOfWholeCharactersInRange:proposedRange];
     }
+}
 
-    var granularRange = [self _characterRangeForIndex:lloc
-                                    asDefinedByLRegex:lregex
-                                            andRRegex:rregex];
+/* @ignore
+    Returns the range of the words at both ends of a range and of all text between them. Spaces that follow each other
+    count as a word, and so does each line end.
+*/
+- (CPRange)_rangeOfWordsInRange:(CPRange)aRange
+{
+    var string = [_textStorage string],
+        start = aRange.location,
+        end = CPMaxRange(aRange);
 
-    if (proposedRange.length == 0 && _isNewlineCharacter([string characterAtIndex:proposedRange.location]))
-        return _MakeRangeFromAbs(_isNewlineCharacter([string characterAtIndex:lloc])? proposedRange.location : granularRange.location, proposedRange.location + 1);
+    if (!aRange.length && _isNewlineCharacter([string characterAtIndex:start]))
+        return CPMakeRange(start, 1);
 
-    if (proposedRange.length)
-        granularRange = CPUnionRange(granularRange, [self _characterRangeForIndex:rloc
-                                                                asDefinedByLRegex:lregex
-                                                                        andRRegex:rregex]);
+    var leftRegex = _isWhitespaceCharacter([string characterAtIndex:start]) ? [[self class] _whitespaceRegex] : [[self class] _wordBoundaryRegex],
+        rightRegex = _isWhitespaceCharacter([string characterAtIndex:end]) ? [[self class] _whitespaceRegex] : [[self class] _wordBoundaryRegex],
+        range = [self _characterRangeForIndex:start asDefinedByLRegex:leftRegex andRRegex:rightRegex];
 
-    // include the newline character in case of triple click selecting as is done by apple
-    if (granularity == CPSelectByParagraph && _isNewlineCharacter([string characterAtIndex:CPMaxRange(granularRange)]))
-        granularRange.length++;
+    if (aRange.length)
+        range = CPUnionRange(range, [self _characterRangeForIndex:end asDefinedByLRegex:leftRegex andRRegex:rightRegex]);
 
-    return granularRange;
+    return range;
 }
 
 - (BOOL)shouldDrawInsertionPoint
@@ -4478,10 +4476,7 @@ var _CPTextViewRulerImageNameForTab = function(aTab)
     if (![_textStorage length])
         return CPMakeRangeCopy(_selectionRange);
 
-    if (_selectionRange.length > 0)
-        return [self _textListParagraphsRangeForRange:_selectionRange];
-
-    return [self selectionRangeForProposedRange:CPMakeRange(_selectionRange.location, 0) granularity:CPSelectByParagraph];
+    return [_textStorage _paragraphRangeForRange:_selectionRange];
 }
 
 /* @ignore
@@ -4671,7 +4666,7 @@ var CPTextViewTextListStyles = {
 */
 - (CPTextList)_textListWithMarkerFormat:(CPString)aFormat options:(unsigned)anOptions
 {
-    var paragraphsRange = [self _textListParagraphsRangeForRange:_selectionRange],
+    var paragraphsRange = [_textStorage _paragraphRangeForRange:_selectionRange],
         level = MAX(1, [[_textStorage _textListsOfParagraphAtIndex:paragraphsRange.location] count]),
         neighbours = [];
 
@@ -4720,7 +4715,7 @@ var CPTextViewTextListStyles = {
     if (![self isRichText])
         return;
 
-    var paragraphsRange = [self _textListParagraphsRangeForRange:_selectionRange],
+    var paragraphsRange = [_textStorage _paragraphRangeForRange:_selectionRange],
         listsForParagraphs = [],
         location = paragraphsRange.location;
 
@@ -4880,7 +4875,7 @@ var CPTextViewTextListStyles = {
 */
 - (BOOL)_selectionTouchesTextList
 {
-    var paragraphsRange = [self _textListParagraphsRangeForRange:_selectionRange],
+    var paragraphsRange = [_textStorage _paragraphRangeForRange:_selectionRange],
         location = paragraphsRange.location;
 
     do
@@ -4906,7 +4901,7 @@ var CPTextViewTextListStyles = {
 */
 - (void)_pasteRulerParagraphStyleWithTextLists:(CPParagraphStyle)aParagraphStyle
 {
-    var paragraphsRange = [self _textListParagraphsRangeForRange:_selectionRange],
+    var paragraphsRange = [_textStorage _paragraphRangeForRange:_selectionRange],
         pastedLists = [aParagraphStyle textLists],
         neighbourLists = [],
         lists = [];
@@ -5301,19 +5296,6 @@ var CPTextViewTextListStyles = {
     }
 
     return CPMakeRange(CPNotFound, 0);
-}
-
-/* @ignore
-    Returns the range of whole paragraphs that aRange touches. A selection that ends at the
-    start of a paragraph does not include that paragraph.
-*/
-- (CPRange)_textListParagraphsRangeForRange:(CPRange)aRange
-{
-    var first = [_textStorage _paragraphRangeForIndex:aRange.location],
-        lastIndex = aRange.length ? CPMaxRange(aRange) - 1 : aRange.location,
-        last = [_textStorage _paragraphRangeForIndex:MAX(first.location, lastIndex)];
-
-    return CPMakeRange(first.location, CPMaxRange(last) - first.location);
 }
 
 /* @ignore

@@ -93,6 +93,24 @@ var CPStringUIDs = new CFMutableDictionary(),
             CPStringSharedSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
         return CPStringSharedSegmenter;
+    },
+
+    /*
+        Returns whether a paragraph ends right before an index of a string. A line feed, a carriage return and
+        U+2029 end a paragraph.
+
+        2026-12-24: Problem: in a text with a carriage return and a line feed at the end of each line, the line
+        feed was a paragraph of its own. Cause: each of the two characters was taken for a line end. Together
+        they are one.
+    */
+    CPStringParagraphEndsBeforeIndex = function(aString, anIndex)
+    {
+        var code = aString.charCodeAt(anIndex - 1);
+
+        if (code === 13)
+            return aString.charCodeAt(anIndex) !== 10;
+
+        return code === 10 || code === 0x2029;
     };
 
 /*!
@@ -503,6 +521,40 @@ var CPStringUIDs = new CFMutableDictionary(),
         lastRange = aRange.length > 1 ? [self rangeOfComposedCharacterSequenceAtIndex:end - 1] : firstRange;
 
     return CPUnionRange(firstRange, lastRange);
+}
+
+// Finding paragraphs
+
+/*!
+    Returns the range of the paragraphs that contain the characters of a range, with the line end of the last one.
+    A paragraph ends with a line feed, a carriage return, the two together ("\r\n"), or the paragraph separator
+    U+2029.
+
+    An empty range stands for the paragraph at its location. Behind the last line end of the receiver, that is an
+    empty paragraph. A range that ends with a line end does not contain the next paragraph.
+    @param aRange a range in the receiver. Raises a \c CPRangeException if it goes past the end.
+    @return the range, which begins at the start of a paragraph
+*/
+- (CPRange)paragraphRangeForRange:(CPRange)aRange
+{
+    var length = self.length,
+        start = aRange.location,
+        end = CPMaxRange(aRange);
+
+    if (start < 0 || end > length)
+        [CPException raise:CPRangeException reason:"aRange out of bounds"];
+
+    while (start > 0 && !CPStringParagraphEndsBeforeIndex(self, start))
+        start--;
+
+    // The paragraph at a location holds the character there, unless it is the end of the receiver.
+    if (!aRange.length)
+        end = MIN(end + 1, length);
+
+    while (end < length && !CPStringParagraphEndsBeforeIndex(self, end))
+        end++;
+
+    return CPMakeRange(start, end - start);
 }
 
 //Replacing Substrings

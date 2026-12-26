@@ -1110,6 +1110,87 @@
     [self assert:[@"{14, 4}", @"{14, 4}"] equals:[self selectionsFrom:CPMakeRange(18, 0) afterCommands:[paragraphStart, paragraphStart]]];
 }
 
+// MARK: - Selecting and moving by paragraph
+
+- (void)assertParagraphsOfRange:(CPRange)aRange equal:(CPString)expectedRange
+{
+    var range = [textView selectionRangeForProposedRange:aRange granularity:CPSelectByParagraph];
+
+    [self assert:expectedRange equals:CPStringFromRange(range) message:@"for " + CPStringFromRange(aRange)];
+}
+
+/*
+    The paragraphs begin at the characters 0, 4, 14 and 15. The third is empty, and the fourth has one letter. Behind
+    the last line break, at 17, there is an empty paragraph without characters.
+*/
+- (void)testAParagraphIsSelectedWithItsLineBreak
+{
+    [textView setString:@"one\ntwo three\n\nx\n"];
+
+    [self assertParagraphsOfRange:CPMakeRange(0, 0) equal:@"{0, 4}"];
+    [self assertParagraphsOfRange:CPMakeRange(3, 0) equal:@"{0, 4}"];
+    [self assertParagraphsOfRange:CPMakeRange(4, 0) equal:@"{4, 10}"];
+    [self assertParagraphsOfRange:CPMakeRange(8, 0) equal:@"{4, 10}"];
+    [self assertParagraphsOfRange:CPMakeRange(13, 0) equal:@"{4, 10}"];
+    [self assertParagraphsOfRange:CPMakeRange(14, 0) equal:@"{14, 1}"];
+    [self assertParagraphsOfRange:CPMakeRange(15, 0) equal:@"{15, 2}"];
+    [self assertParagraphsOfRange:CPMakeRange(16, 0) equal:@"{15, 2}"];
+    [self assertParagraphsOfRange:CPMakeRange(17, 0) equal:@"{17, 0}"];
+
+    [self assertParagraphsOfRange:CPMakeRange(2, 5) equal:@"{0, 14}"];
+    [self assertParagraphsOfRange:CPMakeRange(4, 9) equal:@"{4, 10}"];
+}
+
+- (void)testALastParagraphOfOneLetterIsSelectedFromBehindIt
+{
+    [textView setString:@"one\nx"];
+
+    [self assertParagraphsOfRange:CPMakeRange(4, 0) equal:@"{4, 1}"];
+    [self assertParagraphsOfRange:CPMakeRange(5, 0) equal:@"{4, 1}"];
+}
+
+/*
+    The first paragraph ends with a carriage return and a line feed, which are one line end, and the second with the
+    paragraph separator.
+*/
+- (void)testAParagraphIsSelectedWithALineEndOfAnotherKind
+{
+    [textView setString:@"one\r\ntwo\u2029six"];
+
+    [self assertParagraphsOfRange:CPMakeRange(1, 0) equal:@"{0, 5}"];
+    [self assertParagraphsOfRange:CPMakeRange(3, 0) equal:@"{0, 5}"];
+    [self assertParagraphsOfRange:CPMakeRange(4, 0) equal:@"{0, 5}"];
+    [self assertParagraphsOfRange:CPMakeRange(6, 0) equal:@"{5, 4}"];
+    [self assertParagraphsOfRange:CPMakeRange(10, 0) equal:@"{9, 3}"];
+}
+
+/*
+    Moving the pointer after the third press extends the selection by whole paragraphs.
+*/
+- (void)testATripleClickSelectsAParagraph
+{
+    [self showFourLinesInWidth:300.0];
+
+    [self assert:@"{14, 14}" equals:[self selectionAfterPressingAt:[20] modifierFlags:0 clickCount:3]];
+    [self assert:@"{28, 1}" equals:[self selectionAfterPressingAt:[28] modifierFlags:0 clickCount:3] message:@"on the empty line"];
+    [self assert:@"{0, 28}" equals:[self selectionAfterPressingAt:[20, 5] modifierFlags:0 clickCount:3] message:@"moved to the paragraph above"];
+}
+
+- (void)testTheInsertionPointMovesByParagraph
+{
+    var forward = @selector(moveParagraphForward:),
+        backward = @selector(moveParagraphBackward:),
+        toStart = @selector(moveToBeginningOfParagraph:),
+        toEnd = @selector(moveToEndOfParagraph:);
+
+    [self assert:[@"{14, 0}", @"{28, 0}"] equals:[self selectionsFrom:CPMakeRange(4, 0) afterCommands:[forward, forward]]];
+    [self assert:[@"{14, 0}", @"{0, 0}"] equals:[self selectionsFrom:CPMakeRange(18, 0) afterCommands:[backward, backward]]];
+    [self assert:[@"{14, 0}", @"{14, 0}"] equals:[self selectionsFrom:CPMakeRange(18, 0) afterCommands:[toStart, toStart]]];
+    [self assert:[@"{0, 0}", @"{0, 0}"] equals:[self selectionsFrom:CPMakeRange(4, 0) afterCommands:[toStart, toStart]] message:@"at the start of the text"];
+    [self assert:[@"{13, 0}", @"{13, 0}"] equals:[self selectionsFrom:CPMakeRange(4, 0) afterCommands:[toEnd, toEnd]] message:@"before the line break"];
+    [self assert:[@"{34, 0}"] equals:[self selectionsFrom:CPMakeRange(30, 0) afterCommands:[toEnd]] message:@"at the end of the text"];
+}
+
 // MARK: - Extending the selection from the keyboard
 
 /*
