@@ -54,6 +54,14 @@ var DocumentWindowMinimumWidth  = 360.0,
 */
 var DocumentWindowEditingItemIdentifier = @"EditingItem";
 
+/*
+    The parts of a CPUnderlineStyle that hold the line, such as
+    CPUnderlineStyleDouble, and the pattern, such as
+    CPUnderlineStylePatternDash.
+*/
+var DocumentWindowLineMask    = 0x000F,
+    DocumentWindowPatternMask = 0x0F00;
+
 
 /*
     Orders two zoom levels, smallest first, for sorting.
@@ -337,7 +345,9 @@ function compareZoomLevels(aLevel, anotherLevel)
     text. Edit > Insert > Underlines and Strikethrough sends this action.
 
     Format > Font > Underline knows only the single line. An application can
-    use every style, because the style is an attribute of the text.
+    use every style, because the style is an attribute of the text. Underline
+    Style and Strikethrough Style in the same menu set it for selected text,
+    see changeUnderlineStyle: below.
 
     As in insertListExample:, the text takes the font and the colour that
     typing at the selection would use.
@@ -490,6 +500,157 @@ function compareZoomLevels(aLevel, anotherLevel)
         end = string.indexOf("\n", MAX(selectedRange.location, CPMaxRange(selectedRange) - 1));
 
     return CPMakeRange(start, (end === -1 ? string.length : end + 1) - start);
+}
+
+/*!
+    Draws a line through the selected text, or removes the line if the first
+    selected character has one. Format > Font > Strikethrough sends this
+    action.
+
+    The text view itself carries out Underline, the command above this one in
+    the menu. This is how an application adds such a command for another
+    attribute of the characters, see setCharacterAttribute:value: below.
+*/
+- (@action)toggleStrikethrough:(id)aSender
+{
+    var hasLine = !![self characterAttribute:CPStrikethroughStyleAttributeName];
+
+    [self setCharacterAttribute:CPStrikethroughStyleAttributeName value:hasLine ? nil : CPUnderlineStyleSingle];
+}
+
+/*!
+    Gives the selected text a shadow, or removes the shadow if the first
+    selected character has one. Format > Font > Shadow sends this action.
+
+    The shadow has a system colour, so it can be seen in the light and in the
+    dark appearance.
+*/
+- (@action)toggleShadow:(id)aSender
+{
+    var hasShadow = !![self characterAttribute:CPShadowAttributeName],
+        shadow = [CPShadow shadowWithOffset:CGSizeMake(2.0, 2.0) blurRadius:2.0 color:[CPColor secondaryLabelColor]];
+
+    [self setCharacterAttribute:CPShadowAttributeName value:hasShadow ? nil : shadow];
+}
+
+/*!
+    Changes the line below the selected text. The items of Format > Font >
+    Underline Style send this action. The tag of the item is the line, the
+    pattern or CPUnderlineStyleByWord, for example 512 for
+    CPUnderlineStylePatternDash.
+*/
+- (@action)changeUnderlineStyle:(id)aSender
+{
+    var style = [self characterAttribute:CPUnderlineStyleAttributeName] || CPUnderlineStyleNone;
+
+    [self setCharacterAttribute:CPUnderlineStyleAttributeName value:[self lineStyle:style withPart:[aSender tag]]];
+}
+
+/*!
+    Changes the line through the selected text, as changeUnderlineStyle: does
+    for the line below it. The items of Format > Font > Strikethrough Style
+    send this action, with the same tags.
+*/
+- (@action)changeStrikethroughStyle:(id)aSender
+{
+    var style = [self characterAttribute:CPStrikethroughStyleAttributeName] || CPUnderlineStyleNone;
+
+    [self setCharacterAttribute:CPStrikethroughStyleAttributeName value:[self lineStyle:style withPart:[aSender tag]]];
+}
+
+/*!
+    Returns aStyle with another line or pattern, or with
+    CPUnderlineStyleByWord added or removed.
+
+    A style is one number that combines the three parts, so a new line keeps
+    the pattern, and the other way round. A pattern without a line draws
+    nothing, so a style without a line gets a single one.
+*/
+- (CPUnderlineStyle)lineStyle:(CPUnderlineStyle)aStyle withPart:(int)aPart
+{
+    var style;
+
+    if (aPart === CPUnderlineStyleByWord)
+        style = aStyle ^ CPUnderlineStyleByWord;
+    else if (aPart & DocumentWindowLineMask)
+        style = (aStyle & ~DocumentWindowLineMask) | aPart;
+    else
+        style = (aStyle & ~DocumentWindowPatternMask) | aPart;
+
+    return (style & DocumentWindowLineMask) ? style : (style | CPUnderlineStyleSingle);
+}
+
+/*!
+    Returns whether aStyle has the line, the pattern or
+    CPUnderlineStyleByWord that aPart stands for. A style without a line has
+    none of them.
+*/
+- (BOOL)lineStyle:(CPUnderlineStyle)aStyle hasPart:(int)aPart
+{
+    if (!(aStyle & DocumentWindowLineMask))
+        return NO;
+
+    if (aPart === CPUnderlineStyleByWord)
+        return !!(aStyle & CPUnderlineStyleByWord);
+
+    if (aPart & DocumentWindowLineMask)
+        return (aStyle & DocumentWindowLineMask) === aPart;
+
+    return (aStyle & DocumentWindowPatternMask) === aPart;
+}
+
+/*!
+    Returns an attribute of the first selected character, or of the text that
+    is typed next if nothing is selected. The commands above and their check
+    marks both go by this value. It is nil if the text does not have the
+    attribute.
+*/
+- (id)characterAttribute:(CPString)aName
+{
+    var range = [textView selectedRange];
+
+    if (range.length)
+        return [[textView textStorage] attribute:aName atIndex:range.location effectiveRange:nil];
+
+    return [[textView typingAttributes] objectForKey:aName];
+}
+
+/*!
+    Gives the selected characters an attribute, or removes it if aValue is
+    nil.
+
+    shouldChangeTextInRange:replacementString: asks whether the text may be
+    changed, and didChangeText reports the change. The typing attributes take
+    the value as well: they belong to the text that is typed next, at the
+    insertion point or in place of the selected text. The change is not
+    registered for Undo.
+*/
+- (void)setCharacterAttribute:(CPString)aName value:(id)aValue
+{
+    var range = [textView selectedRange];
+
+    if (![textView shouldChangeTextInRange:range replacementString:nil])
+        return;
+
+    var textStorage = [textView textStorage],
+        typingAttributes = [[textView typingAttributes] copy];
+
+    if (aValue)
+        [typingAttributes setObject:aValue forKey:aName];
+    else
+        [typingAttributes removeObjectForKey:aName];
+
+    if (range.length)
+    {
+        if (aValue)
+            [textStorage addAttribute:aName value:aValue range:range];
+        else
+            [textStorage removeAttribute:aName range:range];
+
+        [textView didChangeText];
+    }
+
+    [textView setTypingAttributes:typingAttributes];
 }
 
 /*!
@@ -1025,7 +1186,9 @@ function compareZoomLevels(aLevel, anotherLevel)
     way. Mark Selection is enabled while text is selected and marks are shown,
     also in a read-only document, and is checked if that text is marked. In
     Format > Line Break, the mode of the paragraph at the selection is checked.
-    The Line Break commands, and those that insert sample content, are
+    In Format > Font, Strikethrough, Shadow and the line styles are checked if
+    the first selected character has them, or the text that is typed next. The
+    Line Break and Font commands, and those that insert sample content, are
     disabled while the document is read-only. The text view itself validates
     Edit > Insert > Image…. For the zoom commands, this method checks the
     current zoom level and disables commands that would not change the
@@ -1066,6 +1229,34 @@ function compareZoomLevels(aLevel, anotherLevel)
         var style = [[textView typingAttributes] objectForKey:CPParagraphStyleAttributeName] || [CPParagraphStyle defaultParagraphStyle];
 
         [aMenuItem setState:[style lineBreakMode] === [aMenuItem tag] ? CPOnState : CPOffState];
+
+        return [textView isEditable];
+    }
+
+    if (action === @selector(toggleStrikethrough:))
+    {
+        [aMenuItem setState:[self characterAttribute:CPStrikethroughStyleAttributeName] ? CPOnState : CPOffState];
+
+        return [textView isEditable];
+    }
+
+    if (action === @selector(toggleShadow:))
+    {
+        [aMenuItem setState:[self characterAttribute:CPShadowAttributeName] ? CPOnState : CPOffState];
+
+        return [textView isEditable];
+    }
+
+    if (action === @selector(changeUnderlineStyle:))
+    {
+        [aMenuItem setState:[self lineStyle:[self characterAttribute:CPUnderlineStyleAttributeName] hasPart:[aMenuItem tag]] ? CPOnState : CPOffState];
+
+        return [textView isEditable];
+    }
+
+    if (action === @selector(changeStrikethroughStyle:))
+    {
+        [aMenuItem setState:[self lineStyle:[self characterAttribute:CPStrikethroughStyleAttributeName] hasPart:[aMenuItem tag]] ? CPOnState : CPOffState];
 
         return [textView isEditable];
     }

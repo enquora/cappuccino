@@ -317,6 +317,145 @@
                                                 <action selector="underline:" target="-1" id="AD5-dI-7ws"/>
                                             </connections>
                                         </menuItem>
+                                        <menuItem title="Strikethrough" id="cS1-tR-i1m">
+                                            <modifierMask key="keyEquivalentModifierMask"/>
+                                            <connections>
+                                                <action selector="toggleStrikethrough:" target="-1" id="cS1-tR-a1c"/>
+                                            </connections>
+                                        </menuItem>
+                                        <menuItem title="Shadow" id="cS2-hA-i2m">
+                                            <modifierMask key="keyEquivalentModifierMask"/>
+                                            <connections>
+                                                <action selector="toggleShadow:" target="-1" id="cS2-hA-a2c"/>
+                                            </connections>
+                                        </menuItem>
+                                        <menuItem isSeparatorItem="YES" id="cS3-sP-i3m"/>
+                                        <menuItem title="Underline Style" id="uL0-mD-i0m">
+                                            <modifierMask key="keyEquivalentModifierMask"/>
+                                            <menu key="submenu" title="Underline Style" id="uL0-mD-s0b">
+                                                <items>
+                                                    <menuItem title="Single" tag="1" id="uL1-sI-i1m">
+                                                        <modifierMask key="keyEquivalentModifierMask"/>
+                                                        <connections>
+                                                            <action selector="changeUnderlineStyle:" target="-1" id="uL1-sI-a1c"/>
+                                                        </connections>
+                                                    </menuItem>
+                                                    <menuItem title="Thick" tag="2" id="uL2-tH-i2m">
+                                                        <modifierMask key="keyEquivalentModifierMask"/>
+                                                        <connections>
+                                                            <action selector="changeUnderlineStyle:" target="-1" id="uL2-tH-a2c"/>
+                                                        </connections>
+                                                    </menuItem>
+                                                    <menuItem title="Double" tag="9" id="uL3-dO-i3m">
+                                                        <modifierMask key="keyEquivalentModifierMask"/>
+                                                        <connections>
+                                                            <action selector="changeUnderlineStyle:" target="-1" id="uL3-dO-a3c"/>
+                                                        </connections>
+                                                    </menuItem>
+                                                    <menuItem isSeparatorItem="YES" id="uL4-sP-i4m"/>
+                                                    <menuItem title="Solid" id="uL5-sO-i5m">
+                                                        <modifierMask key="keyEquivalentModifierMask"/>
+                                                        <connections>
+                                                            <action selector="changeUnderlineStyle:" target="-1" id="uL5-sO-a5c"/>
+                                                        </connections>
+                                                    </menuItem>
+                                                    <menuItem title="Dots" tag="256" id="uL6-dT-i6m">
+                                                        <modifierMask key="keyEquivalentModifierMask"/>
+                                                        <connections>
+                                                            <action selector="changeUnderlineStyle:" target="-1" id="uL6-dT-a6c"/>
+                                                        </connections>
+                                                    </menuItem>
+                                                    <menuItem title="Dashes" tag="512" id="uL7-dA-i7m">
+                                                        <modifierMask key="keyEquivalentModifierMask"/>
+                                                        <connections>
+                                                            <action selector="changeUnderlineStyle:" target="-1" id="uL7-dA-a7c"/>
+                                                        </connections>
+                                                    </menuItem>
+                                                    <menuItem title="Dashes and Dots" tag="768" id="uL8-dD-i8m">
+                                                        <modifierMask key="keyEquivalentModifierMask"/>
+                                                        <connections>
+                                                            <action selector="changeUnderlineStyle:" target="-1" id="uL8-dD-a8c"/>
+                                                        </connections>
+                                                    </menuItem>
+                                                    <menuItem title="Dashes and Two Dots" tag="1024" id="uL9-dE-i9m">
+                                                        <modifierMask key="keyEquivalentModifierMask"/>
+                                                        <connections>
+                                                            <action selector="changeUnderlineStyle:" target="-1" id="uL9-dE-a9c"/>
+                                                        </connections>
+                                                    </menuItem>
+                                                    <menuItem isSeparatorItem="YES" id="uLa-sP-iam"/>
+                                                    <menuItem title="By Word" tag="32768" id="uLb-wO-ibm">
+                                                        <modifierMask key="keyEquivalentModifierMask"/>
+                                                        <connections>
+                                                            <action selector="changeUnderlineStyle:" target="-1" id="uLb-wO-abc"/>
+                                                        </connections>
+                                                    </menuItem>
+                                                </items>
+                                            </menu>
+                                        </menuItem>
+                                        <menuItem title="Strikethrough Style" id="kL0-mD-i0m">
+                                            <modifierMask key="keyEquivalentModifierMask"/>
+                                            <menu key="submenu" title="Strikethrough Style" id="kL0-mD-s0b">
+                                                <items>
+                                                    <menuItem title="Single" tag="1" id="kL1-sI-i1m">
+                                                        <modifierMask key="keyEquivalentModifierMask"/>
+                                                        <connections>
+                                                            <action selector="changeStrikethroughStyle:" target="-1" id="kL1-sI-a1c"/>
+                                                        </connections>
+                                                    </menuItem>
+                                                    <menuItem title="Thick" tag="2" id="kL2-tH-i2m">
+                                                        <modifierMask key="keyEquivalentModifierMask"/>
+                                                        <connections>
+                                                            <action selector="changeStrikethroughStyle:" target="-1" id="kL2-tH-a2c"/>
+                                                        </connections>
+                                                    </menuItem>
+                                                    <menuItem title="Double" tag="9" id="kL3-dO-i3m">
+                                                        <modifierMask key="keyEquivalentModifierMask"/>
+                                                        <connections>
+                                                            <action selector="changeStrikethroughStyle:" target="-1" id="kL3-dO-a3c"/>
+                                                        </connections>
+                                                    </menuItem>
+                                                    <menuItem isSeparatorItem="YES" id="kL4-sP-i4m"/>
+                                                    <menuItem title="Solid" id="kL5-sO-i5m">
+                                                        <modifierMask key="keyEquivalentModifierMask"/>
+                                                        <connections>
+                                                            <action selector="changeStrikethroughStyle:" target="-1" id="kL5-sO-a5c"/>
+                                                        </connections>
+                                                    </menuItem>
+                                                    <menuItem title="Dots" tag="256" id="kL6-dT-i6m">
+                                                        <modifierMask key="keyEquivalentModifierMask"/>
+                                                        <connections>
+                                                            <action selector="changeStrikethroughStyle:" target="-1" id="kL6-dT-a6c"/>
+                                                        </connections>
+                                                    </menuItem>
+                                                    <menuItem title="Dashes" tag="512" id="kL7-dA-i7m">
+                                                        <modifierMask key="keyEquivalentModifierMask"/>
+                                                        <connections>
+                                                            <action selector="changeStrikethroughStyle:" target="-1" id="kL7-dA-a7c"/>
+                                                        </connections>
+                                                    </menuItem>
+                                                    <menuItem title="Dashes and Dots" tag="768" id="kL8-dD-i8m">
+                                                        <modifierMask key="keyEquivalentModifierMask"/>
+                                                        <connections>
+                                                            <action selector="changeStrikethroughStyle:" target="-1" id="kL8-dD-a8c"/>
+                                                        </connections>
+                                                    </menuItem>
+                                                    <menuItem title="Dashes and Two Dots" tag="1024" id="kL9-dE-i9m">
+                                                        <modifierMask key="keyEquivalentModifierMask"/>
+                                                        <connections>
+                                                            <action selector="changeStrikethroughStyle:" target="-1" id="kL9-dE-a9c"/>
+                                                        </connections>
+                                                    </menuItem>
+                                                    <menuItem isSeparatorItem="YES" id="kLa-sP-iam"/>
+                                                    <menuItem title="By Word" tag="32768" id="kLb-wO-ibm">
+                                                        <modifierMask key="keyEquivalentModifierMask"/>
+                                                        <connections>
+                                                            <action selector="changeStrikethroughStyle:" target="-1" id="kLb-wO-abc"/>
+                                                        </connections>
+                                                    </menuItem>
+                                                </items>
+                                            </menu>
+                                        </menuItem>
                                         <menuItem isSeparatorItem="YES" id="Ete-nq-SuD"/>
                                         <menuItem title="Bigger" tag="3" keyEquivalent="+" id="Bbl-S3-hQJ">
                                             <connections>
