@@ -1546,6 +1546,215 @@
     }
 }
 
+/*
+    "well" begins at 5, the hyphen is at 9, the number begins at 17, the tab is at 26, and the last comma at 28. A
+    double-click on a punctuation mark or a tab also selects the words next to it.
+*/
+- (CPString)stringWithPunctuation
+{
+    return @"say (well-known) 1,000.5 e\tf, no";
+}
+
+- (void)testSelectingByWordNextToPunctuation
+{
+    var ranges = [CPMakeRange(6, 0), CPMakeRange(9, 0), CPMakeRange(15, 0), CPMakeRange(20, 0), CPMakeRange(24, 0),
+                  CPMakeRange(26, 0), CPMakeRange(27, 0), CPMakeRange(28, 0), CPMakeRange(32, 0), CPMakeRange(6, 5), CPMakeRange(9, 16)],
+        expected = [@"{5, 4}", @"{5, 10}", @"{10, 6}", @"{17, 7}", @"{24, 1}",
+                    @"{25, 3}", @"{27, 1}", @"{27, 2}", @"{30, 2}", @"{5, 10}", @"{5, 21}"];
+
+    [textView setString:[self stringWithPunctuation]];
+
+    for (var i = 0; i < ranges.length; i++)
+        [self assert:expected[i]
+              equals:CPStringFromRange([textView selectionRangeForProposedRange:ranges[i] granularity:CPSelectByWord])
+             message:CPStringFromRange(ranges[i])];
+}
+
+/*
+    The first character of a paragraph counts like any other: a bracket or a tab is not part of the word behind it. The
+    text is tried as the first paragraph, after a line feed and after the paragraph separator.
+*/
+- (void)testSelectingTheFirstWordOfAParagraph
+{
+    var beginnings = [@"", @"one\n", @"one\u2029"],
+        strings = [@"(hello) world", @"\thello", @"a b", @"a-b", @"x"],
+        locations = [2, 3, 1, 1, 1],
+        expected = [[1, 5], [1, 5], [1, 1], [0, 3], [0, 1]];
+
+    for (var i = 0; i < beginnings.length; i++)
+    {
+        var start = beginnings[i].length;
+
+        for (var j = 0; j < strings.length; j++)
+        {
+            [textView setString:beginnings[i] + strings[j]];
+
+            var range = [textView selectionRangeForProposedRange:CPMakeRange(start + locations[j], 0) granularity:CPSelectByWord];
+
+            [self assert:CPStringFromRange(CPMakeRange(start + expected[j][0], expected[j][1]))
+                  equals:CPStringFromRange(range)
+                 message:strings[j] + " after " + start + " characters"];
+        }
+    }
+}
+
+- (void)testMovingByWordAfterAParagraphSeparator
+{
+    var backward = @selector(moveWordBackward:);
+
+    [self assert:[@"{4, 0}", @"{0, 0}"] equals:[self selectionsInString:@"one\u2029two" from:CPMakeRange(7, 0) afterCommands:[backward, backward]]];
+}
+
+/*
+    The commands stop at the end of each word on the way forward, and at its start on the way back.
+*/
+- (void)testMovingByWordNextToPunctuation
+{
+    var forward = @selector(moveWordForward:),
+        backward = @selector(moveWordBackward:),
+        string = [self stringWithPunctuation];
+
+    [self assert:[@"{3, 0}", @"{9, 0}", @"{15, 0}", @"{24, 0}", @"{26, 0}", @"{28, 0}", @"{32, 0}"]
+          equals:[self selectionsInString:string from:CPMakeRange(0, 0) afterCommands:[forward, forward, forward, forward, forward, forward, forward]]];
+    [self assert:[@"{30, 0}", @"{27, 0}", @"{25, 0}", @"{17, 0}", @"{10, 0}", @"{5, 0}", @"{0, 0}"]
+          equals:[self selectionsInString:string from:CPMakeRange(32, 0) afterCommands:[backward, backward, backward, backward, backward, backward, backward]]];
+}
+
+// MARK: - A new selection
+
+- (void)testASelectionStaysInsideTheText
+{
+    [textView setSelectedRange:CPMakeRange(10, 100)];
+    [self assert:@"{10, 8}" equals:CPStringFromRange([textView selectedRange])];
+
+    [textView setString:@""];
+    [textView setSelectedRange:CPMakeRange(3, 2)];
+    [self assert:@"{0, 0}" equals:CPStringFromRange([textView selectedRange]) message:@"in an empty text"];
+}
+
+- (void)testSelectAllNeedsSelectableText
+{
+    [textView setSelectedRange:CPMakeRange(3, 6)];
+
+    [textView setSelectable:NO];
+    [textView selectAll:nil];
+    [self assert:@"{3, 6}" equals:CPStringFromRange([textView selectedRange])];
+
+    [textView setSelectable:YES];
+    [textView selectAll:nil];
+    [self assert:@"{0, 18}" equals:CPStringFromRange([textView selectedRange])];
+}
+
+/*
+    The delegate is told when the pointer is released. The typing attributes change only if the selection is another
+    one than before the press.
+*/
+- (void)testASelectionMadeWithThePointerIsReportedOnce
+{
+    var delegate = [[_CPTextViewTestListeningDelegate alloc] init],
+        presses = [[4, 7, 9], [7], [4], [4, 7, 4]],
+        expected = [
+            [@"typing attributes", @"selection"],
+            [@"typing attributes", @"selection"],
+            [@"selection"],
+            [@"selection"]
+        ];
+
+    [self showFourLinesInWidth:300.0];
+    [textView setDelegate:delegate];
+
+    for (var i = 0; i < presses.length; i++)
+    {
+        [textView setSelectedRange:CPMakeRange(4, 0)];
+        [delegate setMessages:[]];
+        [self selectionAfterPressingAt:presses[i] modifierFlags:0];
+
+        [self assert:expected[i] equals:[delegate messages] message:@"pressed at " + presses[i].join(", ")];
+    }
+}
+
+/*
+    The delegate selects "two", whatever it is asked. While the pointer is down it is not asked.
+*/
+- (void)testTheDelegateDecidesTheSelection
+{
+    var delegate = [[_CPTextViewTestSelectingDelegate alloc] init];
+
+    [self showFourLinesInWidth:300.0];
+    [delegate setSelection:CPMakeRange(4, 3)];
+    [textView setDelegate:delegate];
+
+    [textView setSelectedRange:CPMakeRange(5, 0)];
+
+    [self assert:[@"{0, 0} to {5, 0}"] equals:[delegate requests]];
+    [self assert:@"{4, 3}" equals:CPStringFromRange([textView selectedRange])];
+
+    [delegate setRequests:[]];
+
+    [self assert:@"{4, 3}" equals:[self selectionAfterPressingAt:[9, 11, 12] modifierFlags:0]];
+    [self assert:[@"{9, 3} to {9, 3}"] equals:[delegate requests] message:@"with the pointer"];
+}
+
+/*
+    The first half of the text is blue, and the second half red. The first selected character counts. In plain text
+    the color of the whole text is shown, and in another view than the first responder the color panel stays as it is.
+*/
+- (void)testTheColorPanelShowsTheColorAtTheSelection
+{
+    var colorPanel = [CPColorPanel sharedColorPanel],
+        ranges = [CPMakeRange(0, 2), CPMakeRange(10, 2), CPMakeRange(3, 10), CPMakeRange(18, 0)],
+        expected = [[CPColor blueColor], [CPColor redColor], [CPColor blueColor], [CPColor redColor]];
+
+    [textView setRichText:YES];
+    [textView setTextColor:[CPColor blueColor] range:CPMakeRange(0, 9)];
+    [textView setTextColor:[CPColor redColor] range:CPMakeRange(9, 9)];
+    [theWindow makeFirstResponder:textView];
+
+    try
+    {
+        for (var i = 0; i < ranges.length; i++)
+        {
+            [textView setSelectedRange:ranges[i]];
+            [self assert:[expected[i] cssString] equals:[[colorPanel color] cssString] message:CPStringFromRange(ranges[i])];
+        }
+
+        [textView setRichText:NO];
+        [textView setTextColor:[CPColor greenColor]];
+        [textView setTextColor:[CPColor redColor] range:CPMakeRange(0, 3)];
+        [textView setSelectedRange:CPMakeRange(0, 2)];
+        [self assert:[[CPColor greenColor] cssString] equals:[[colorPanel color] cssString] message:@"in plain text"];
+
+        [theWindow makeFirstResponder:nil];
+        [colorPanel setColor:[CPColor whiteColor]];
+        [textView setSelectedRange:CPMakeRange(10, 2)];
+        [self assert:[[CPColor whiteColor] cssString] equals:[[colorPanel color] cssString] message:@"in another view"];
+    }
+    finally
+    {
+        [colorPanel setColor:[CPColor whiteColor]];
+    }
+}
+
+- (void)testTheColorPanelShowsTheColorOfTheTypingAttributes
+{
+    var colorPanel = [CPColorPanel sharedColorPanel],
+        attributes = [CPDictionary dictionaryWithObject:[CPColor greenColor] forKey:CPForegroundColorAttributeName];
+
+    [textView setRichText:YES];
+    [theWindow makeFirstResponder:textView];
+
+    try
+    {
+        [textView setSelectedRange:CPMakeRange(18, 0)];
+        [textView setTypingAttributes:attributes];
+        [self assert:[[CPColor greenColor] cssString] equals:[[colorPanel color] cssString]];
+    }
+    finally
+    {
+        [colorPanel setColor:[CPColor whiteColor]];
+    }
+}
+
 // MARK: - Dragging the selection
 
 /*
@@ -3363,6 +3572,32 @@
 - (BOOL)textView:(CPTextView)aTextView doCommandBySelector:(SEL)aSelector
 {
     return aSelector === @selector(moveRight:);
+}
+
+@end
+
+/*
+    Answers every new selection with its own, and writes down the former and the proposed one.
+*/
+@implementation _CPTextViewTestSelectingDelegate : CPObject
+{
+    CPArray requests @accessors;
+    CPRange selection @accessors;
+}
+
+- (id)init
+{
+    if (self = [super init])
+        requests = [];
+
+    return self;
+}
+
+- (CPRange)textView:(CPTextView)aTextView willChangeSelectionFromCharacterRange:(CPRange)aRange toCharacterRange:(CPRange)aNewRange
+{
+    requests.push(CPStringFromRange(aRange) + @" to " + CPStringFromRange(aNewRange));
+
+    return CPMakeRangeCopy(selection);
 }
 
 @end

@@ -1325,192 +1325,6 @@ CPSelectByParagraph = 2;
 
 
 // MARK: -
-// MARK: Select methods
-
-- (void)selectAll:(id)sender
-{
-    if ([self isSelectable])
-    {
-        [_caret stopBlinking];
-        [self setSelectedRange:CPMakeRange(0, [_layoutManager numberOfCharacters])];
-    }
-}
-
-/*!
-Sets the selection to a range of characters in response to user action.
-@param range The range of characters to select. This range must begin and end on glyph boundaries and not split base glyphs and their nonspacing marks.
-*/
-- (void)setSelectedRange:(CPRange)range
-{
-    [_CPNativeInputManager cancelCurrentInputSessionIfNeeded];
-    [self setSelectedRange:range affinity:0 stillSelecting:NO];
-}
-
-/*!
-Sets the selection to a range of characters in response to user action.
-@param range The range of characters to select. This range must begin and end on glyph boundaries and not split base glyphs and their nonspacing marks.
-@param affinity The selection affinity for the selection. See selectionAffinity for more information about how affinities work.
-@param selecting YES to behave appropriately for a continuing selection where the user is still dragging the mouse, NO otherwise. If YES, the receiver doesn’t send notifications or remove the marking from its marked text. If NO, the receiver posts an NSTextViewDidChangeSelectionNotification to the default notification center and removes the marking from marked text if the new selection is greater than the marked region.
-*/
-- (void)setSelectedRange:(CPRange)range affinity:(CPSelectionAffinity)affinity stillSelecting:(BOOL)selecting
-{
-    [self _setSelectedRange:range affinity:affinity stillSelecting:selecting overwriteTypingAttributes:YES];
-}
-
-
-/*!
-Sets the selection to a range of characters in response to user action.
-@param range The range of characters to select. This range must begin and end on glyph boundaries and not split base glyphs and their nonspacing marks.
-@param affinity The selection affinity for the selection. See selectionAffinity for more information about how affinities work.
-@param selecting YES to behave appropriately for a continuing selection where the user is still dragging the mouse, NO otherwise. If YES, the receiver doesn’t send notifications or remove the marking from its marked text. If NO, the receiver posts an NSTextViewDidChangeSelectionNotification to the default notification center and removes the marking from marked text if the new selection is greater than the marked region.
-@param doOverwrite YES to override typing attributes. NO to not override.
-*/
-/* @ignore
-    Returns the typing attributes for a selection, as in Cocoa: those of the first character of
-    a selection, or of the character before an insertion point. At the start of a paragraph the
-    insertion point takes the attributes of the paragraph's first character, so that it keeps
-    the paragraph's own style. At the end of the text it takes those of the last character.
-*/
-- (CPDictionary)_typingAttributesForSelectionRange:(CPRange)aRange
-{
-    var length = [_textStorage length],
-        index = aRange.location;
-
-    if (!length)
-        return [_typingAttributes copy];
-
-    if (!aRange.length && index > 0)
-    {
-        var isParagraphStart = [_textStorage _paragraphRangeForIndex:index].location === index;
-
-        if (!isParagraphStart || index >= length)
-            index--;
-    }
-
-    return [_textStorage attributesAtIndex:MIN(index, length - 1) effectiveRange:nil];
-}
-
-- (void)_setSelectedRange:(CPRange)range affinity:(CPSelectionAffinity)affinity stillSelecting:(BOOL)selecting overwriteTypingAttributes:(BOOL)doOverwrite
-{
-    var maxRange = CPMakeRange(0, [_layoutManager numberOfCharacters]),
-        newSelectionRange;
-
-    range = CPIntersectionRange(maxRange, range);
-
-    if (!selecting && [self _delegateRespondsToWillChangeSelectionFromCharacterRangeToCharacterRange])
-    {
-        newSelectionRange = [self _sendDelegateWillChangeSelectionFromCharacterRange:_selectionRange
-                                                                    toCharacterRange:[self _rangeOfWholeCharactersInRange:range]];
-    }
-    else
-    {
-        newSelectionRange = [self selectionRangeForProposedRange:range granularity:[self selectionGranularity]];
-    }
-
-    var isNewSelection = !CPEqualRanges(newSelectionRange, _selectionRange),
-        formerSelectionRange = _selectionRange;
-
-    if (isNewSelection)
-        _selectionRange = newSelectionRange;
-
-    // Whoever extends the selection says afterwards which end moved.
-    _selectionDirection = 0;
-
-    /*
-        2026-12-25: Problem: after a selection set in code, Up and Down went to the column of an earlier selection.
-        Cause: each command that moves the insertion point stored the column itself, and a selection made in
-        another way did not. Now every selection clears it, and only Up and Down put it back. WebKit does the same,
-        see FrameSelection::setSelectionWithoutUpdatingAppearance and FrameSelection::modify.
-    */
-    _stickyXLocation = nil;
-
-    if (newSelectionRange.length)
-    {
-        if (isNewSelection)
-        {
-            // In a graphics context, the old highlight stays where nothing is drawn again.
-            [_layoutManager invalidateDisplayForGlyphRange:formerSelectionRange];
-            [_layoutManager invalidateDisplayForGlyphRange:newSelectionRange];
-        }
-    }
-    else
-        [self setNeedsDisplay:YES];
-
-    if (!selecting)
-    {
-        if ([self _isFirstResponder])
-            [self updateInsertionPointStateAndRestartTimer:((newSelectionRange.length === 0) && ![_caret isBlinking])];
-
-        // If there is no new selection but the pervious mouseDown has saved a selection we check against the saved selection instead
-        if (!isNewSelection && _mouseDownOldSelection)
-            isNewSelection = !CPEqualRanges(newSelectionRange, _mouseDownOldSelection);
-
-        if (doOverwrite && _placeholderString == nil && isNewSelection)
-            [self setTypingAttributes:[self _typingAttributesForSelectionRange:newSelectionRange]];
-
-        // The ruler shows the paragraph style at the selection, and the Font menu shows the font there.
-        if (isNewSelection)
-        {
-            [self updateRuler];
-            [self updateFontPanel];
-        }
-
-        // Update the shared CPColorPanel with the active selection color
-        if ([self _isFirstResponder] && [_textStorage length] > 0)
-        {
-            var currentTextColor = [self textColor] || [CPColor blackColor];
-
-            if ([self isRichText])
-            {
-                var charIndex = _selectionRange.location;
-                if (charIndex >= [_textStorage length])
-                    charIndex = MAX(0, charIndex - 1);
-
-                var attributes = [_textStorage attributesAtIndex:charIndex effectiveRange:nil];
-                if ([attributes objectForKey:CPForegroundColorAttributeName])
-                    currentTextColor = [attributes objectForKey:CPForegroundColorAttributeName];
-            }
-
-            [[CPColorPanel sharedColorPanel] setColor:currentTextColor];
-        }
-
-        [[CPNotificationCenter defaultCenter] postNotificationName:CPTextViewDidChangeSelectionNotification object:self];
-    }
-
-    /*
-        2026-12-22: Every selection took the browser's keyboard focus, so
-        selecting text in code stopped the user's typing in another view. In
-        canonical AppKit a selection leaves the first responder as it is.
-    */
-    if (!selecting && newSelectionRange.length > 0)
-        [self _takeKeyboardFocus];
-}
-
-- (CGPoint)_cumulativeOffset
-{
-    if (!CPDOMAvailable) return CGPointMake(0, 0);
-
-    var top = 0,
-        left = 0,
-        element = self._DOMElement;
-
-    do
-    {
-        top += element.offsetTop  || 0;
-        left += element.offsetLeft || 0;
-        element = element.offsetParent;
-    }
-    while(element);
-
-    return CGPointMake(left, top);
-}
-
-- (CPArray)selectedRanges
-{
-    return [_selectionRange];
-}
-
-// MARK: -
 // MARK: Keyboard events
 
 - (void)keyDown:(CPEvent)event
@@ -1911,20 +1725,6 @@ Sets the selection to a range of characters in response to user action.
 }
 
 /* @ignore
-    Returns aRange extended to whole characters. An insertion point inside a character moves to its start.
-*/
-- (CPRange)_rangeOfWholeCharactersInRange:(CPRange)aRange
-{
-    // At the end of the text, or without a text, there is no character to look at.
-    if (aRange.location >= [_layoutManager numberOfCharacters])
-        return CPMakeRange(aRange.location, 0);
-
-    var range = [[_textStorage string] rangeOfComposedCharacterSequencesForRange:aRange];
-
-    return aRange.length ? range : CPMakeRange(range.location, 0);
-}
-
-/* @ignore
     Returns the location on the line below aLocation that is nearest to aColumn, or the end of the
     text that is laid out if there is no line below.
 */
@@ -2044,66 +1844,6 @@ Sets the selection to a range of characters in response to user action.
     [self scrollRangeToVisible:CPMakeRange(location, 0)];
 }
 
-- (void)_performSelectionFixupForRange:(CPRange)aSel
-{
-    aSel.location = MAX(0, aSel.location);
-
-    if (CPMaxRange(aSel) > [_layoutManager numberOfCharacters])
-        aSel = CPMakeRange([_layoutManager numberOfCharacters], 0);
-
-    [self setSelectedRange:aSel];
-}
-
-/* @ignore
-    Returns the end of the selection that stays while a Shift command moves the other end.
-
-    A selection made with the pointer, with Select All or in code has no such end yet. The first
-    command then keeps the end away from aDirection, which is 1 for forward and -1 for backward.
-    WebKit has the same rule for the Mac, see FrameSelection::willBeModified and bug 25451.
-
-    2026-12-23: Problem: Shift commands extended the selection from an unrelated place, and after
-    Undo the command that deletes a word deleted other text. Cause: the end that stays was stored
-    as a place in the text, and only some of the methods that change the selection updated it.
-    Now each new selection starts without a direction.
-*/
-- (int)_fixedSelectionEndForDirection:(int)aDirection
-{
-    return (_selectionDirection || aDirection) > 0 ? _selectionRange.location : CPMaxRange(_selectionRange);
-}
-
-/* @ignore
-    Returns the end of the selection that a Shift command moves, see
-    -_fixedSelectionEndForDirection:.
-*/
-- (int)_movingSelectionEndForDirection:(int)aDirection
-{
-    return (_selectionDirection || aDirection) > 0 ? CPMaxRange(_selectionRange) : _selectionRange.location;
-}
-
-/* @ignore
-    Selects the text between two locations. Shift commands then move the second one.
-*/
-- (void)_selectFromFixedEnd:(int)aFixedEnd toMovingEnd:(int)aMovingEnd
-{
-    var movingEnd = MIN(MAX(0, aMovingEnd), [_layoutManager numberOfCharacters]);
-
-    [self _performSelectionFixupForRange:_MakeRangeFromAbs(aFixedEnd, movingEnd)];
-
-    if (movingEnd !== aFixedEnd)
-        _selectionDirection = movingEnd > aFixedEnd ? 1 : -1;
-}
-
-/* @ignore
-    Extends the selection to aLocation, the start or end of a line, of a paragraph or of the
-    text. As in NSTextView, the selection only grows, whichever end stayed before. Shift commands
-    then move the end in aDirection.
-*/
-- (void)_growSelectionToLocation:(int)aLocation direction:(int)aDirection
-{
-    [self _performSelectionFixupForRange:CPUnionRange(CPMakeRange(aLocation, 0), _selectionRange)];
-    _selectionDirection = aDirection;
-}
-
 /* @ignore
     Returns the start of the line at aLocation. In text that is not laid out, that is the start of the last
     line, where the insertion point is shown.
@@ -2147,60 +1887,12 @@ Sets the selection to a range of characters in response to user action.
     return end > aLocation && [_textStorage _isLineEndAtIndex:end - 1] ? end - 1 : end;
 }
 
-/* @ignore
-    Returns YES if the character at anIndex belongs to a word.
-*/
-- (BOOL)_isWordCharacterAtIndex:(int)anIndex
-{
-    var string = [_textStorage string],
-        previousCharacter = string.charAt(anIndex - 1);
-
-    // The expression looks at the second of two characters, and the first can't be a line break.
-    if (anIndex <= 0 || [_textStorage _isLineEndAtIndex:anIndex - 1])
-        previousCharacter = " ";
-
-    return [[self class] _wordBoundaryRegex].test(previousCharacter + string.charAt(anIndex));
-}
-
-/* @ignore
-    Returns the end of the next word after aLocation if aDirection is 1, or the start of the word
-    before it if aDirection is -1. In the middle of a word, that is the end or start of this word.
-
-    2026-12-23: Problem: with one letter of a word left, the commands that move or delete to the
-    end of the word went to the end of the next word. Cause: they looked at the character after the
-    next one.
-*/
-- (int)_locationOfWordFromLocation:(int)aLocation direction:(int)aDirection
-{
-    var length = [_layoutManager numberOfCharacters],
-        location = aLocation;
-
-    if (aDirection > 0)
-    {
-        while (location < length && ![self _isWordCharacterAtIndex:location])
-            location++;
-
-        while (location < length && [self _isWordCharacterAtIndex:location])
-            location++;
-    }
-    else
-    {
-        while (location > 0 && ![self _isWordCharacterAtIndex:location - 1])
-            location--;
-
-        while (location > 0 && [self _isWordCharacterAtIndex:location - 1])
-            location--;
-    }
-
-    return location;
-}
-
 - (unsigned)_calculateMoveSelectionFromRange:(CPRange)aRange intoDirection:(int)move granularity:(CPSelectionGranularity)granularity
 {
     if (granularity === CPSelectByWord)
-        return [self _locationOfWordFromLocation:(move > 0 ? CPMaxRange(aRange) : aRange.location) direction:move];
+        return [_textStorage _locationOfWordFromLocation:(move > 0 ? CPMaxRange(aRange) : aRange.location) direction:move];
 
-    var inWord = [self _isCharacterAtIndex:(move > 0 ? CPMaxRange(aRange) : aRange.location) + move granularity:granularity],
+    var inWord = _regexMatchesStringAtIndex([[self class] _paragraphBoundaryRegex], [_textStorage string], (move > 0 ? CPMaxRange(aRange) : aRange.location) + move),
         aSel = [self selectionRangeForProposedRange:CPMakeRange((move > 0 ? CPMaxRange(aRange) : aRange.location) + move, 0) granularity:granularity],
         bSel = [self selectionRangeForProposedRange:CPMakeRange((move > 0 ? CPMaxRange(aSel) : aSel.location) + move, 0) granularity:granularity];
 
@@ -2443,12 +2135,12 @@ Sets the selection to a range of characters in response to user action.
 
 - (void)deleteWordBackward:(id)sender
 {
-    [self _deleteToLocation:[self _locationOfWordFromLocation:_selectionRange.location direction:-1]];
+    [self _deleteToLocation:[_textStorage _locationOfWordFromLocation:_selectionRange.location direction:-1]];
 }
 
 - (void)deleteWordForward:(id)sender
 {
-    [self _deleteToLocation:[self _locationOfWordFromLocation:_selectionRange.location direction:1]];
+    [self _deleteToLocation:[_textStorage _locationOfWordFromLocation:_selectionRange.location direction:1]];
 }
 
 - (void)moveToLeftEndOfLine:(id)sender byExtending:(BOOL)flag
@@ -2678,6 +2370,31 @@ Sets the selection to a range of characters in response to user action.
     [self insertLineBreak:sender];
 }
 
+/* @ignore
+    Returns the typing attributes for a selection, as in Cocoa: those of the first character of
+    a selection, or of the character before an insertion point. At the start of a paragraph the
+    insertion point takes the attributes of the paragraph's first character, so that it keeps
+    the paragraph's own style. At the end of the text it takes those of the last character.
+*/
+- (CPDictionary)_typingAttributesForSelectionRange:(CPRange)aRange
+{
+    var length = [_textStorage length],
+        index = aRange.location;
+
+    if (!length)
+        return [_typingAttributes copy];
+
+    if (!aRange.length && index > 0)
+    {
+        var isParagraphStart = [_textStorage _paragraphRangeForIndex:index].location === index;
+
+        if (!isParagraphStart || index >= length)
+            index--;
+    }
+
+    return [_textStorage attributesAtIndex:MIN(index, length - 1) effectiveRange:nil];
+}
+
 - (void)_enrichEssentialTypingAttributes:(CPDictionary)attributes
 {
     if (![attributes containsKey:CPFontAttributeName])
@@ -2713,12 +2430,7 @@ Sets the selection to a range of characters in response to user action.
     [self updateRuler];
     [self updateFontPanel];
 
-    // Synchronize CPColorPanel if text view is active
-    if ([self _isFirstResponder])
-    {
-        var currentTextColor = [_typingAttributes objectForKey:CPForegroundColorAttributeName] || [self textColor] || [CPColor blackColor];
-        [[CPColorPanel sharedColorPanel] setColor:currentTextColor];
-    }
+    [self _updateColorPanelWithColor:[_typingAttributes objectForKey:CPForegroundColorAttributeName]];
 
     [[CPNotificationCenter defaultCenter] postNotificationName:CPTextViewDidChangeTypingAttributesNotification object:self];
 
@@ -2819,6 +2531,30 @@ Sets the selection to a range of characters in response to user action.
                         inRange:_selectionRange];
 
     [[CPFontManager sharedFontManager] setSelectedFont:[self _fontAtSelectionStart] isMultiple:fontRange.length < _selectionRange.length];
+}
+
+/* @ignore
+    Shows a color in the color panel, or the color of the whole text if aColor is nil. The method does nothing if the
+    text view is not the first responder.
+*/
+- (void)_updateColorPanelWithColor:(CPColor)aColor
+{
+    if ([self _isFirstResponder])
+        [[CPColorPanel sharedColorPanel] setColor:aColor || [self textColor] || [CPColor blackColor]];
+}
+
+/* @ignore
+    Returns the color of the character at aLocation, or of the last character at the end of the text. Returns nil in
+    plain text, and if the character has no color of its own. The text may not be empty.
+*/
+- (CPColor)_textColorAtLocation:(unsigned)aLocation
+{
+    if (![self isRichText])
+        return nil;
+
+    return [_textStorage attribute:CPForegroundColorAttributeName
+                           atIndex:MIN(aLocation, [_textStorage length] - 1)
+                    effectiveRange:nil];
 }
 
 - (void)changeFont:(id)sender
@@ -3351,12 +3087,6 @@ Sets the selection to a range of characters in response to user action.
     [_layoutManager textStorage:_textStorage edited:0 range:CPMakeRangeCopy(_selectionRange) changeInLength:0 invalidatedRange:CPMakeRangeCopy(_selectionRange)];
 }
 
-- (CPSelectionAffinity)selectionAffinity
-{
-    return 0;
-}
-
-
 - (void)replaceCharactersInRange:(CPRange)aRange withString:(CPString)aString
 {
     [_textStorage replaceCharactersInRange:aRange withString:aString];
@@ -3491,122 +3221,9 @@ Sets the selection to a range of characters in response to user action.
     [self scrollRectToVisible:rect];
 }
 
-- (BOOL)_isCharacterAtIndex:(unsigned)index granularity:(CPSelectionGranularity)granularity
-{
-    var characterSet;
-
-    switch (granularity)
-    {
-        case CPSelectByWord:
-            characterSet = [[self class] _wordBoundaryRegex];
-            break;
-
-        case CPSelectByParagraph:
-            characterSet = [[self class] _paragraphBoundaryRegex];
-            break;
-        default:
-            // FIXME if (!characterSet) croak!
-    }
-
-    return _regexMatchesStringAtIndex(characterSet, [_textStorage string], index);
-}
-
-+ (JSObject)_wordBoundaryRegex
-{
-    return new RegExp("(^[0-9][\\.,])|(^.[^-\\.,+#'\"!§$%&/\\(<\\[\\]>\\)=?`´*\\s{}\\|¶])", "m");
-}
-
 + (JSObject)_paragraphBoundaryRegex
 {
     return new RegExp("^.[^\\n\\r]", "m");
-}
-
-+ (JSObject)_whitespaceRegex
-{
-    // do not include \n here or we will get cross paragraph selections
-    return new RegExp("^.[ \\t]+", "m");
-}
-
-- (CPRange)_characterRangeForIndex:(unsigned)index asDefinedByRegex:(JSObject)regex
-{
-    return [self _characterRangeForIndex:index asDefinedByLRegex:regex andRRegex:regex]
-}
-
-- (CPRange)_characterRangeForIndex:(unsigned)index asDefinedByLRegex:(JSObject)lregex andRRegex:(JSObject)rregex
-{
-    var wordRange = CPMakeRange(index, 0),
-        numberOfCharacters = [_layoutManager numberOfCharacters],
-        string = [_textStorage string];
-
-    // extend to the left
-    for (var searchIndex = index - 1; searchIndex >= 0 && _regexMatchesStringAtIndex(lregex, string, searchIndex); searchIndex--)
-        wordRange.location = searchIndex;
-
-    // extend to the right
-    searchIndex = index + 1;
-
-    while (searchIndex < numberOfCharacters && _regexMatchesStringAtIndex(rregex, string, searchIndex))
-        searchIndex++;
-
-    return _MakeRangeFromAbs(wordRange.location, MIN(MAX(0, numberOfCharacters), searchIndex));
-}
-
-- (CPRange)selectionRangeForProposedRange:(CPRange)proposedRange granularity:(CPSelectionGranularity)granularity
-{
-    var textStorageLength = [_layoutManager numberOfCharacters];
-
-    // The text is empty, or there is none.
-    if (!textStorageLength)
-        return CPMakeRange(0, 0);
-
-    if (proposedRange.location >= textStorageLength)
-        proposedRange = CPMakeRange(textStorageLength, 0);
-
-    if (CPMaxRange(proposedRange) > textStorageLength)
-        proposedRange.length = textStorageLength - proposedRange.location;
-
-    switch (granularity)
-    {
-        case CPSelectByWord:
-            return [self _rangeOfWordsInRange:proposedRange];
-
-        case CPSelectByParagraph:
-            /*
-                The paragraphs at both ends and all between them. If the range ends at the start of a paragraph, that
-                paragraph belongs to it.
-
-                2026-12-26: Problem: a triple-click behind a last paragraph of one letter selected nothing. In a
-                text with Windows line ends, the line feed was left out. Cause: the paragraph was found with a
-                regular expression on three characters at a time.
-            */
-            return CPUnionRange([_textStorage _paragraphRangeForIndex:proposedRange.location],
-                                [_textStorage _paragraphRangeForIndex:CPMaxRange(proposedRange)]);
-
-        default:
-            return [self _rangeOfWholeCharactersInRange:proposedRange];
-    }
-}
-
-/* @ignore
-    Returns the range of the words at both ends of a range and of all text between them. Spaces that follow each other
-    count as a word, and so does each line end.
-*/
-- (CPRange)_rangeOfWordsInRange:(CPRange)aRange
-{
-    var start = aRange.location,
-        end = CPMaxRange(aRange);
-
-    if (!aRange.length && [_textStorage _isLineEndAtIndex:start])
-        return CPMakeRange(start, 1);
-
-    var leftRegex = [_textStorage _isSpaceOrLineEndAtIndex:start] ? [[self class] _whitespaceRegex] : [[self class] _wordBoundaryRegex],
-        rightRegex = [_textStorage _isSpaceOrLineEndAtIndex:end] ? [[self class] _whitespaceRegex] : [[self class] _wordBoundaryRegex],
-        range = [self _characterRangeForIndex:start asDefinedByLRegex:leftRegex andRRegex:rightRegex];
-
-    if (aRange.length)
-        range = CPUnionRange(range, [self _characterRangeForIndex:end asDefinedByLRegex:leftRegex andRRegex:rightRegex]);
-
-    return range;
 }
 
 - (BOOL)shouldDrawInsertionPoint

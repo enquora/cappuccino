@@ -691,6 +691,104 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
 
 @end
 
+// Any character except spaces, line ends and the punctuation marks in this list.
+var _CPWordCharacterExpression = new RegExp("[^-\\.,+#'\"!§$%&/\\(<\\[\\]>\\)=?`´*\\s{}\\|¶]");
+
+/*
+    The words of a text with attributes. A double-click selects them, and commands move or delete by them. What belongs
+    to a word is decided in -_isWordCharacterAtIndex: alone.
+*/
+@implementation CPAttributedString (CPWords)
+
+/* @ignore
+    Returns YES if the character at an index belongs to a word. A period or a comma does after a digit, as in "1,000.5".
+*/
+- (BOOL)_isWordCharacterAtIndex:(int)anIndex
+{
+    var string = [self string],
+        character = string.charAt(anIndex);
+
+    if (character === "." || character === ",")
+        return /[0-9]/.test(string.charAt(anIndex - 1));
+
+    return _CPWordCharacterExpression.test(character);
+}
+
+/* @ignore
+    Returns YES if a double-click at aPressedIndex also selects the character at anIndex, provided that it selects all
+    characters between them: spaces and tabs from a space, and the characters of a word from anywhere else.
+*/
+- (BOOL)_isCharacterAtIndex:(int)anIndex selectedFromIndex:(int)aPressedIndex
+{
+    if (![self _isSpaceOrLineEndAtIndex:aPressedIndex])
+        return [self _isWordCharacterAtIndex:anIndex];
+
+    var character = [self string].charAt(anIndex);
+
+    return character === " " || character === "\t";
+}
+
+/* @ignore
+    Returns the range of the words at both ends of a range and of all text between them. Spaces that follow each other
+    count as a word, and so does each line end.
+
+    2026-12-26: Problem: a double-click on the first word of a paragraph also selected a bracket, a quotation mark or a
+    tab before it. Cause: the word was found with a regular expression on three characters at a time. At the first
+    character of a paragraph it looked at the second one.
+*/
+- (CPRange)_rangeOfWordsInRange:(CPRange)aRange
+{
+    var length = [self length],
+        start = aRange.location,
+        lastIndex = CPMaxRange(aRange),
+        end = MIN(lastIndex + 1, length);
+
+    if (!aRange.length && [self _isLineEndAtIndex:start])
+        return CPMakeRange(start, 1);
+
+    while (start > 0 && [self _isCharacterAtIndex:start - 1 selectedFromIndex:aRange.location])
+        start--;
+
+    while (end < length && [self _isCharacterAtIndex:end selectedFromIndex:lastIndex])
+        end++;
+
+    return CPMakeRange(start, end - start);
+}
+
+/* @ignore
+    Returns the end of the next word after aLocation if aDirection is 1, or the start of the word before it if
+    aDirection is -1. In the middle of a word, that is the end or start of this word.
+
+    2026-12-23: Problem: with one letter of a word left, the commands that move or delete to the end of the word went to
+    the end of the next word. Cause: they looked at the character after the next one.
+*/
+- (int)_locationOfWordFromLocation:(int)aLocation direction:(int)aDirection
+{
+    var length = [self length],
+        location = aLocation;
+
+    if (aDirection > 0)
+    {
+        while (location < length && ![self _isWordCharacterAtIndex:location])
+            location++;
+
+        while (location < length && [self _isWordCharacterAtIndex:location])
+            location++;
+    }
+    else
+    {
+        while (location > 0 && ![self _isWordCharacterAtIndex:location - 1])
+            location--;
+
+        while (location > 0 && [self _isWordCharacterAtIndex:location - 1])
+            location--;
+    }
+
+    return location;
+}
+
+@end
+
 /*
     Raises an exception if aRange reaches outside aText.
 */
