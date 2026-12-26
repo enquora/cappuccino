@@ -187,6 +187,20 @@ var CPLayoutManagerTestSteps = [];
 @end
 
 /*
+    Shows text that has an attribute of the application in red. No temporary attribute is set.
+*/
+@implementation _CPLayoutManagerTestRuleLayoutManager : CPLayoutManager
+
+- (CPDictionary)temporaryAttributesAtCharacterIndex:(unsigned)charIndex effectiveRange:(CPRangePointer)effectiveRange
+{
+    var isRed = [[self textStorage] attribute:@"CPLayoutManagerTestRule" atIndex:charIndex effectiveRange:effectiveRange];
+
+    return isRed ? @{CPForegroundColorAttributeName: [CPColor redColor]} : @{};
+}
+
+@end
+
+/*
     Raises an exception after two lines, as long as it is told to fail.
 */
 @implementation _CPLayoutManagerTestTypesetter : CPSimpleTypesetter
@@ -1750,6 +1764,368 @@ var CPLayoutManagerTestSteps = [];
     [self colorAfterDrawingInAppearanceNamed:CPAppearanceNameAqua theme:nil];
 
     [self assert:@"3px" equals:layoutManager._lineFragments[0]._runs[0].elem.style.letterSpacing];
+}
+
+// MARK: - Temporary attributes
+
+/*
+    Lays out "one two six", with a temporary color on the word in the middle.
+*/
+- (void)layOutThreeWordsWithATemporaryColor
+{
+    [self layOutAttributedString:[self attributedStringWithString:@"one two six" lineSpacing:0.0]];
+    [layoutManager addTemporaryAttribute:CPForegroundColorAttributeName value:[CPColor redColor] forCharacterRange:CPMakeRange(4, 3)];
+}
+
+/*
+    Returns a letter for each character of the text: "x" if it has this temporary attribute, and "-" if it does not.
+*/
+- (CPString)charactersWithTemporaryAttribute:(CPString)aName
+{
+    var characters = @"";
+
+    for (var i = 0; i < [textStorage length]; i++)
+        characters += [layoutManager temporaryAttribute:aName atCharacterIndex:i effectiveRange:nil] ? @"x" : @"-";
+
+    return characters;
+}
+
+/*
+    Draws a text view, and returns the parts of its first line that are drawn with another color than the line was
+    laid out with, each with its CSS color.
+*/
+- (CPArray)recoloredPartsOfTextView:(CPTextView)aTextView
+{
+    [aTextView _drawTextInRect:[aTextView bounds]];
+
+    var fragment = layoutManager._lineFragments[0],
+        parts = [];
+
+    for (var i = 0; i < fragment._runs.length; i++)
+    {
+        var run = fragment._runs[i],
+            colors = [fragment _colorsOfRun:run];
+
+        for (var j = 0; j < colors.length; j++)
+            parts.push(run.string.substr(colors[j].ranges[0].location, colors[j].ranges[0].length) + @" " + colors[j].properties.color);
+    }
+
+    return parts;
+}
+
+/*
+    Adding attributes keeps those that a character has, and setting attributes replaces them.
+*/
+- (void)testTemporaryAttributesAreAddedSetAndRemoved
+{
+    var color = CPForegroundColorAttributeName,
+        style = CPUnderlineStyleAttributeName,
+        red = [CPColor redColor];
+
+    [self layOutAttributedString:[self attributedStringWithString:@"one two" lineSpacing:0.0]];
+
+    [layoutManager setTemporaryAttributes:@{color: red} forCharacterRange:CPMakeRange(0, 5)];
+    [layoutManager addTemporaryAttribute:style value:CPUnderlineStyleSingle forCharacterRange:CPMakeRange(3, 4)];
+    [self assert:[@"xxxxx--", @"---xxxx"] equals:[[self charactersWithTemporaryAttribute:color], [self charactersWithTemporaryAttribute:style]]];
+
+    [layoutManager setTemporaryAttributes:@{color: red} forCharacterRange:CPMakeRange(4, 1)];
+    [self assert:[@"xxxxx--", @"---x-xx"] equals:[[self charactersWithTemporaryAttribute:color], [self charactersWithTemporaryAttribute:style]]];
+
+    [layoutManager removeTemporaryAttribute:color forCharacterRange:CPMakeRange(0, 2)];
+    [layoutManager addTemporaryAttributes:@{style: CPUnderlineStyleDouble} forCharacterRange:CPMakeRange(0, 4)];
+    [self assert:[@"--xxx--", @"xxxx-xx"] equals:[[self charactersWithTemporaryAttribute:color], [self charactersWithTemporaryAttribute:style]]];
+}
+
+/*
+    They belong to one layout manager and its text. The text storage does not have them, nor does another layout
+    manager of the same text, and they do not go over to another text.
+*/
+- (void)testTemporaryAttributesAreOnlyInTheirLayoutManager
+{
+    [self layOutThreeWordsWithATemporaryColor];
+
+    var otherManager = [[CPLayoutManager alloc] init];
+
+    [textStorage addLayoutManager:otherManager];
+
+    [self assert:@"----xxx----" equals:[self charactersWithTemporaryAttribute:CPForegroundColorAttributeName]];
+    [self assertNull:[textStorage attribute:CPForegroundColorAttributeName atIndex:4 effectiveRange:nil]];
+    [self assert:0 equals:[[otherManager temporaryAttributesAtCharacterIndex:4 effectiveRange:nil] count]];
+
+    [layoutManager replaceTextStorage:[[CPTextStorage alloc] initWithString:@"one two six"]];
+    [self assert:@"-----------" equals:[self charactersWithTemporaryAttribute:CPForegroundColorAttributeName]];
+}
+
+/*
+    The effective range is that of all temporary attributes together. The longest one is that of the attribute, or of
+    the text without it, as far as the limit allows.
+*/
+- (void)testTheRangeOfATemporaryAttribute
+{
+    var color = CPForegroundColorAttributeName,
+        range = CPMakeRange(0, 0);
+
+    [self layOutAttributedString:[self attributedStringWithString:@"one two" lineSpacing:0.0]];
+    [layoutManager addTemporaryAttribute:color value:[CPColor redColor] forCharacterRange:CPMakeRange(0, 5)];
+    [layoutManager addTemporaryAttribute:CPUnderlineStyleAttributeName value:CPUnderlineStyleSingle forCharacterRange:CPMakeRange(3, 4)];
+
+    [self assert:2 equals:[[layoutManager temporaryAttributesAtCharacterIndex:3 effectiveRange:range] count]];
+    [self assert:@"{3, 2}" equals:CPStringFromRange(range)];
+
+    [self assert:1 equals:[[layoutManager temporaryAttributesAtCharacterIndex:1 longestEffectiveRange:range inRange:CPMakeRange(1, 6)] count]];
+    [self assert:@"{1, 2}" equals:CPStringFromRange(range)];
+
+    [self assert:[CPColor redColor] equals:[layoutManager temporaryAttribute:color atCharacterIndex:4 effectiveRange:range]];
+    [self assert:@"{3, 2}" equals:CPStringFromRange(range)];
+
+    [self assert:[CPColor redColor] equals:[layoutManager temporaryAttribute:color atCharacterIndex:4 longestEffectiveRange:range inRange:CPMakeRange(0, 7)]];
+    [self assert:@"{0, 5}" equals:CPStringFromRange(range)];
+
+    [layoutManager temporaryAttribute:color atCharacterIndex:3 longestEffectiveRange:range inRange:CPMakeRange(2, 2)];
+    [self assert:@"{2, 2}" equals:CPStringFromRange(range)];
+
+    [self assertNull:[layoutManager temporaryAttribute:color atCharacterIndex:6 longestEffectiveRange:range inRange:CPMakeRange(0, 7)]];
+    [self assert:@"{5, 2}" equals:CPStringFromRange(range)];
+}
+
+- (void)testATemporaryAttributeOutsideTheTextIsRefused
+{
+    var name = CPUnderlineStyleAttributeName,
+        range = CPMakeRange(9, 3),
+        changes = [
+            function() { [layoutManager setTemporaryAttributes:@{name: CPUnderlineStyleSingle} forCharacterRange:range]; },
+            function() { [layoutManager addTemporaryAttributes:@{name: CPUnderlineStyleSingle} forCharacterRange:range]; },
+            function() { [layoutManager addTemporaryAttribute:name value:CPUnderlineStyleSingle forCharacterRange:range]; },
+            function() { [layoutManager removeTemporaryAttribute:CPForegroundColorAttributeName forCharacterRange:CPMakeRange(4, 8)]; }];
+
+    [self layOutThreeWordsWithATemporaryColor];
+
+    for (var i = 0; i < changes.length; i++)
+    {
+        var exception = [self assertThrows:changes[i]];
+
+        [self assert:CPRangeException equals:[exception name] message:@"change " + i];
+    }
+
+    [self assert:@"-----------" equals:[self charactersWithTemporaryAttribute:name]];
+    [self assert:@"----xxx----" equals:[self charactersWithTemporaryAttribute:CPForegroundColorAttributeName]];
+}
+
+/*
+    The characters of the second word keep their color wherever they go. New characters have none, also between
+    colored ones.
+*/
+- (void)testTemporaryAttributesStayWithTheirCharacters
+{
+    var changes = [[CPMakeRange(0, 0), @"a", @"-----xxx----"],
+                   [CPMakeRange(4, 0), @"a", @"-----xxx----"],
+                   [CPMakeRange(5, 0), @"a", @"----x-xx----"],
+                   [CPMakeRange(7, 0), @"a", @"----xxx-----"],
+                   [CPMakeRange(5, 1), @"ab", @"----x--x----"],
+                   [CPMakeRange(2, 3), @"", @"--xx----"],
+                   [CPMakeRange(0, 11), @"new", @"---"]];
+
+    for (var i = 0; i < changes.length; i++)
+    {
+        [self layOutThreeWordsWithATemporaryColor];
+        [textStorage replaceCharactersInRange:changes[i][0] withString:changes[i][1]];
+
+        [self assert:changes[i][2] equals:[self charactersWithTemporaryAttribute:CPForegroundColorAttributeName] message:[textStorage string]];
+    }
+}
+
+/*
+    A change of the attributes of the text replaces no characters, also in a group with a change of the characters.
+    An application that colors a text while the user types makes such groups.
+*/
+- (void)testAChangeOfTheAttributesKeepsTheTemporaryOnes
+{
+    [self layOutThreeWordsWithATemporaryColor];
+
+    [textStorage addAttribute:CPBackgroundColorAttributeName value:[CPColor greenColor] range:CPMakeRange(0, 11)];
+    [self assert:@"----xxx----" equals:[self charactersWithTemporaryAttribute:CPForegroundColorAttributeName]];
+
+    [textStorage beginEditing];
+    [textStorage replaceCharactersInRange:CPMakeRange(0, 0) withString:@"a"];
+    [textStorage removeAttribute:CPBackgroundColorAttributeName range:CPMakeRange(0, 12)];
+    [textStorage endEditing];
+    [self assert:@"-----xxx----" equals:[self charactersWithTemporaryAttribute:CPForegroundColorAttributeName]];
+}
+
+/*
+    The new layout manager begins with the text as it is during the group. When the group ends, it is told of the
+    change that it has already.
+*/
+- (void)testALayoutManagerCanBeAddedDuringAGroupOfChanges
+{
+    [self layOutAttributedString:[self attributedStringWithString:@"one two" lineSpacing:0.0]];
+    layoutManager = [[CPLayoutManager alloc] init];
+
+    [textStorage beginEditing];
+    [textStorage deleteCharactersInRange:CPMakeRange(3, 4)];
+    [textStorage addLayoutManager:layoutManager];
+    [textStorage endEditing];
+    [layoutManager addTemporaryAttribute:CPForegroundColorAttributeName value:[CPColor redColor] forCharacterRange:CPMakeRange(1, 2)];
+
+    [self assert:@"-xx" equals:[self charactersWithTemporaryAttribute:CPForegroundColorAttributeName]];
+}
+
+/*
+    The text is not laid out again. The temporary color replaces the color of the text, and the shadow comes in
+    addition to it.
+*/
+- (void)testTextIsDrawnWithItsTemporaryColorAndShadow
+{
+    var text = [self attributedStringWithString:@"one two" lineSpacing:0.0],
+        shadow = [CPShadow shadowWithOffset:CGSizeMake(1.0, 2.0) blurRadius:3.0 color:[CPColor blackColor]],
+        red = [[CPColor redColor] cssString];
+
+    [text addAttribute:CPForegroundColorAttributeName value:[CPColor blueColor] range:CPMakeRange(0, 7)];
+
+    var textView = [self textViewWithAttributedString:text layoutManagerClass:[CPLayoutManager class]],
+        fragment = layoutManager._lineFragments[0];
+
+    [self assert:[] equals:[self recoloredPartsOfTextView:textView]];
+
+    [layoutManager addTemporaryAttribute:CPForegroundColorAttributeName value:[CPColor redColor] forCharacterRange:CPMakeRange(4, 3)];
+    [self assert:[@"two " + red] equals:[self recoloredPartsOfTextView:textView]];
+    [self assert:fragment same:layoutManager._lineFragments[0]];
+
+    [layoutManager setTemporaryAttributes:@{CPShadowAttributeName: shadow} forCharacterRange:CPMakeRange(4, 3)];
+    [textView _drawTextInRect:[textView bounds]];
+
+    var properties = [fragment _colorsOfRun:fragment._runs[0]][0].properties;
+
+    [self assert:[undefined, [shadow cssString]] equals:[properties.color, properties.textShadow]];
+
+    [layoutManager removeTemporaryAttribute:CPShadowAttributeName forCharacterRange:CPMakeRange(0, 7)];
+    [self assert:[] equals:[self recoloredPartsOfTextView:textView]];
+}
+
+/*
+    The first word is underlined, and loses its line. The second one gets another line, with a color.
+*/
+- (void)testTextIsDrawnWithItsTemporaryUnderline
+{
+    var text = [self attributedStringWithString:@"one two" lineSpacing:0.0];
+
+    [text addAttribute:CPUnderlineStyleAttributeName value:CPUnderlineStyleSingle range:CPMakeRange(0, 3)];
+
+    var textView = [self textViewWithAttributedString:text layoutManagerClass:[CPLayoutManager class]];
+
+    [layoutManager addTemporaryAttribute:CPUnderlineStyleAttributeName value:0 forCharacterRange:CPMakeRange(0, 3)];
+    [layoutManager addTemporaryAttributes:@{CPUnderlineStyleAttributeName: CPUnderlineStyleDouble, CPUnderlineColorAttributeName: [CPColor redColor]}
+                        forCharacterRange:CPMakeRange(4, 3)];
+    [textView _drawTextInRect:[textView bounds]];
+
+    var fragment = layoutManager._lineFragments[0],
+        lines = [];
+
+    fragment._runs.forEach(function(aRun)
+    {
+        [fragment _linesOfRun:aRun].forEach(function(aLine)
+        {
+            lines.push([aRun.string.substr(aLine.ranges[0].location, aLine.ranges[0].length),
+                        aLine.properties.textDecorationStyle,
+                        aLine.properties.textDecorationColor]);
+        });
+    });
+
+    [self assert:[[@"two", @"double", [[CPColor redColor] cssString]]] equals:lines];
+}
+
+/*
+    A line without a color of its own has that of the text, also a temporary one. In the browser it takes the color
+    from the element around it, so the element of the line is inside that of the color.
+*/
+- (void)testAnUnderlineHasTheTemporaryColorOfTheText
+{
+    var text = [self attributedStringWithString:@"one two" lineSpacing:0.0];
+
+    [text addAttribute:CPUnderlineStyleAttributeName value:CPUnderlineStyleSingle range:CPMakeRange(0, 7)];
+
+    var textView = [self textViewWithAttributedString:text layoutManagerClass:[CPLayoutManager class]];
+
+    [layoutManager addTemporaryAttribute:CPForegroundColorAttributeName value:[CPColor redColor] forCharacterRange:CPMakeRange(4, 3)];
+    [textView _drawTextInRect:[textView bounds]];
+
+    var fragment = layoutManager._lineFragments[0],
+        parts = [fragment _partsOfRun:fragment._runs[0]];
+
+    [self assert:2 equals:parts.length];
+    [self assert:[[CPColor redColor] cssString] equals:parts[0].properties.color];
+    [self assert:[@"underline", @"currentColor"] equals:[parts[1].properties.textDecorationLine, parts[1].properties.textDecorationColor]];
+}
+
+- (void)testATemporaryBackgroundReplacesThatOfTheText
+{
+    [self textViewWithBackgroundColor:[CPColor greenColor] layoutManagerClass:[_CPLayoutManagerTestFillingLayoutManager class]];
+    [layoutManager addTemporaryAttribute:CPBackgroundColorAttributeName value:[CPColor redColor] forCharacterRange:CPMakeRange(2, 1)];
+    [layoutManager drawBackgroundForGlyphRange:CPMakeRange(0, 7) atPoint:CGPointMakeZero()];
+
+    var green = [[CPColor greenColor] cssString],
+        red = [[CPColor redColor] cssString];
+
+    [self assert:[@"{1, 1}", @"{2, 1}", @"{3, 3}"] equals:CPLayoutManagerTestFills.map(function(aFill) { return aFill.range; })];
+    [self assert:[green, red, green] equals:CPLayoutManagerTestFills.map(function(aFill) { return [aFill.color cssString]; })];
+}
+
+/*
+    The line has room for 29 letters. An ellipsis stands for the last three of the 31, and has the attributes of the
+    first of them.
+*/
+- (void)testTheEllipsisHasTheTemporaryColorOfTheFirstMissingCharacter
+{
+    var text = [self attributedStringWithString:"a".repeat(31) lineSpacing:0.0],
+        style = [[CPParagraphStyle defaultParagraphStyle] mutableCopy],
+        red = [CPColor redColor];
+
+    [style setLineBreakMode:CPLineBreakByTruncatingTail];
+    [text addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(0, 31)];
+
+    var textView = [self textViewWithAttributedString:text layoutManagerClass:[CPLayoutManager class]];
+
+    [layoutManager addTemporaryAttribute:CPForegroundColorAttributeName value:red forCharacterRange:CPMakeRange(29, 1)];
+    [self assert:[] equals:[self recoloredPartsOfTextView:textView]];
+
+    [layoutManager addTemporaryAttribute:CPForegroundColorAttributeName value:red forCharacterRange:CPMakeRange(28, 1)];
+    [self assert:[@"… " + [red cssString]] equals:[self recoloredPartsOfTextView:textView]];
+}
+
+/*
+    A subclass can say which text has a temporary attribute, without setting it.
+*/
+- (void)testASubclassCanSupplyTemporaryAttributes
+{
+    var text = [self attributedStringWithString:@"one two" lineSpacing:0.0];
+
+    [text addAttribute:@"CPLayoutManagerTestRule" value:YES range:CPMakeRange(4, 3)];
+
+    var textView = [self textViewWithAttributedString:text layoutManagerClass:[_CPLayoutManagerTestRuleLayoutManager class]];
+
+    [self assert:[@"two " + [[CPColor redColor] cssString]] equals:[self recoloredPartsOfTextView:textView]];
+}
+
+- (void)testTheTextViewIsDrawnAgainWhenATemporaryAttributeChanges
+{
+    var textView = [self textViewWithFourLines],
+        name = CPUnderlineStyleAttributeName,
+        range = CPMakeRange(8, 5),
+        changes = [
+            function() { [layoutManager setTemporaryAttributes:@{name: CPUnderlineStyleSingle} forCharacterRange:range]; },
+            function() { [layoutManager addTemporaryAttributes:@{name: CPUnderlineStyleDouble} forCharacterRange:range]; },
+            function() { [layoutManager addTemporaryAttribute:name value:CPUnderlineStyleThick forCharacterRange:range]; },
+            function() { [layoutManager removeTemporaryAttribute:name forCharacterRange:range]; }],
+        origin = [textView textContainerOrigin],
+        lineRect = CGRectOffset([layoutManager lineFragmentRectForGlyphAtIndex:8 effectiveRange:nil], origin.x, origin.y);
+
+    for (var i = 0; i < changes.length; i++)
+    {
+        textView._dirtyRect = nil;
+        changes[i]();
+
+        [self assertTrue:[textView needsDisplay] && CGRectContainsRect(textView._dirtyRect, lineRect) message:@"change " + i];
+    }
 }
 
 // MARK: - The text view

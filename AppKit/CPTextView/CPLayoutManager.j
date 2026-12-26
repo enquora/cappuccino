@@ -35,6 +35,7 @@
 @global document
 @global CPBaselineOffsetAttributeName
 @global CPSuperscriptAttributeName
+@global CPTextStorageEditedCharacters
 
 @class CPTextContainer
 @class CPTextView
@@ -110,7 +111,7 @@ var _CPStrikethroughOffsetForFont = function(aFont)
     CPMutableArray  _lineFragmentsForRescue;
     id              _extraLineFragment;
 
-    CPMutableArray  _temporaryAttributes;
+    CPAttributedString _temporaryAttributes;    // the characters of the text storage, with the temporary attributes
 
     BOOL            _isValidatingLayoutAndGlyphs;
     BOOL            _hasInvalidLayout;      // since the layout was invalidated, until the text is laid out again
@@ -141,6 +142,8 @@ var _CPStrikethroughOffsetForFont = function(aFont)
     _textContainers                 = [[CPMutableArray alloc] init];
     _typesetter                     = [CPTypesetter sharedSystemTypesetter];
     _lastEditedRange                = nil;
+
+    [self _removeAllTemporaryAttributes];
 }
 
 
@@ -163,6 +166,7 @@ var _CPStrikethroughOffsetForFont = function(aFont)
 
     [self _removeAllLineFragments];
     _textStorage = aTextStorage;
+    [self _removeAllTemporaryAttributes];
 
     for (var i = 0, count = [_textContainers count]; i < count; i++)
         [[_textContainers[i] textView] _textObjectsDidChange];
@@ -853,6 +857,10 @@ var _CPStrikethroughOffsetForFont = function(aFont)
 {
     var actualRange = CPMakeRange(CPNotFound,0);
 
+    // charRange can also hold characters of which only the attributes have changed.
+    if (mask & CPTextStorageEditedCharacters)
+        [self _replaceCharactersOfTemporaryAttributesInRange:[textStorage _rangeOfEditedCharacters] changeInLength:delta];
+
     // Lines whose layout was already invalid are laid out as well. Their characters can have other indexes now,
     // so the whole text is taken.
     if (_hasInvalidLayout)
@@ -1016,10 +1024,7 @@ var _CPStrikethroughOffsetForFont = function(aFont)
     while (location < CPMaxRange(charRange))
     {
         var coloredRange = CPMakeRange(0, 0),
-            color = [_textStorage attribute:CPBackgroundColorAttributeName
-                                    atIndex:location
-                      longestEffectiveRange:coloredRange
-                                    inRange:charRange];
+            color = [self _backgroundColorAtStartOfRange:CPMakeRange(location, CPMaxRange(charRange) - location) effectiveRange:coloredRange];
 
         if (color)
             [self _fillBackgroundOfCharacterRange:coloredRange
@@ -1130,22 +1135,36 @@ var _CPStrikethroughOffsetForFont = function(aFont)
 }
 
 /* @ignore
-    Sends the messages that draw the underlines and the strikethrough of the glyphs of a line fragment that are in
-    aRange, one message for each range of glyphs with the same attributes.
+    Draws the temporary colors and shadows of the glyphs of a line fragment that are in aRange, and sends the messages
+    that draw their underlines and their strikethrough, one message for each range of glyphs with the same attributes.
 */
 - (void)_drawLinesOfLineFragment:(_CPLineFragment)aFragment inGlyphRange:(CPRange)aRange atPoint:(CGPoint)aPoint
 {
     var lineRange = aFragment._range,
+        missingRange = aFragment._truncatedRange,
         drawnRange = CPIntersectionRange(CPIntersectionRange(aRange, lineRange), CPMakeRange(0, [_textStorage length])),
         location = drawnRange.location;
 
     while (location < CPMaxRange(drawnRange))
     {
+        // An ellipsis has the attributes of the first character that it stands for. The others are not drawn.
+        if (missingRange && CPLocationInRange(location - 1, missingRange))
+        {
+            location = CPMaxRange(missingRange);
+
+            if (location >= CPMaxRange(drawnRange))
+                break;
+        }
+
         var effectiveRange = CPMakeRange(0, 0),
-            attributes = [_textStorage attributesAtIndex:location effectiveRange:effectiveRange],
-            glyphRange = CPIntersectionRange(effectiveRange, drawnRange),
+            attributes = [self _drawingAttributesAtIndex:location effectiveRange:effectiveRange],
+            glyphRange = CPMakeRange(location, MIN(CPMaxRange(effectiveRange), CPMaxRange(drawnRange)) - location),
             underlineStyle = [attributes objectForKey:CPUnderlineStyleAttributeName],
             strikethroughStyle = [attributes objectForKey:CPStrikethroughStyleAttributeName];
+
+        [aFragment _addColor:[attributes objectForKey:CPForegroundColorAttributeName]
+                      shadow:[attributes objectForKey:CPShadowAttributeName]
+                toGlyphRange:glyphRange];
 
         if (underlineStyle)
             [self underlineGlyphRange:glyphRange
@@ -1343,7 +1362,7 @@ var _CPStrikethroughOffsetForFont = function(aFont)
     if (lineFragment)
         [lineFragment _addLine:aLine
                          style:aStyle
-                         color:[_textStorage attribute:aName atIndex:aRange.location effectiveRange:nil]
+                         color:[[self _drawingAttributesAtIndex:aRange.location effectiveRange:nil] objectForKey:aName]
                         offset:anOffset
                   toGlyphRange:aRange];
 }
@@ -1351,18 +1370,23 @@ var _CPStrikethroughOffsetForFont = function(aFont)
 /* @ignore
     The text view sends this message before it has whole lines of text drawn, and
     \c -_endDrawingLinesInGlyphRange: afterwards. Every time, the messages for the underlines and the strikethrough
-    say anew which lines there are. A line that is not drawn again disappears.
+    say anew which lines there are. A line that is not drawn again disappears. The same goes for the temporary colors
+    and shadows.
 */
 - (void)_beginDrawingLinesInGlyphRange:(CPRange)aRange
 {
     [self _lineFragmentsInViewWithGlyphRange:aRange].forEach(function(aFragment)
     {
-        aFragment._runs.forEach(function(aRun) { aRun.lines = []; });
+        aFragment._runs.forEach(function(aRun)
+        {
+            aRun.colors = [];
+            aRun.lines = [];
+        });
     });
 }
 
 /* @ignore
-    Shows the lines that were drawn since \c -_beginDrawingLinesInGlyphRange:.
+    Shows the lines and the temporary colors that were drawn since \c -_beginDrawingLinesInGlyphRange:.
 */
 - (void)_endDrawingLinesInGlyphRange:(CPRange)aRange
 {
@@ -1529,40 +1553,210 @@ var _CPStrikethroughOffsetForFont = function(aFont)
     return [self _startOfCharacterAtIndex:CPMaxRange(aFragment._range) - 1 inLineFragment:aFragment];
 }
 
-- (void)_setAttributes:(CPDictionary)attributes toTemporaryAttributes:(_CPTemporaryAttributes)tempAttributes
+
+// MARK: -
+// MARK: Temporary attributes
+
+/*!
+    Gives characters temporary attributes, in place of those that they have.
+
+    Temporary attributes change how the text is drawn, but not the text: the text storage does not have them, they are
+    not copied or saved, and there is nothing to undo. An application uses them to underline misspelled words, to color
+    the keywords of a programming language or to show the results of a search. If a character has an attribute with the
+    same name in the text storage, the temporary one is drawn.
+
+    Only attributes that do not affect the layout are drawn: \c CPForegroundColorAttributeName,
+    \c CPBackgroundColorAttributeName, \c CPShadowAttributeName, and the styles and colors of underlines and
+    strikethrough. Others are kept, for a subclass that draws them itself.
+
+    Characters keep their temporary attributes when text before or after them changes. New characters have none, also
+    between others that have some. If characters are changed in several places between \c -beginEditing and
+    \c -endEditing of the text storage, all text from the first of these places to the last counts as new.
+
+    They belong to this layout manager. Another one with the same text storage can have others.
+    @param attrs the names and the values of the attributes
+    @param charRange the range of the characters
+    @exception CPRangeException if a part of the range is outside the text
+
+    2026-12-25: Problem: temporary attributes had no effect. Cause: this method, the other ones that change them and
+    \c -temporaryAttributesAtCharacterIndex:effectiveRange: were empty. The remaining methods were missing.
+*/
+- (void)setTemporaryAttributes:(CPDictionary)attrs forCharacterRange:(CPRange)charRange
 {
-    tempAttributes._attributes = attributes;
+    [_temporaryAttributes setAttributes:attrs range:charRange];
+    [self invalidateDisplayForGlyphRange:charRange];
 }
 
-- (void)_addAttributes:(CPDictionary)attributes toTemporaryAttributes:(_CPTemporaryAttributes)tempAttributes
+/*!
+    Adds temporary attributes to those that characters have, see \c -setTemporaryAttributes:forCharacterRange:.
+    @param attrs the names and the values of the attributes
+    @param charRange the range of the characters
+    @exception CPRangeException if a part of the range is outside the text
+*/
+- (void)addTemporaryAttributes:(CPDictionary)attrs forCharacterRange:(CPRange)charRange
 {
-    [tempAttributes._attributes addEntriesFromDictionary:attributes];
+    [_temporaryAttributes addAttributes:attrs range:charRange];
+    [self invalidateDisplayForGlyphRange:charRange];
 }
 
-- (void)_handleTemporaryAttributes:(CPDictionary)attributes forCharacterRange:(CPRange)charRange withSelector:(SEL)attributesOperation
+/*!
+    Adds a temporary attribute to those that characters have, see \c -setTemporaryAttributes:forCharacterRange:.
+    @param attrName the name of the attribute
+    @param value its value
+    @param charRange the range of the characters
+    @exception CPRangeException if a part of the range is outside the text
+*/
+- (void)addTemporaryAttribute:(CPString)attrName value:(id)value forCharacterRange:(CPRange)charRange
 {
-    // FIXME
+    [self addTemporaryAttributes:@{attrName: value} forCharacterRange:charRange];
 }
 
-- (void)setTemporaryAttributes:(CPDictionary)attributes forCharacterRange:(CPRange)charRange
+/*!
+    Removes a temporary attribute from characters. They are then drawn with the attribute of the text storage again.
+    @param attrName the name of the attribute
+    @param charRange the range of the characters
+    @exception CPRangeException if a part of the range is outside the text
+*/
+- (void)removeTemporaryAttribute:(CPString)attrName forCharacterRange:(CPRange)charRange
 {
-    [self _handleTemporaryAttributes:attributes forCharacterRange:charRange withSelector:@selector(_setAttributes:toTemporaryAttributes:)];
+    [_temporaryAttributes removeAttribute:attrName range:charRange];
+    [self invalidateDisplayForGlyphRange:charRange];
 }
 
-- (void)addTemporaryAttributes:(CPDictionary)attributes forCharacterRange:(CPRange)charRange
+/*!
+    Returns the temporary attributes of a character. Without any, the dictionary is empty.
+
+    The layout manager reads the temporary attributes with this method when it draws the text. A subclass can override
+    it to supply others.
+    @param charIndex the index of the character
+    @param effectiveCharRange returns a range of characters with the same temporary attributes. It is not always the
+    longest one. May be \c nil.
+*/
+- (CPDictionary)temporaryAttributesAtCharacterIndex:(unsigned)charIndex effectiveRange:(CPRangePointer)effectiveCharRange
 {
-    [self _handleTemporaryAttributes:attributes forCharacterRange:charRange withSelector:@selector(_addAttributes:toTemporaryAttributes:)];
+    return [_temporaryAttributes attributesAtIndex:charIndex effectiveRange:effectiveCharRange];
 }
 
-- (void)removeTemporaryAttribute:(CPString)attributeName forCharacterRange:(CPRange)charRange
+/*!
+    Returns the temporary attributes of a character, and the longest range of characters that have the same ones.
+    @param location the index of the character
+    @param range returns the range. May be \c nil.
+    @param rangeLimit the range to search. The one that is returned does not go beyond it.
+*/
+- (CPDictionary)temporaryAttributesAtCharacterIndex:(unsigned)location longestEffectiveRange:(CPRangePointer)range inRange:(CPRange)rangeLimit
 {
-    // FIXME
+    return [_temporaryAttributes attributesAtIndex:location longestEffectiveRange:range inRange:rangeLimit];
 }
 
-- (CPDictionary)temporaryAttributesAtCharacterIndex:(unsigned)index effectiveRange:(CPRangePointer)effectiveRange
+/*!
+    Returns the value of a temporary attribute of a character, or \c nil if it does not have the attribute.
+    @param attrName the name of the attribute
+    @param location the index of the character
+    @param range returns a range of characters with the same value, or without the attribute. It is not always the
+    longest one. May be \c nil.
+*/
+- (id)temporaryAttribute:(CPString)attrName atCharacterIndex:(unsigned)location effectiveRange:(CPRangePointer)range
 {
-    // FIXME
+    return [[self temporaryAttributesAtCharacterIndex:location effectiveRange:range] objectForKey:attrName];
 }
+
+/*!
+    Returns the value of a temporary attribute of a character, or \c nil if it does not have the attribute, and the
+    longest range of characters with the same value, or without the attribute.
+    @param attrName the name of the attribute
+    @param location the index of the character
+    @param range returns the range. May be \c nil.
+    @param rangeLimit the range to search. The one that is returned does not go beyond it.
+*/
+- (id)temporaryAttribute:(CPString)attrName atCharacterIndex:(unsigned)location longestEffectiveRange:(CPRangePointer)range inRange:(CPRange)rangeLimit
+{
+    return [_temporaryAttributes attribute:attrName atIndex:location longestEffectiveRange:range inRange:rangeLimit];
+}
+
+/* @ignore
+    Removes all temporary attributes. They are kept in an attributed string with the characters of the text storage,
+    which moves them when the text changes.
+*/
+- (void)_removeAllTemporaryAttributes
+{
+    _temporaryAttributes = [[CPAttributedString alloc] initWithString:_textStorage ? [_textStorage string] : @""];
+}
+
+/* @ignore
+    Makes the change of the text storage in the characters that hold the temporary attributes.
+    @param aRange the range of the new characters
+    @param aChange the number of characters that the change has added to the text
+*/
+- (void)_replaceCharactersOfTemporaryAttributesInRange:(CPRange)aRange changeInLength:(int)aChange
+{
+    var string = [_textStorage string];
+
+    // A layout manager that was added during a group of changes began with the changed text.
+    if (!string.length || [_temporaryAttributes length] + aChange !== string.length)
+        [self _removeAllTemporaryAttributes];
+    else
+        [_temporaryAttributes replaceCharactersInRange:CPMakeRange(aRange.location, aRange.length - aChange)
+                                  withAttributedString:[[CPAttributedString alloc] initWithString:[string substringWithRange:aRange]]];
+}
+
+/* @ignore
+    Returns the attributes that a character is drawn with: those of the text storage, and in their place or in addition
+    the temporary ones.
+    @param aRange returns a range of characters with the same attributes. May be \c nil.
+*/
+- (CPDictionary)_drawingAttributesAtIndex:(unsigned)anIndex effectiveRange:(CPRange)aRange
+{
+    var storedRange = CPMakeRange(anIndex, 1),
+        attributes = [_textStorage attributesAtIndex:anIndex effectiveRange:storedRange],
+        temporaryRange = CPMakeRangeCopy(storedRange),
+        temporaryAttributes = [self temporaryAttributesAtCharacterIndex:anIndex effectiveRange:temporaryRange];
+
+    if (aRange)
+    {
+        var range = CPIntersectionRange(storedRange, temporaryRange);
+
+        aRange.location = range.location;
+        aRange.length = range.length;
+    }
+
+    if ([temporaryAttributes count])
+    {
+        attributes = [attributes copy];
+        [attributes addEntriesFromDictionary:temporaryAttributes];
+    }
+
+    return attributes;
+}
+
+/* @ignore
+    Returns the background color that the character at the beginning of a range is drawn with, or \c nil.
+    @param aRange returns the characters from there on that have the same one
+*/
+- (CPColor)_backgroundColorAtStartOfRange:(CPRange)rangeLimit effectiveRange:(CPRange)aRange
+{
+    var range = CPMakeRange(0, 0),
+        color = [[self _drawingAttributesAtIndex:rangeLimit.location effectiveRange:range] objectForKey:CPBackgroundColorAttributeName],
+        end = CPMaxRange(range);
+
+    while (end < CPMaxRange(rangeLimit))
+    {
+        var nextColor = [[self _drawingAttributesAtIndex:end effectiveRange:range] objectForKey:CPBackgroundColorAttributeName];
+
+        if (nextColor !== color && ![nextColor isEqual:color])
+            break;
+
+        end = CPMaxRange(range);
+    }
+
+    aRange.location = rangeLimit.location;
+    aRange.length = MIN(end, CPMaxRange(rangeLimit)) - rangeLimit.location;
+
+    return color;
+}
+
+
+// MARK: -
+// MARK: Text container geometry
 
 /*!
     Lays the text out again after the size or the shape of a text container has changed. A text container
@@ -2301,6 +2495,7 @@ var _objectsInRange = function(aList, aRange)
         elem: nil,
         string: aString,
         paragraphStyle: [attributes objectForKey:CPParagraphStyleAttributeName] || [CPParagraphStyle defaultParagraphStyle],
+        colors: [],
         lines: [],
         shadow: [attributes objectForKey:CPShadowAttributeName],
         spacing: [_CPLineFragment _spacingForAttributes:attributes],
@@ -2431,6 +2626,40 @@ var _objectsInRange = function(aList, aRange)
 }
 
 /* @ignore
+    Returns the part of the string of a run that shows the glyphs in aRange, or \c nil if there is none. Tabs and
+    attachments have no string. An ellipsis stands for several characters, and is always shown as a whole.
+*/
+- (CPRange)_rangeInStringOfRun:(JSObject)aRun forGlyphRange:(CPRange)aRange
+{
+    var range = CPIntersectionRange(aRun._range, aRange);
+
+    if (!aRun.string || !range.length)
+        return nil;
+
+    if (aRun.string.length !== aRun._range.length)
+        return CPMakeRange(0, aRun.string.length);
+
+    range.location -= aRun._range.location;
+
+    return range;
+}
+
+/* @ignore
+    Gives the glyphs in aRange a color and a shadow, where they are other ones than their runs have. These are temporary
+    attributes, for which the text is not laid out again.
+*/
+- (void)_addColor:(CPColor)aColor shadow:(CPShadow)aShadow toGlyphRange:(CPRange)aRange
+{
+    _objectsInRange(_runs, aRange).forEach(function(aRun)
+    {
+        var range = [self _rangeInStringOfRun:aRun forGlyphRange:aRange];
+
+        if (range && (aColor !== aRun.color || aShadow !== aRun.shadow))
+            aRun.colors.push({color: aColor, shadow: aShadow, ranges: [range]});
+    });
+}
+
+/* @ignore
     Adds an underline or a strikethrough to the glyphs in aRange, as far as they are text. Tabs and attachments have
     no line.
     @param aLine the CSS name of the line: "underline" or "line-through"
@@ -2441,18 +2670,12 @@ var _objectsInRange = function(aList, aRange)
 {
     _objectsInRange(_runs, aRange).forEach(function(aRun)
     {
-        var range = CPIntersectionRange(aRun._range, aRange);
+        var range = [self _rangeInStringOfRun:aRun forGlyphRange:aRange];
 
-        if (!aRun.string || !range.length)
+        if (!range)
             return;
 
         var lastLine = aRun.lines[aRun.lines.length - 1];
-
-        // The ranges of a line are ranges in the string of its run. An ellipsis stands for several characters.
-        if (aRun.string.length === aRun._range.length)
-            range.location -= aRun._range.location;
-        else
-            range = CPMakeRange(0, aRun.string.length);
 
         // A line by word has a message for each word.
         if (lastLine && lastLine.name === aLine && lastLine.style === aStyle && lastLine.color === aColor && lastLine.offset === anOffset &&
@@ -2537,15 +2760,44 @@ var _objectsInRange = function(aList, aRange)
 }
 
 /* @ignore
-    Writes the lines of a run in its element, if they are not the ones that it shows. This is also the case if the
-    color of a line has another value in the current drawing appearance.
+    Returns the temporary colors and shadows that were added to a run, in the same way as \c -_linesOfRun:. What the
+    run has itself is left out, because its element has it already.
+*/
+- (CPArray)_colorsOfRun:(JSObject)aRun
+{
+    return aRun.colors.map(function(aPart)
+    {
+        var properties = {};
+
+        if (aPart.color !== aRun.color)
+            properties.color = [aPart.color cssString];
+
+        if (aPart.shadow !== aRun.shadow)
+            properties.textShadow = [aPart.shadow cssString];
+
+        return {ranges: aPart.ranges, properties: properties};
+    });
+}
+
+/* @ignore
+    Returns everything that is drawn inside the element of a run. The colors come first, so the lines are inside their
+    elements. A line without a color of its own takes that of the text around it.
+*/
+- (CPArray)_partsOfRun:(JSObject)aRun
+{
+    return [self _colorsOfRun:aRun].concat([self _linesOfRun:aRun]);
+}
+
+/* @ignore
+    Writes the lines and the temporary colors of a run in its element, if they are not the ones that it shows. This is
+    also the case if a color has another value in the current drawing appearance.
 */
 - (void)_updateLinesOfRun:(JSObject)aRun
 {
     if (!aRun.elem)
         return;
 
-    var shownLines = aRun.lines.length ? JSON.stringify([self _linesOfRun:aRun]) : "";
+    var shownLines = aRun.colors.length || aRun.lines.length ? JSON.stringify([self _partsOfRun:aRun]) : "";
 
     if (shownLines === (aRun.shownLines || ""))
         return;
@@ -2555,20 +2807,23 @@ var _objectsInRange = function(aList, aRange)
 }
 
 /* @ignore
-    Draws the underlines and the strikethrough of a run in its element. They replace those that are there.
+    Draws the lines and the temporary colors of a run in its element. They replace those that are there.
 */
 - (void)_drawLinesOfRun:(JSObject)aRun
 {
     aRun.elem.textContent = "";
-    [self _appendText:aRun.string inRange:CPMakeRange(0, aRun.string.length) withLines:[self _linesOfRun:aRun] toElement:aRun.elem];
+    [self _appendText:aRun.string inRange:CPMakeRange(0, aRun.string.length) withLines:[self _partsOfRun:aRun] toElement:aRun.elem];
 }
 
 /* @ignore
-    Appends the characters of a string in aRange to an element. Each part that the first line covers gets an
-    element of its own. The other lines are drawn inside these elements and between them.
+    Appends the characters of a string in aRange to an element. Each part that the first line or color covers gets an
+    element of its own. The others are drawn inside these elements and between them.
 */
 - (void)_appendText:(CPString)aString inRange:(CPRange)aRange withLines:(CPArray)someLines toElement:(DOMElement)anElement
 {
+    if (!aRange.length)
+        return;
+
     if (!someLines.length)
     {
         anElement.append(aString.substr(aRange.location, aRange.length));
@@ -2842,32 +3097,6 @@ var _objectsInRange = function(aList, aRange)
     {
         _glyphsFrames[i].origin.y += verticalOffset;
     }
-}
-
-@end
-
-@implementation _CPTemporaryAttributes : CPObject
-{
-    CPDictionary _attributes;
-    CPRange      _range;
-}
-
-- (id)initWithRange:(CPRange)aRange attributes:(CPDictionary)attributes
-{
-    if (self = [super init])
-    {
-        _attributes = attributes;
-        _range = CPMakeRangeCopy(aRange);
-    }
-
-    return self;
-}
-
-- (CPString)description
-{
-    return [super description] +
-        "\n\t_range="+CPStringFromRange(_range) +
-        "\n\t_attributes="+[_attributes description];
 }
 
 @end

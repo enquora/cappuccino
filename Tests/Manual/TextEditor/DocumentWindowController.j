@@ -822,6 +822,53 @@ function compareZoomLevels(aLevel, anotherLevel)
 }
 
 /*!
+    Marks the selected text in red with a dotted line, or removes the marks
+    if the first selected character has one. Format > Mark Selection sends
+    this action.
+
+    This is how an application shows something about a text that does not
+    belong to it, such as a misspelled word or the result of a search. The
+    colour and the line are temporary attributes. The layout manager holds
+    them and uses them only to draw the text. The text storage does not have
+    them, so the document stays as it is: there is nothing to undo, and a
+    copy of the text has no mark. Highlight Tags above works in another way.
+    Its colour is an attribute of the text and is copied with it.
+
+    A mark stays with its characters when the text around them changes. What
+    is typed between them is not marked.
+
+    Round Highlights and Wavy Underlines give the text view another layout
+    manager. The marks are lost with the one that held them.
+*/
+- (@action)toggleMarkOfSelection:(id)aSender
+{
+    var layoutManager = [textView layoutManager],
+        range = [textView selectedRange];
+
+    if ([self selectionIsMarked])
+    {
+        [layoutManager removeTemporaryAttribute:CPForegroundColorAttributeName forCharacterRange:range];
+        [layoutManager removeTemporaryAttribute:CPUnderlineStyleAttributeName forCharacterRange:range];
+    }
+    else
+        [layoutManager addTemporaryAttributes:@{
+            CPForegroundColorAttributeName: [CPColor systemRedColor],
+            CPUnderlineStyleAttributeName: CPUnderlineStyleThick | CPUnderlineStylePatternDot
+        } forCharacterRange:range];
+}
+
+/*!
+    Returns whether text is selected and its first character is marked.
+*/
+- (BOOL)selectionIsMarked
+{
+    var range = [textView selectedRange];
+
+    return range.length > 0 &&
+           !![[textView layoutManager] temporaryAttribute:CPForegroundColorAttributeName atCharacterIndex:range.location effectiveRange:nil];
+}
+
+/*!
     Draws highlighted and selected text with round corners, or with square
     ones again. Format > Round Highlights sends this action.
 
@@ -876,13 +923,15 @@ function compareZoomLevels(aLevel, anotherLevel)
     Undo, it sets the item's check mark from the active document's text
     view, so the mark follows the document whose window is in front. The check
     marks of Highlight Tags, Round Highlights and Wavy Underlines and the
-    title of Prevent Editing follow that document in the same way. In Format >
-    Line Break, the mode of the paragraph at the selection is checked. These
-    commands, and those that insert sample content, are disabled while the
-    document is read-only. The text view itself validates Edit > Insert >
-    Image…. For the zoom commands, this method checks the current zoom level
-    and disables commands that would not change the magnification. Every other
-    item is enabled.
+    title of Prevent Editing follow that document in the same way. Mark
+    Selection is enabled while text is selected, also in a read-only document,
+    and is checked if that text is marked. In Format > Line Break, the mode of
+    the paragraph at the selection is checked. The Line Break commands, and
+    those that insert sample content, are disabled while the document is
+    read-only. The text view itself validates Edit > Insert > Image…. For the
+    zoom commands, this method checks the current zoom level and disables
+    commands that would not change the magnification. Every other item is
+    enabled.
 */
 - (BOOL)validateMenuItem:(CPMenuItem)aMenuItem
 {
@@ -897,6 +946,13 @@ function compareZoomLevels(aLevel, anotherLevel)
 
     if (action === @selector(toggleHighlightsTags:))
         [aMenuItem setState:_highlightsTags ? CPOnState : CPOffState];
+
+    if (action === @selector(toggleMarkOfSelection:))
+    {
+        [aMenuItem setState:[self selectionIsMarked] ? CPOnState : CPOffState];
+
+        return [textView selectedRange].length > 0;
+    }
 
     if (action === @selector(toggleRoundsHighlights:))
         [aMenuItem setState:[self hasLayoutManagerOfClass:[RoundedHighlightLayoutManager class]] ? CPOnState : CPOffState];

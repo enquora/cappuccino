@@ -80,6 +80,7 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
     CPFont                          _font            @accessors(property=font);
     CPMutableArray                  _layoutManagers;
     CPRange                         _editedRange;
+    CPRange                         _editedCharacterRange;
     id <CPTextStorageDelegate>      _delegate        @accessors(property=delegate);
     int                             _changeInLength;
     unsigned                        _editedMask;
@@ -100,6 +101,7 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
     {
         _layoutManagers = [[CPMutableArray alloc] init];
         _editedRange = CPMakeRange(CPNotFound, 0);
+        _editedCharacterRange = CPMakeRange(CPNotFound, 0);
         _changeInLength = 0;
         _editedMask = 0;
         _editCount = 0;
@@ -233,6 +235,15 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
     return _changeInLength;
 }
 
+/* @ignore
+    Returns the part of \c -editedRange from the first to the last character that is new. Outside of it, only
+    attributes have changed.
+*/
+- (CPRange)_rangeOfEditedCharacters
+{
+    return CPMakeRangeCopy(_editedCharacterRange);
+}
+
 /*!
     Fixes the attributes of the characters in \c aRange, see \c -fixAttributesInRange:.
     \c -processEditing sends this message after each change or group of changes.
@@ -324,6 +335,7 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
     }
 
     _editedRange = CPMakeRange(CPNotFound, 0);
+    _editedCharacterRange = CPMakeRange(CPNotFound, 0);
     _editedMask = 0;
     _changeInLength = 0;
 }
@@ -361,11 +373,20 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
         line. Cause: the length of the new change was added before the ranges were joined, so the
         earlier change did not move.
     */
-    var changedRange = _editedRange.location === CPNotFound ? CPMakeRangeCopy(aRange) : CPUnionRange(_editedRange, aRange);
+    var rangeAfterChange = function(aFormerRange)
+    {
+        var changedRange = aFormerRange.location === CPNotFound ? CPMakeRangeCopy(aRange) : CPUnionRange(aFormerRange, aRange);
 
-    changedRange.length += lengthChange;
+        changedRange.length += lengthChange;
 
-    _editedRange = changedRange;
+        return changedRange;
+    };
+
+    _editedRange = rangeAfterChange(_editedRange);
+
+    if (editedMask & CPTextStorageEditedCharacters)
+        _editedCharacterRange = rangeAfterChange(_editedCharacterRange);
+
     _editedMask |= editedMask;
     _changeInLength += lengthChange;
 

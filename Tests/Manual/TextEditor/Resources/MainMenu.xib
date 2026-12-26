@@ -685,6 +685,12 @@
                                     <action selector="toggleHighlightsTags:" target="-1" id="hT6-gS-a7w"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Mark Selection" id="mS5-eL-i3k">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="toggleMarkOfSelection:" target="-1" id="mS5-eL-a9p"/>
+                                </connections>
+                            </menuItem>
                             <menuItem title="Round Highlights" id="rH3-iG-i5t">
                                 <modifierMask key="keyEquivalentModifierMask"/>
                                 <connections>
