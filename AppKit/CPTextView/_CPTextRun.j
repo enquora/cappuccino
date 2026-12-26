@@ -31,6 +31,8 @@
 @import "CPTextStorage.j"
 @import "_CPTextDecoration.j"
 
+@class _CPTextRunElement
+
 /* @ignore
     A part of a line that is shown as one piece: text with the same attributes, a tab, or an attachment.
 
@@ -57,13 +59,8 @@
     CPArray             _decorations        @accessors(readonly, property=decorations);
     CPArray             _temporaryColors    @accessors(readonly, property=temporaryColors); // objects with a color, a shadow and ranges of the string
 
-    // The page element that shows the run. The line fragment looks after it.
-    CPString            shownLines;
-    DOMElement          elem;
-    BOOL                DOMactive;
-    BOOL                DOMpatched;
-    CPAppearance        appearance;
-    CPTheme             theme;
+    // What shows the run in a text view. The line fragment makes it when the line is drawn there.
+    _CPTextRunElement   _element            @accessors(property=element);
 }
 
 // MARK: -

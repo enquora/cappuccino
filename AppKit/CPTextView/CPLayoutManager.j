@@ -32,9 +32,9 @@
 @import "CPCompatibility.j"
 @import "_CPTextDecoration.j"
 @import "_CPTextRun.j"
+@import "_CPTextRunElement.j"
 
 @global _MakeRangeFromAbs
-@global document
 @global CPTextStorageEditedCharacters
 
 @class CPTextContainer
@@ -51,17 +51,6 @@ function _RectEqualToRectHorizontally(lhsRect, rhsRect)
             lhsRect.size.width == rhsRect.size.width &&
             lhsRect.size.height == rhsRect.size.height);
 }
-
-_oncontextmenuhandler = function () { return false; };
-
-/*
-    The CSS styles of the patterns that CSS has.
-*/
-var _CPUnderlineCSSStyles = {};
-
-_CPUnderlineCSSStyles[CPUnderlineStylePatternSolid] = "solid";
-_CPUnderlineCSSStyles[CPUnderlineStylePatternDot]   = "dotted";
-_CPUnderlineCSSStyles[CPUnderlineStylePatternDash]  = "dashed";
 
 /*
     Sets the shadow of a text in a graphics port. A transformation does not change a shadow, neither in AppKit nor on a
@@ -403,7 +392,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 */
 - (void)_removeAllLineFragments
 {
-    [_lineFragments makeObjectsPerformSelector:@selector(_removeFromDOM)];
+    [_lineFragments makeObjectsPerformSelector:@selector(_removeFromTextView)];
 
     _lineFragments = [[CPMutableArray alloc] init];
     _lineFragmentsForRescue = nil;
@@ -681,7 +670,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     for (var i = 0; i < l; i++)
     {
         if (_lineFragmentsForRescue[i]._isInvalid)
-            [_lineFragmentsForRescue[i] _removeFromDOM];
+            [_lineFragmentsForRescue[i] _removeFromTextView];
     }
 }
 
@@ -760,7 +749,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 
         if (!isComplete)
         {
-            [_lineFragmentsForRescue makeObjectsPerformSelector:@selector(_removeFromDOM)];
+            [_lineFragmentsForRescue makeObjectsPerformSelector:@selector(_removeFromTextView)];
             [self _removeAllLineFragments];
         }
 
@@ -1250,7 +1239,11 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 
     if (![self _graphicsPortForTextContainer:lineFragments[0]._textContainer])
     {
-        lineFragments.forEach(function(aFragment) { [aFragment drawElementsAtPoint:aPoint forRange:aRange]; });
+        lineFragments.forEach(function(aFragment)
+        {
+            [aFragment showGlyphsInRange:aRange inTextView:[aFragment._textContainer textView] atPoint:aPoint];
+        });
+
         lineFragments = [self _lineFragmentsInViewWithGlyphRange:aRange];
     }
 
@@ -1537,13 +1530,13 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 {
     [self _lineFragmentsInViewWithGlyphRange:aRange].forEach(function(aFragment)
     {
-        aFragment._runs.forEach(function(aRun) { [aFragment _updateLinesOfRun:aRun]; });
+        aFragment._runs.forEach(function(aRun) { [[aRun element] updateDecorationsAndColors]; });
     });
 }
 
 /* @ignore
-    Returns the line fragments with glyphs in aRange that are in view. Only these have elements, see
-    \c -[_CPLineFragment drawElementsAtPoint:forRange:]. When a text view is scrolled, it is drawn again.
+    Returns the line fragments with glyphs in aRange that are in view. The text of the others may not be in the page yet,
+    see \c -[_CPLineFragment showGlyphsInRange:inTextView:atPoint:]. When a text view is scrolled, it is drawn again.
 */
 - (CPArray)_lineFragmentsInViewWithGlyphRange:(CPRange)aRange
 {
@@ -1958,7 +1951,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     for (var i = 0; i < count; i++)
     {
         if (_lineFragments[i]._textContainer === aContainer)
-            [_lineFragments[i] _removeFromDOM];
+            [_lineFragments[i] _removeFromTextView];
     }
 
     // Without lines there is nothing to fit the text view to, and it keeps its size.
@@ -2475,39 +2468,6 @@ var _objectsInRange = function(aList, aRange)
 // MARK: -
 // MARK: Init methods
 
-- (id)createDOMElementWithText:(CPString)aString andFont:(CPFont)aFont andColor:(CPColor)fgColor
-{
-
-    if (!aString || aString.length === 0)
-        return nil;
-
-    if (!CPDOMAvailable) return nil;
-
-    var style,
-        span = document.createElement("span");
-
-    span.oncontextmenu = span.onmousedown = span.onselectstart = _oncontextmenuhandler;
-
-    style = span.style;
-    style.position = "absolute";
-    style.visibility = "visible";
-    style.padding = "0px";
-    style.margin = "0px";
-    style.whiteSpace = "pre";
-    style.backgroundColor = "transparent";
-    style.font = [aFont cssString];
-
-    if (fgColor)
-        style.color = [fgColor cssString];
-
-    if (CPFeatureIsCompatible(CPJavaScriptInnerTextFeature))
-        span.innerText = aString;
-    else if (CPFeatureIsCompatible(CPJavaScriptTextContentFeature))
-        span.textContent = aString;
-
-    return span;
-}
-
 - (id)initWithRange:(CPRange)aRange textContainer:(CPTextContainer)aContainer textStorage:(CPTextStorage)textStorage
 {
     if (self = [super init])
@@ -2658,165 +2618,6 @@ var _objectsInRange = function(aList, aRange)
     _objectsInRange(_runs, aRange).forEach(function(aRun) { [aRun addDecoration:aDecoration inGlyphRange:aRange]; });
 }
 
-/* @ignore
-    Returns the CSS properties that draw a line below or through text with this font.
-
-    The browser draws the lines that CSS has a style for, and leaves a gap where a letter reaches down through an
-    underline. CSS has no dashes with dots, no double line with a pattern, and no place for a strikethrough other than
-    the usual one. These lines are drawn as a background, which has no such gaps and is behind the letters.
-*/
-- (JSObject)_CSSPropertiesOfDecoration:(_CPTextDecoration)aDecoration font:(CPFont)aFont
-{
-    var isDouble = [aDecoration isDouble],
-        thickness = [aDecoration thicknessForFont:aFont],
-        top = [aDecoration topForFont:aFont],
-        pattern = [aDecoration pattern],
-        lineStyle = isDouble ? (pattern ? nil : "double") : _CPUnderlineCSSStyles[pattern],
-        color = [aDecoration color] ? [[aDecoration color] cssString] : "currentColor";
-
-    if (lineStyle && [aDecoration isAtUsualPlaceForFont:aFont])
-        return {
-            textDecorationLine: [aDecoration isStrikethrough] ? "line-through" : "underline",
-            textDecorationStyle: lineStyle,
-            textDecorationThickness: [aDecoration isThick] ? thickness + "px" : "auto",
-            textDecorationColor: color
-        };
-
-    var lengths = [aDecoration patternLengths] || [1.0],
-        stops = [],
-        x = 0.0;
-
-    // Dashes and gaps take turns.
-    for (var i = 0; i < lengths.length; i++)
-    {
-        var end = x + lengths[i] * thickness;
-
-        stops.push((i % 2 ? "transparent " : color + " ") + x + "px " + end + "px");
-        x = end;
-    }
-
-    var image = "repeating-linear-gradient(90deg, " + stops.join(", ") + ")";
-
-    // The padding makes room for a line that is lower than the letters. It does not change the height of the text.
-    return {
-        backgroundImage: isDouble ? image + ", " + image : image,
-        backgroundPosition: isDouble ? "0px " + top + "px, 0px " + (top + 2.0 * thickness) + "px" : "0px " + top + "px",
-        backgroundSize: "100% " + thickness + "px",
-        backgroundRepeat: "no-repeat",
-        paddingBottom: 4.0 * thickness + "px"
-    };
-}
-
-/* @ignore
-    Returns the underlines and the strikethrough that were added to a run. Each is an object with the ranges of the
-    text that it covers and the CSS properties that draw it. The colors are those of the current drawing appearance.
-*/
-- (CPArray)_linesOfRun:(_CPTextRun)aRun
-{
-    return [aRun decorations].map(function(aDecoration)
-    {
-        return {ranges: [aDecoration ranges], properties: [self _CSSPropertiesOfDecoration:aDecoration font:[aRun font]]};
-    });
-}
-
-/* @ignore
-    Returns the temporary colors and shadows that were added to a run, in the same way as \c -_linesOfRun:. What the
-    run has itself is left out, because its element has it already.
-*/
-- (CPArray)_colorsOfRun:(_CPTextRun)aRun
-{
-    return [aRun temporaryColors].map(function(aPart)
-    {
-        var properties = {};
-
-        if (aPart.color !== [aRun color])
-            properties.color = [aPart.color cssString];
-
-        if (aPart.shadow !== [aRun shadow])
-            properties.textShadow = [aPart.shadow cssString];
-
-        return {ranges: aPart.ranges, properties: properties};
-    });
-}
-
-/* @ignore
-    Returns everything that is drawn inside the element of a run. The colors come first, so the lines are inside their
-    elements. A line without a color of its own takes that of the text around it.
-*/
-- (CPArray)_partsOfRun:(_CPTextRun)aRun
-{
-    return [self _colorsOfRun:aRun].concat([self _linesOfRun:aRun]);
-}
-
-/* @ignore
-    Writes the lines and the temporary colors of a run in its element, if they are not the ones that it shows. This is
-    also the case if a color has another value in the current drawing appearance.
-*/
-- (void)_updateLinesOfRun:(_CPTextRun)aRun
-{
-    if (!aRun.elem)
-        return;
-
-    var parts = [self _partsOfRun:aRun],
-        shownLines = parts.length ? JSON.stringify(parts) : "";
-
-    if (shownLines === (aRun.shownLines || ""))
-        return;
-
-    aRun.shownLines = shownLines;
-    [self _drawLinesOfRun:aRun];
-}
-
-/* @ignore
-    Draws the lines and the temporary colors of a run in its element. They replace those that are there.
-*/
-- (void)_drawLinesOfRun:(_CPTextRun)aRun
-{
-    var string = [aRun string];
-
-    aRun.elem.textContent = "";
-    [self _appendText:string inRange:CPMakeRange(0, string.length) withLines:[self _partsOfRun:aRun] toElement:aRun.elem];
-}
-
-/* @ignore
-    Appends the characters of a string in aRange to an element. Each part that the first line or color covers gets an
-    element of its own. The others are drawn inside these elements and between them.
-*/
-- (void)_appendText:(CPString)aString inRange:(CPRange)aRange withLines:(CPArray)someLines toElement:(DOMElement)anElement
-{
-    if (!aRange.length)
-        return;
-
-    if (!someLines.length)
-    {
-        anElement.append(aString.substr(aRange.location, aRange.length));
-        return;
-    }
-
-    var ranges = someLines[0].ranges,
-        otherLines = someLines.slice(1),
-        location = aRange.location;
-
-    for (var i = 0; i < ranges.length; i++)
-    {
-        var coveredRange = CPIntersectionRange(ranges[i], aRange);
-
-        if (!coveredRange.length)
-            continue;
-
-        [self _appendText:aString inRange:CPMakeRange(location, coveredRange.location - location) withLines:otherLines toElement:anElement];
-
-        var part = document.createElement("span");
-
-        Object.assign(part.style, someLines[0].properties);
-        [self _appendText:aString inRange:coveredRange withLines:otherLines toElement:part];
-        anElement.append(part);
-        location = CPMaxRange(coveredRange);
-    }
-
-    [self _appendText:aString inRange:CPMakeRange(location, CPMaxRange(aRange) - location) withLines:otherLines toElement:anElement];
-}
-
 - (void)invalidate
 {
     _isInvalid = YES;
@@ -2827,55 +2628,16 @@ var _objectsInRange = function(aList, aRange)
     _isInvalid = NO;
 }
 
-- (void)_removeFromDOM
+/* @ignore
+    Takes the line out of the text view that shows it.
+*/
+- (void)_removeFromTextView
 {
-    var l = _runs.length;
-
-    for (var i = 0; i < l; i++)
+    _runs.forEach(function(aRun)
     {
-        var view = [_runs[i] attachmentView];
-
-        if (view && _runs[i].DOMactive)
-        {
-            [view removeFromSuperview];
-
-            // The view is shown again on another line, where it may have room.
-            if (_isClipped)
-                [self _setClipPath:"" ofRun:_runs[i]];
-        }
-
-        /*
-            2026-12-24: Problem: after a text container with visible text was given another text view, the
-            next change of the text raised an exception. Cause: the old text was removed from the text
-            view that the text container has now, but it was still in the one that it had before.
-        */
-        if (_runs[i].elem && _runs[i].DOMactive)
-            _runs[i].elem.parentNode.removeChild(_runs[i].elem);
-
-        _runs[i].elem = nil;
-        _runs[i].DOMactive = NO;
-    }
-}
-
-/* @ignore
-    Sets the CSS clip path of the text or the attachment of a run.
-*/
-- (void)_setClipPath:(CPString)aClipPath ofRun:(_CPTextRun)aRun
-{
-    if (CPDOMAvailable)
-        (aRun.elem || [aRun attachmentView]._DOMElement).style.clipPath = aClipPath;
-}
-
-/* @ignore
-    Gives the element of a run the colors that the text has in the current drawing appearance and theme.
-*/
-- (void)_writeColorsOfRun:(_CPTextRun)aRun
-{
-    if ([aRun color])
-        aRun.elem.style.color = [[aRun color] cssString];
-
-    if ([aRun shadow])
-        aRun.elem.style.textShadow = [[aRun shadow] cssString];
+        [[aRun element] removeFromPage];
+        [aRun setElement:nil];
+    });
 }
 
 /* @ignore
@@ -2974,114 +2736,45 @@ var _objectsInRange = function(aList, aRange)
 }
 
 /* @ignore
-    Shows the glyphs in aRange in the text view, each run with an element of its own. An element is made when its line
-    comes into view, and stays until the text is laid out again.
+    Shows the glyphs in aRange in a text view. Text is made when its line comes into view, and stays until it is laid
+    out again. An attachment is shown at once.
+    @param aTextView the text view of the text container, or \c nil if it has none
+    @param aPoint the origin of the text container in the text view
 */
-- (void)drawElementsAtPoint:(CGPoint)aPoint forRange:(CPRange)aRange
+- (void)showGlyphsInRange:(CPRange)aRange inTextView:(CPTextView)aTextView atPoint:(CGPoint)aPoint
 {
-    var runs = _objectsInRange(_runs, aRange),
-        c = runs.length,
-        orig = CGPointMake(_fragmentRect.origin.x, _fragmentRect.origin.y),
-        textView = _textContainer._textView,
-        appearance = [CPAppearance currentDrawingAppearance],
-        theme = _CPThemeCurrentDrawing();
+    var isInView = aTextView && CGRectIntersectsRect([aTextView exposedRect], _fragmentRect),
+        margin = CGRectGetMaxX(_usedRect) - [_textContainer lineFragmentPadding];
 
-    if (_runs.length === 0)
-        return;
-
-    for (var i = 0; i < c; i++)
+    _objectsInRange(_runs, aRange).forEach(function(aRun)
     {
-        var run = runs[i],
-            view = [run attachmentView];
+        // Without a text view there is nothing that could show the run.
+        if (aTextView && ![aRun element])
+            [aRun setElement:[[_CPTextRunElement alloc] initWithRun:aRun]];
 
-        if (!run.elem && textView && CPRectIntersectsRect([textView exposedRect], _fragmentRect))
-        {
-            run.elem = [self createDOMElementWithText:[run string] andFont:[run font] andColor:[run color]];
+        var element = [aRun element],
+            index = [aRun range].location - _range.location,
+            frame = _glyphsFrames[index];
 
-            if (run.elem)
-            {
-                if ([run wordSpacing])
-                    run.elem.style.wordSpacing = [run wordSpacing] + "px";
+        [element useDrawingAppearance];
 
-                if ([run spacing])
-                    Object.assign(run.elem.style, [run spacing]);
+        if (isInView)
+            [element makeText];
 
-                // The lines that the browser draws are inside this element, so they have the shadow too.
-                if ([run shadow])
-                    run.elem.style.textShadow = [[run shadow] cssString];
-
-                // A new element has no lines yet, see -_updateLinesOfRun:.
-                run.shownLines = "";
-            }
-        }
-
-        /*
-            2026-12-25: Problem: after a change between light and dark, text that was already on the screen kept
-            its old color, although a system color such as +[CPColor textColor] has another value now. Cause: the
-            colors were written once, when the element was made. A dynamic color depends on the appearance and the
-            theme that the view draws with, so the colors are written again when one of them is another one.
-        */
-        else if (run.elem && (run.appearance !== appearance || run.theme !== theme))
-            [self _writeColorsOfRun:run];
-
-        run.appearance = appearance;
-        run.theme = theme;
-
-        if (run.DOMactive && !run.DOMpatched)
-            continue;
-
-        if (!_glyphsFrames)
-            continue;
-
-        var loc = [run range].location - _range.location;
-
-        // Safety bounds check to protect against uninitialized/empty glyph frames or offsets
-        if (loc < 0 || loc >= _glyphsFrames.length || !_glyphsFrames[loc] || !_glyphsOffsets || loc >= _glyphsOffsets.length)
-            continue;
+        // The glyphs have no frames before the typesetter has placed them.
+        if (!frame || [element isPlaced])
+            return;
 
         // The room from the start of the run to the margin. Text past the margin of a clipped line has none.
-        var visibleWidth = CGRectGetMaxX(_usedRect) - [_textContainer lineFragmentPadding] - _glyphsFrames[loc].origin.x;
+        var visibleWidth = margin - CGRectGetMinX(frame);
 
         if (_isClipped && visibleWidth <= 0.0)
-            continue;
+            return;
 
-        orig.x = _glyphsFrames[loc].origin.x + aPoint.x;
-        orig.y = _glyphsFrames[loc].origin.y + aPoint.y + _glyphsOffsets[loc];
-
-        // Without a text view there is nothing that could show an attachment.
-        if (run.elem || (view && textView))
-        {
-            if (run.elem)
-            {
-                run.elem.style.left = (orig.x) + "px";
-                run.elem.style.top = (orig.y) + "px";
-            }
-
-            if (view)
-                [view setFrameOrigin:orig];
-
-            /*
-                Cuts the run off where the line ends. The other sides are 1em further out, because parts of a
-                letter can stand outside its box, for example in an italic font. A run that ends before the
-                line does is not cut.
-            */
-            if (_isClipped)
-                [self _setClipPath:"inset(-1em calc(100% - " + visibleWidth + "px) -1em -1em)" ofRun:run];
-
-            if (!run.DOMactive)
-            {
-                if (view)
-                    [textView addSubview:view];
-
-                if (run.elem)
-                    textView._DOMElement.appendChild(run.elem);
-            }
-
-            run.DOMactive = YES;
-        }
-
-        run.DOMpatched = NO;
-    }
+        [element placeAtPoint:CGPointMake(aPoint.x + CGRectGetMinX(frame), aPoint.y + CGRectGetMinY(frame) + _glyphsOffsets[index])
+                 visibleWidth:_isClipped ? visibleWidth : nil
+                   inTextView:aTextView];
+    });
 }
 
 - (BOOL)isVisuallyIdenticalToFragment:(_CPLineFragment)newLineFragment
@@ -3121,25 +2814,7 @@ var _objectsInRange = function(aList, aRange)
         [_runs[i] moveByGlyphs:rangeOffset];
 
         if (verticalOffset)
-        {
-            var view = [_runs[i] attachmentView];
-
-            // An attachment view is moved through setFrameOrigin:, which also moves it on the
-            // screen. Changing its frame directly would leave it in place, because the next draw's
-            // setFrameOrigin: would then find it already at the new origin and do nothing.
-            if (view)
-            {
-                var viewOrigin = [view frameOrigin];
-
-                [view setFrameOrigin:CGPointMake(viewOrigin.x, viewOrigin.y + verticalOffset)];
-            }
-
-            // A span that has been placed moves with its line. One that has not is placed when drawn.
-            if (_runs[i].elem && _runs[i].elem.style.top)
-                _runs[i].elem.style.top = (parseFloat(_runs[i].elem.style.top) + verticalOffset) + 'px';
-
-            _runs[i].DOMpatched = YES;
-        }
+            [[_runs[i] element] moveDownBy:verticalOffset];
     }
 
     if (!verticalOffset)

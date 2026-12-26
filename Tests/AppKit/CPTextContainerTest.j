@@ -493,16 +493,18 @@
         run = layoutManager._lineFragments[0]._runs[0],
         removedElements = [],
         elementOfTextView = {removeChild: function(anElement) { removedElements.push(anElement); }},
-        elementOfLetters = {parentNode: elementOfTextView};
+        elementOfLetters = {parentNode: elementOfTextView},
+        element = [[_CPTextRunElement alloc] initWithRun:run];
 
-    run.elem = elementOfLetters;
-    run.DOMactive = YES;
+    element._DOMElement = elementOfLetters;
+    element._isInPage = YES;
+    [run setElement:element];
 
     [[textView textContainer] setTextView:nil];
 
     [self assert:1 equals:removedElements.length];
     [self assertTrue:removedElements[0] === elementOfLetters];
-    [self assertNull:run.elem];
+    [self assertNull:[run element]];
     [self assert:@"one" equals:[self textLaidOutBy:layoutManager]];
 }
 

@@ -37,7 +37,7 @@ var CPLayoutManagerTestDrawnLines = [];
 */
 @implementation _CPLayoutManagerTestLineFragment : _CPLineFragment
 
-- (void)drawElementsAtPoint:(CGPoint)aPoint forRange:(CPRange)aRange
+- (void)showGlyphsInRange:(CPRange)aRange inTextView:(CPTextView)aTextView atPoint:(CGPoint)aPoint
 {
     CPLayoutManagerTestDrawnLines.push(CGRectGetMinY(_fragmentRect));
 }
@@ -52,11 +52,11 @@ var CPLayoutManagerTestLineColors = [];
 /*
     Notes the colors of the lines that it would write. Without a browser there is no element to write them in.
 */
-@implementation _CPLayoutManagerTestColoredLineFragment : _CPLineFragment
+@implementation _CPLayoutManagerTestNotingElement : _CPTextRunElement
 
-- (void)_drawLinesOfRun:(_CPTextRun)aRun
+- (void)_writeParts:(CPArray)someParts
 {
-    CPLayoutManagerTestLineColors.push([self _linesOfRun:aRun].map(function(aLine) { return aLine.properties.textDecorationColor; }).join(" "));
+    CPLayoutManagerTestLineColors.push([self _decorationParts].map(function(aLine) { return aLine.properties.textDecorationColor; }).join(" "));
 }
 
 @end
@@ -152,9 +152,9 @@ var CPLayoutManagerTestLineMessages = [];
 /*
     Makes a plain object with a style where a browser would make an element.
 */
-@implementation _CPLayoutManagerTestDrawnLineFragment : _CPLineFragment
+@implementation _CPLayoutManagerTestDrawnElement : _CPTextRunElement
 
-- (id)createDOMElementWithText:(CPString)aString andFont:(CPFont)aFont andColor:(CPColor)fgColor
+- (DOMElement)_newElementForText
 {
     return {style: {}};
 }
@@ -438,6 +438,36 @@ var CPLayoutManagerTestSteps = [];
 - (float)topOfLineAtIndex:(unsigned)anIndex
 {
     return CGRectGetMinY([layoutManager lineFragmentRectForGlyphAtIndex:anIndex effectiveRange:nil]);
+}
+
+/*
+    Returns an object that can say how a run looks in the page. It needs no page for that.
+*/
+- (_CPTextRunElement)elementForRun:(_CPTextRun)aRun
+{
+    return [[_CPTextRunElement alloc] initWithRun:aRun];
+}
+
+/*
+    Shows the first run of the text with an element of this class. A plain object with a style stands in for the page
+    element, and counts as being in the page already.
+*/
+- (void)showFirstRunWithElementOfClass:(Class)aClass
+{
+    var run = layoutManager._lineFragments[0]._runs[0],
+        element = [[aClass alloc] initWithRun:run];
+
+    element._DOMElement = {style: {}};
+    element._isInPage = YES;
+    [run setElement:element];
+}
+
+/*
+    Returns the page element that shows the first run of the text.
+*/
+- (JSObject)pageElementOfFirstRun
+{
+    return [layoutManager._lineFragments[0]._runs[0] element]._DOMElement;
 }
 
 // MARK: - Layout on demand
@@ -996,11 +1026,7 @@ var CPLayoutManagerTestSteps = [];
     [color setDarkTheme:aTheme];
     [text addAttribute:CPForegroundColorAttributeName value:color range:CPMakeRange(0, 3)];
     [self layOutAttributedString:text];
-
-    var run = layoutManager._lineFragments[0]._runs[0];
-
-    run.elem = {style: {}};
-    run.DOMactive = YES;
+    [self showFirstRunWithElementOfClass:[_CPTextRunElement class]];
 }
 
 /*
@@ -1021,7 +1047,7 @@ var CPLayoutManagerTestSteps = [];
         _CPAppearanceEndDrawing(previousAppearance);
     }
 
-    return layoutManager._lineFragments[0]._runs[0].elem.style.color;
+    return [self pageElementOfFirstRun].style.color;
 }
 
 - (void)testDrawnTextTakesTheColorOfAnotherAppearanceOrTheme
@@ -1050,7 +1076,7 @@ var CPLayoutManagerTestSteps = [];
     [self layOutTextWithDynamicColorInDarkTheme:nil];
     [self colorAfterDrawingInAppearanceNamed:CPAppearanceNameAqua theme:theme];
 
-    layoutManager._lineFragments[0]._runs[0].elem.style = {color: @"unchanged"};
+    [self pageElementOfFirstRun].style = {color: @"unchanged"};
 
     [self assert:@"unchanged" equals:[self colorAfterDrawingInAppearanceNamed:CPAppearanceNameAqua theme:theme]];
 }
@@ -1293,7 +1319,7 @@ var CPLayoutManagerTestSteps = [];
     for (var i = 0; i < fragment._runs.length; i++)
     {
         var run = fragment._runs[i],
-            lines = [fragment _linesOfRun:run];
+            lines = [[self elementForRun:run] _decorationParts];
 
         for (var j = 0; j < lines.length; j++)
             for (var k = 0; k < lines[j].ranges.length; k++)
@@ -1319,7 +1345,7 @@ var CPLayoutManagerTestSteps = [];
 {
     [self layOutFourLines];
 
-    return [layoutManager._lineFragments[0] _CSSPropertiesOfDecoration:[_CPTextDecoration underlineWithStyle:aStyle] font:font];
+    return [[self elementForRun:layoutManager._lineFragments[0]._runs[0]] _CSSPropertiesOfDecoration:[_CPTextDecoration underlineWithStyle:aStyle]];
 }
 
 /*
@@ -1481,8 +1507,7 @@ var CPLayoutManagerTestSteps = [];
     [text addAttribute:CPStrikethroughStyleAttributeName value:CPUnderlineStyleSingle range:range];
     [self drawAttributedString:text layoutManagerClass:[_CPLayoutManagerTestLinesLayoutManager class]];
 
-    var fragment = layoutManager._lineFragments[0],
-        lines = [fragment _linesOfRun:fragment._runs[0]];
+    var lines = [[self elementForRun:layoutManager._lineFragments[0]._runs[0]] _decorationParts];
 
     [self assert:[@"line-through"] equals:lines.map(function(aLine) { return aLine.properties.textDecorationLine; })];
 }
@@ -1498,8 +1523,7 @@ var CPLayoutManagerTestSteps = [];
 
     [textView _drawTextInRect:[textView bounds]];
 
-    var fragment = layoutManager._lineFragments[0],
-        lines = [fragment _linesOfRun:fragment._runs[0]];
+    var lines = [[self elementForRun:layoutManager._lineFragments[0]._runs[0]] _decorationParts];
 
     [self assert:1 equals:lines.length];
     [self assert:[@"{0, 7}"] equals:lines[0].ranges.map(CPStringFromRange)];
@@ -1518,7 +1542,7 @@ var CPLayoutManagerTestSteps = [];
 
     var textView = [self textViewWithAttributedString:text layoutManagerClass:[_CPLayoutManagerTestLinesLayoutManager class]];
 
-    [self useElementsThatNoteTheirLines];
+    [self useAnElementThatNotesItsLines];
     [textView _drawTextInRect:[textView bounds]];
     [textView _drawTextInRect:[textView bounds]];
 
@@ -1532,19 +1556,12 @@ var CPLayoutManagerTestSteps = [];
 }
 
 /*
-    Lays the text out again with line fragments that note the lines they write. The first run gets a plain object with
-    a style as its element, which counts as being in the text view already.
+    Shows the first run with an element that notes the lines it writes.
 */
-- (void)useElementsThatNoteTheirLines
+- (void)useAnElementThatNotesItsLines
 {
-    [layoutManager setLineFragmentFactory:[_CPLayoutManagerTestColoredLineFragment class]];
-    [layoutManager textContainerChangedGeometry:firstContainer];
     [layoutManager ensureLayoutForTextContainer:firstContainer];
-
-    var run = layoutManager._lineFragments[0]._runs[0];
-
-    run.elem = {style: {}};
-    run.DOMactive = YES;
+    [self showFirstRunWithElementOfClass:[_CPLayoutManagerTestNotingElement class]];
 }
 
 /*
@@ -1603,8 +1620,7 @@ var CPLayoutManagerTestSteps = [];
     [text addAttribute:CPStrikethroughColorAttributeName value:[CPColor redColor] range:range];
     [self drawAttributedString:text layoutManagerClass:[CPLayoutManager class]];
 
-    var fragment = layoutManager._lineFragments[0],
-        lines = [fragment _linesOfRun:fragment._runs[0]],
+    var lines = [[self elementForRun:layoutManager._lineFragments[0]._runs[0]] _decorationParts],
         expectedLines = [[@"underline", @"double", @"auto", @"currentColor"],
                          [@"line-through", @"solid", @"2px", [[CPColor redColor] cssString]]],
         expectedRanges = [@"{0, 7}", @"{0, 3} {4, 3}"];
@@ -1629,9 +1645,7 @@ var CPLayoutManagerTestSteps = [];
     [text addAttribute:CPStrikethroughStyleAttributeName value:CPUnderlineStylePatternDot range:CPMakeRange(0, 3)];
     [self drawAttributedString:text layoutManagerClass:[CPLayoutManager class]];
 
-    var fragment = layoutManager._lineFragments[0];
-
-    [self assert:0 equals:[fragment _linesOfRun:fragment._runs[0]].length];
+    [self assert:0 equals:[[self elementForRun:layoutManager._lineFragments[0]._runs[0]] _decorationParts].length];
 }
 
 /*
@@ -1642,15 +1656,15 @@ var CPLayoutManagerTestSteps = [];
 {
     [self layOutFourLines];
 
-    var fragment = layoutManager._lineFragments[0],
+    var element = [self elementForRun:layoutManager._lineFragments[0]._runs[0]],
         offset = [_CPTextDecoration strikethroughOffsetForFont:font],
         singleDecoration = [_CPTextDecoration strikethroughWithStyle:CPUnderlineStyleSingle | CPUnderlineStylePatternDashDot offset:offset],
         doubleDecoration = [_CPTextDecoration strikethroughWithStyle:CPUnderlineStyleDouble | CPUnderlineStylePatternDot offset:offset];
 
     [doubleDecoration setColor:[CPColor redColor]];
 
-    var singleLine = [fragment _CSSPropertiesOfDecoration:singleDecoration font:font],
-        doubleLine = [fragment _CSSPropertiesOfDecoration:doubleDecoration font:font];
+    var singleLine = [element _CSSPropertiesOfDecoration:singleDecoration],
+        doubleLine = [element _CSSPropertiesOfDecoration:doubleDecoration];
 
     [self assert:@"0px 5px" equals:singleLine.backgroundPosition];
     [self assert:@"0px 4px, 0px 6px" equals:doubleLine.backgroundPosition];
@@ -1664,7 +1678,7 @@ var CPLayoutManagerTestSteps = [];
 - (void)testAStrikethroughIsDrawnAtTheBaselineOffset
 {
     var textView = [self drawAttributedString:[self attributedStringWithString:@"one" lineSpacing:0.0] layoutManagerClass:[CPLayoutManager class]],
-        fragment = layoutManager._lineFragments[0],
+        element = [self elementForRun:layoutManager._lineFragments[0]._runs[0]],
         offsets = [8.0 / 3.0, 4.0],
         expectedProperties = [[@"solid", undefined], [undefined, @"0px 3px"]];
 
@@ -1678,7 +1692,7 @@ var CPLayoutManagerTestSteps = [];
                                lineFragmentGlyphRange:CPMakeRange(0, 3)
                                       containerOrigin:[textView textContainerOrigin]];
 
-        var properties = [fragment _linesOfRun:fragment._runs[0]][0].properties;
+        var properties = [element _decorationParts][0].properties;
 
         [self assert:expectedProperties[i] equals:[properties.textDecorationStyle, properties.backgroundPosition] message:@"offset " + offsets[i]];
     }
@@ -1700,7 +1714,7 @@ var CPLayoutManagerTestSteps = [];
     var textView = [self textViewWithAttributedString:text layoutManagerClass:[CPLayoutManager class]],
         names = [CPAppearanceNameAqua, CPAppearanceNameDarkAqua, CPAppearanceNameDarkAqua];
 
-    [self useElementsThatNoteTheirLines];
+    [self useAnElementThatNotesItsLines];
 
     for (var i = 0; i < names.length; i++)
     {
@@ -1735,10 +1749,13 @@ var CPLayoutManagerTestSteps = [];
     [self layOutAttributedString:text];
 
     [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 300.0, 20.0) textContainer:firstContainer];
-    [layoutManager setLineFragmentFactory:[_CPLayoutManagerTestDrawnLineFragment class]];
-    [layoutManager textContainerChangedGeometry:firstContainer];
+    [layoutManager ensureLayoutForTextContainer:firstContainer];
 
-    layoutManager._lineFragments[0]._runs[0].DOMactive = YES;
+    var run = layoutManager._lineFragments[0]._runs[0],
+        element = [[_CPLayoutManagerTestDrawnElement alloc] initWithRun:run];
+
+    element._isInPage = YES;
+    [run setElement:element];
 }
 
 /*
@@ -1748,7 +1765,7 @@ var CPLayoutManagerTestSteps = [];
 {
     [self colorAfterDrawingInAppearanceNamed:aName theme:nil];
 
-    return layoutManager._lineFragments[0]._runs[0].elem.style.textShadow;
+    return [self pageElementOfFirstRun].style.textShadow;
 }
 
 /*
@@ -1846,7 +1863,7 @@ var CPLayoutManagerTestSteps = [];
     [self layOutTextWithAttribute:CPKernAttributeName value:3.0];
     [self colorAfterDrawingInAppearanceNamed:CPAppearanceNameAqua theme:nil];
 
-    [self assert:@"3px" equals:layoutManager._lineFragments[0]._runs[0].elem.style.letterSpacing];
+    [self assert:@"3px" equals:[self pageElementOfFirstRun].style.letterSpacing];
 }
 
 // MARK: - Temporary attributes
@@ -1887,7 +1904,7 @@ var CPLayoutManagerTestSteps = [];
     for (var i = 0; i < fragment._runs.length; i++)
     {
         var run = fragment._runs[i],
-            colors = [fragment _colorsOfRun:run];
+            colors = [[self elementForRun:run] _colorParts];
 
         for (var j = 0; j < colors.length; j++)
             parts.push([run string].substr(colors[j].ranges[0].location, colors[j].ranges[0].length) + @" " + colors[j].properties.color);
@@ -2077,7 +2094,7 @@ var CPLayoutManagerTestSteps = [];
     [layoutManager setTemporaryAttributes:@{CPShadowAttributeName: shadow} forCharacterRange:CPMakeRange(4, 3)];
     [textView _drawTextInRect:[textView bounds]];
 
-    var properties = [fragment _colorsOfRun:fragment._runs[0]][0].properties;
+    var properties = [[self elementForRun:fragment._runs[0]] _colorParts][0].properties;
 
     [self assert:[undefined, [shadow cssString]] equals:[properties.color, properties.textShadow]];
 
@@ -2101,12 +2118,11 @@ var CPLayoutManagerTestSteps = [];
                         forCharacterRange:CPMakeRange(4, 3)];
     [textView _drawTextInRect:[textView bounds]];
 
-    var fragment = layoutManager._lineFragments[0],
-        lines = [];
+    var lines = [];
 
-    fragment._runs.forEach(function(aRun)
+    layoutManager._lineFragments[0]._runs.forEach(function(aRun)
     {
-        [fragment _linesOfRun:aRun].forEach(function(aLine)
+        [[self elementForRun:aRun] _decorationParts].forEach(function(aLine)
         {
             lines.push([[aRun string].substr(aLine.ranges[0].location, aLine.ranges[0].length),
                         aLine.properties.textDecorationStyle,
@@ -2132,8 +2148,7 @@ var CPLayoutManagerTestSteps = [];
     [layoutManager addTemporaryAttribute:CPForegroundColorAttributeName value:[CPColor redColor] forCharacterRange:CPMakeRange(4, 3)];
     [textView _drawTextInRect:[textView bounds]];
 
-    var fragment = layoutManager._lineFragments[0],
-        parts = [fragment _partsOfRun:fragment._runs[0]];
+    var parts = [[self elementForRun:layoutManager._lineFragments[0]._runs[0]] _parts];
 
     [self assert:2 equals:parts.length];
     [self assert:[[CPColor redColor] cssString] equals:parts[0].properties.color];
