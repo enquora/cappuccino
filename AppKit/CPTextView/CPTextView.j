@@ -40,6 +40,7 @@
 @import "CPTextView+Editing.j"
 @import "CPTextView+Formatting.j"
 @import "CPTextView+Geometry.j"
+@import "CPTextView+Lists.j"
 @import "CPTextView+Movement.j"
 @import "CPTextView+Ruler.j"
 @import "CPTextView+Selection.j"

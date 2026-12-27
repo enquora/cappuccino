@@ -545,20 +545,536 @@
     [self assert:@">1.>a/>2.>/>3.>b/>4.>c/>5.>d/>6.>e/>7.>f/>8.>g/>9.>h/>10.>i {10, 0}" equals:[self state]];
 }
 
+// MARK: Making and Changing Lists
+
+/*
+    Shows a text in a new text view. A slash stands for a line end.
+*/
+- (void)showText:(CPString)aText
+{
+    [self setUp];
+    [textView setString:aText.replace(/\//g, "\n")];
+}
+
+- (void)placeInsertionPointBefore:(CPString)aText
+{
+    [textView setSelectedRange:CPMakeRange([[textView string] rangeOfString:aText].location, 0)];
+}
+
+- (void)selectFrom:(CPString)aText to:(CPString)anotherText
+{
+    var start = [[textView string] rangeOfString:aText].location;
+
+    [textView setSelectedRange:CPMakeRange(start, CPMaxRange([[textView string] rangeOfString:anotherText]) - start)];
+}
+
+- (CPMenuItem)itemWithTag:(int)aTag
+{
+    var item = [[CPMenuItem alloc] initWithTitle:@"" action:@selector(changeTextList:) keyEquivalent:@""];
+
+    [item setTag:aTag];
+
+    return item;
+}
+
+- (void)applyStyleWithTag:(int)aTag
+{
+    [textView changeTextList:[self itemWithTag:aTag]];
+}
+
+/*
+    Returns the text as in -state, without the selection.
+*/
+- (CPString)textWithMarkers
+{
+    return [self state].split(" ")[0];
+}
+
+- (CPParagraphStyle)styleOfText:(CPString)aText
+{
+    return [[textView textStorage] attribute:CPParagraphStyleAttributeName atIndex:[[textView string] rangeOfString:aText].location effectiveRange:nil];
+}
+
+/*
+    Returns the indent of the first line, that of the other lines, the tail indent and the tab stops.
+*/
+- (CPString)placesOfText:(CPString)aText
+{
+    var style = [self styleOfText:aText],
+        tabStops = [style tabStops].map(function(aTab) { return [aTab location]; });
+
+    return [[style firstLineHeadIndent], [style headIndent], [style tailIndent], tabStops.join(",")].join(" ");
+}
+
+- (void)testTheTagOfTheSenderSelectsTheStyleOfTheList
+{
+    var expected = {
+            0:  @"one/two",
+            1:  @">•>one/>•>two",
+            2:  @">◦>one/>◦>two",
+            3:  @">▪>one/>▪>two",
+            4:  @">⁃>one/>⁃>two",
+            10: @">1.>one/>2.>two",
+            11: @">a.>one/>b.>two",
+            12: @">A.>one/>B.>two",
+            13: @">i.>one/>ii.>two",
+            14: @">I.>one/>II.>two",
+            20: @">1.>one/>2.>two",
+            99: @"one/two"
+        };
+
+    for (var tag in expected)
+    {
+        [self showText:@"one/two"];
+        [self selectFrom:@"one" to:@"two"];
+        [self applyStyleWithTag:parseInt(tag, 10)];
+        [self assert:expected[tag] equals:[self textWithMarkers] message:@"tag " + tag];
+    }
+}
+
+/*
+    A paragraph joins the list next to it if both have the same style. The list above comes first.
+*/
+- (void)testAListFromTheMenuJoinsTheListBesideIt
+{
+    var styles = [[10, @">1.>one/>2.>two/>3.>six"], [11, @">a.>one/>1.>two/>2.>six"], [20, @">1.>one/>1.>two/>2.>six"]];
+
+    for (var i = 0; i < styles.length; i++)
+    {
+        [self showText:@"one/two/six"];
+        [self selectFrom:@"two" to:@"six"];
+        [self applyStyleWithTag:10];
+
+        [self placeInsertionPointBefore:@"one"];
+        [self applyStyleWithTag:styles[i][0]];
+        [self assert:styles[i][1] equals:[self textWithMarkers] message:@"above a list, tag " + styles[i][0]];
+    }
+
+    [self showText:@"one/two/six"];
+    [self placeInsertionPointBefore:@"one"];
+    [self applyStyleWithTag:10];
+    [self placeInsertionPointBefore:@"six"];
+    [self applyStyleWithTag:10];
+    [self assert:@">1.>one/two/>1.>six" equals:[self textWithMarkers]];
+
+    [self placeInsertionPointBefore:@"two"];
+    [self applyStyleWithTag:10];
+    [self assert:@">1.>one/>2.>two/>1.>six" equals:[self textWithMarkers] message:@"between two lists"];
+}
+
+- (void)testItemsKeepTheirLevelWhenTheirListChanges
+{
+    var list = [[CPTextList alloc] initWithMarkerFormat:@"{upper-alpha}." options:0],
+        texts = [@"one", @"two", @"six"],
+        levels = [1, 2, 1];
+
+    [self showText:@"one/two/six"];
+    [self selectFrom:@"one" to:@"six"];
+    [self applyStyleWithTag:10];
+    [self placeInsertionPointBefore:@"two"];
+    [textView insertTab:nil];
+    [self assert:@">1.>one/>1.>two/>2.>six" equals:[self textWithMarkers]];
+
+    [self applyStyleWithTag:1];
+    [self assert:@">1.>one/>•>two/>2.>six" equals:[self textWithMarkers]];
+
+    [self selectFrom:@"one" to:@"six"];
+    [textView setTextList:list];
+
+    for (var i = 0; i < texts.length; i++)
+    {
+        var lists = [[self styleOfText:texts[i]] textLists];
+
+        [self assert:levels[i] equals:[lists count] message:texts[i]];
+        [self assert:@"{upper-alpha}." equals:[[lists lastObject] markerFormat] message:texts[i]];
+    }
+
+    [textView setTextList:nil];
+    [self assert:@"one/two/six" equals:[self textWithMarkers]];
+    [self assert:0 equals:[[[self styleOfText:@"two"] textLists] count]];
+
+    // A plain line becomes an item next to one.
+    [self placeInsertionPointBefore:@"one"];
+    [self applyStyleWithTag:10];
+    [self selectFrom:@"one" to:@"two"];
+    [textView setTextList:list];
+    [self assert:@">A.>one/>B.>two/six" equals:[self textWithMarkers]];
+}
+
+/*
+    The marker of an item stands 11 points behind the start of its level, and the text at the start of the next level.
+    The alignment and the tail indent are those of the paragraph.
+*/
+- (void)testTheLevelOfAnItemSetsItsIndents
+{
+    var style = [[CPParagraphStyle defaultParagraphStyle] mutableCopy],
+        defaultTabStops = [[CPParagraphStyle defaultParagraphStyle] tabStops].map(function(aTab) { return [aTab location]; });
+
+    [style setAlignment:CPCenterTextAlignment];
+    [style setFirstLineHeadIndent:10.0];
+    [style setHeadIndent:20.0];
+    [style setTailIndent:-30.0];
+
+    [self showText:@"one/two"];
+    [[textView textStorage] addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(0, 7)];
+    [self selectFrom:@"one" to:@"two"];
+    [self applyStyleWithTag:10];
+    [self assert:@"0 36 -30 11,36" equals:[self placesOfText:@"one"]];
+    [self assert:@"0 36 -30 11,36" equals:[self placesOfText:@"two"]];
+
+    [self placeInsertionPointBefore:@"two"];
+    [textView insertTab:nil];
+    [self assert:@"36 72 -30 47,72" equals:[self placesOfText:@"two"] message:@"nested"];
+    [self assert:@"0 36 -30 11,36" equals:[self placesOfText:@"one"]];
+
+    [textView deleteBackward:nil];
+    [self assert:@"0 36 -30 11,36" equals:[self placesOfText:@"two"] message:@"no longer nested"];
+
+    [textView deleteBackward:nil];
+    [self assert:@"0 0 -30 " + defaultTabStops.join(",") equals:[self placesOfText:@"two"] message:@"no longer an item"];
+
+    [self assert:CPCenterTextAlignment equals:[[self styleOfText:@"one"] alignment]];
+    [self assert:CPCenterTextAlignment equals:[[self styleOfText:@"two"] alignment]];
+}
+
+- (void)testTheSelectionKeepsItsPlaceWhenMarkersComeAndGo
+{
+    var made = [
+            [CPMakeRange(4, 0), @"ab/>1.>one/two/cd {8, 0}"],
+            [CPMakeRange(6, 0), @"ab/>1.>one/two/cd {10, 0}"],
+            [CPMakeRange(4, 5), @"ab/>1.>one/>2.>two/cd {8, 9}"],
+            [CPMakeRange(3, 7), @"ab/>1.>one/>2.>two/cd {7, 11}"],
+            [CPMakeRange(3, 8), @"ab/>1.>one/>2.>two/cd {7, 12}"]
+        ],
+        removed = [
+            [CPMakeRange(4, 0), @"ab/one/>1.>two/cd {3, 0}"],
+            [CPMakeRange(4, 8), @"ab/one/two/cd {3, 4}"],
+            [CPMakeRange(8, 8), @"ab/one/two/cd {4, 4}"]
+        ];
+
+    for (var i = 0; i < made.length; i++)
+    {
+        [self showText:@"ab/one/two/cd"];
+        [textView setSelectedRange:made[i][0]];
+        [self applyStyleWithTag:10];
+        [self assert:made[i][1] equals:[self state]];
+    }
+
+    for (var i = 0; i < removed.length; i++)
+    {
+        [self setTwoItems];
+        [textView setSelectedRange:removed[i][0]];
+        [textView setTextList:nil];
+        [self assert:removed[i][1] equals:[self state]];
+    }
+}
+
+/*
+    An empty line at the end of the text has no characters that could hold a paragraph style.
+*/
+- (void)testAListInAnEmptyLine
+{
+    [self showText:@""];
+    [self applyStyleWithTag:10];
+    [self assert:@">1.> {4, 0}" equals:[self state]];
+
+    [textView insertText:@"x"];
+    [self assert:@">1.>x {5, 0}" equals:[self state]];
+
+    [self showText:@"one/"];
+    [textView setSelectedRange:CPMakeRange(4, 0)];
+    [self applyStyleWithTag:10];
+    [self assert:@"one/>1.> {8, 0}" equals:[self state]];
+    [self assert:0 equals:[self numberOfListsAtIndex:0]];
+
+    [textView insertText:@"x"];
+    [self assert:@"one/>1.>x {9, 0}" equals:[self state]];
+    [self assert:1 equals:[self numberOfListsAtIndex:8]];
+}
+
+/*
+    The delegate is asked about the paragraphs, without a new text, and hears of one change.
+*/
+- (void)testTheDelegateIsAskedOnceAboutAList
+{
+    var list = [[CPTextList alloc] initWithMarkerFormat:@"{decimal}." options:0],
+        commands = [@selector(insertTab:), @selector(deleteBackward:)],
+        delegate = [[_CPTextListTestDelegate alloc] init];
+
+    [self showText:@"ab/one/two/cd"];
+    [textView setSelectedRange:CPMakeRange(4, 4)];
+    [textView setDelegate:delegate];
+
+    [textView setTextList:list];
+    [self assert:[@"{3, 8} null"] equals:[delegate requests]];
+    [self assert:0 equals:[delegate changeCount]];
+    [self assert:@"ab/one/two/cd {4, 4}" equals:[self state] message:@"the delegate refused"];
+
+    [delegate setAllowsChanges:YES];
+    [textView setTextList:list];
+    [self assert:[@"{3, 8} null", @"{3, 8} null"] equals:[delegate requests]];
+    [self assert:1 equals:[delegate changeCount]];
+    [self assert:@"ab/>1.>one/>2.>two/cd" equals:[self textWithMarkers]];
+
+    for (var i = 0; i < commands.length; i++)
+    {
+        delegate = [[_CPTextListTestDelegate alloc] init];
+
+        [self setTwoItems];
+        [textView setSelectedRange:CPMakeRange(7, 0)];
+        [textView setDelegate:delegate];
+        [textView doCommandBySelector:commands[i]];
+
+        [self assert:[@"{3, 8} null"] equals:[delegate requests] message:CPStringFromSelector(commands[i])];
+        [self assert:@"ab/>1.>one/>2.>two/cd {7, 0}" equals:[self state] message:CPStringFromSelector(commands[i])];
+    }
+}
+
+- (void)testAListInPlainText
+{
+    [self showText:@"one"];
+    [textView setRichText:NO];
+    [textView setTextList:[[CPTextList alloc] initWithMarkerFormat:@"{decimal}." options:0]];
+    [self assert:@"one {0, 0}" equals:[self state]];
+
+    [textView insertTab:nil];
+    [self assert:@">one {1, 0}" equals:[self state]];
+}
+
+- (void)testTheMarkerLooksLikeTheFirstLetter
+{
+    var red = [CPColor redColor],
+        colorsAreRed = [];
+
+    [self showText:@"one"];
+    [[textView textStorage] addAttribute:CPForegroundColorAttributeName value:red range:CPMakeRange(0, 1)];
+    [self applyStyleWithTag:10];
+    [self assert:@">1.>one" equals:[self textWithMarkers]];
+
+    for (var i = 0; i < 7; i++)
+        colorsAreRed.push(!![red isEqual:[[textView textStorage] attribute:CPForegroundColorAttributeName atIndex:i effectiveRange:nil]]);
+
+    [self assert:[YES, YES, YES, YES, YES, NO, NO] equals:colorsAreRed];
+}
+
+/*
+    Returns the tags of the checked menu items.
+*/
+- (CPArray)checkedTags
+{
+    var tags = [0, 1, 2, 3, 4, 10, 11, 12, 13, 14, 20],
+        checkedTags = [];
+
+    for (var i = 0; i < tags.length; i++)
+    {
+        var item = [self itemWithTag:tags[i]];
+
+        [textView validateUserInterfaceItem:item];
+
+        if ([item state] === CPOnState)
+            checkedTags.push(tags[i]);
+    }
+
+    return checkedTags;
+}
+
+- (void)testTheMenuShowsTheStyleOfTheInnermostList
+{
+    [self showText:@"one/two/six"];
+    [self selectFrom:@"one" to:@"two"];
+    [self applyStyleWithTag:20];
+    [self placeInsertionPointBefore:@"two"];
+    [textView insertTab:nil];
+    [self applyStyleWithTag:1];
+
+    [self assert:[1] equals:[self checkedTags]];
+
+    [self placeInsertionPointBefore:@"one"];
+    [self assert:[20] equals:[self checkedTags] message:@"other options than the style with the tag 10"];
+
+    [self placeInsertionPointBefore:@"six"];
+    [self assert:[0] equals:[self checkedTags]];
+}
+
+// MARK: Nested Lists
+
+- (void)testTabJoinsTheNestedListAbove
+{
+    [self showText:@"one/two/six/ten"];
+    [self selectFrom:@"one" to:@"ten"];
+    [self applyStyleWithTag:10];
+
+    [self placeInsertionPointBefore:@"two"];
+    [textView insertTab:nil];
+    [self placeInsertionPointBefore:@"six"];
+    [textView insertTab:nil];
+    [self assert:@">1.>one/>1.>two/>2.>six/>2.>ten" equals:[self textWithMarkers]];
+
+    // The item above is not nested any deeper, so this makes a new list.
+    [textView insertTab:nil];
+    [self assert:@">1.>one/>1.>two/>1.>six/>2.>ten" equals:[self textWithMarkers]];
+    [self assert:3 equals:[[[self styleOfText:@"six"] textLists] count]];
+}
+
+- (void)testTabAndShiftTabInsideTheTextOfAnItem
+{
+    [self assert:@"ab/>1.>o>ne/>2.>two/cd {9, 0}" equals:[self stateAfter:@selector(insertTab:) withSelection:CPMakeRange(8, 0)]];
+    [self assert:@"ab/>1.>>ne/>2.>two/cd {8, 0}" equals:[self stateAfter:@selector(insertTab:) withSelection:CPMakeRange(7, 1)] message:@"a selected letter"];
+    [self assert:@"ab/>1.>one/>2.>two/cd {8, 0}" equals:[self stateAfter:@selector(insertBacktab:) withSelection:CPMakeRange(8, 0)] message:@"not nested"];
+
+    [self stateAfter:@selector(insertTab:) withSelection:CPMakeRange(15, 0)];
+    [textView setSelectedRange:CPMakeRange(16, 0)];
+    [textView insertBacktab:nil];
+    [self assert:@"ab/>1.>one/>2.>two/cd {16, 0}" equals:[self state] message:@"nested"];
+}
+
+- (void)testReturnInAnEmptyNestedItemGoesBackToTheEnclosingList
+{
+    var expected = [@">1.>one/>1.1.>two/>1.2.>", @">1.>one/>1.1.>two/>2.>", @">1.>one/>1.1.>two/"];
+
+    [self showText:@"one/two"];
+    [self selectFrom:@"one" to:@"two"];
+    [self applyStyleWithTag:20];
+    [self placeInsertionPointBefore:@"two"];
+    [textView insertTab:nil];
+    [textView setSelectedRange:CPMakeRange([[textView string] length], 0)];
+
+    for (var i = 0; i < expected.length; i++)
+    {
+        [textView insertNewline:nil];
+        [self assert:expected[i] equals:[self textWithMarkers]];
+    }
+}
+
+// MARK: Numbering
+
+- (void)testReturnReplacesASelectionThatEndsInsideAMarker
+{
+    var insertNewline = @selector(insertNewline:);
+
+    [self assert:@"ab/>1.>/>2.>e/>3.>two/cd {12, 0}" equals:[self stateAfter:insertNewline withSelection:CPMakeRange(4, 5)] message:@"from a marker into the text"];
+    [self assert:@"ab/>1.>/>2.>2.>two/cd {12, 0}" equals:[self stateAfter:insertNewline withSelection:CPMakeRange(4, 8)] message:@"from one marker into the next"];
+    [self assert:@"ab/>1.>o/>2.>two/cd {13, 0}" equals:[self stateAfter:insertNewline withSelection:CPMakeRange(8, 6)] message:@"up to the last tab of a marker"];
+}
+
+- (void)testTheFirstNumberOfAList
+{
+    [self showText:@"one/two"];
+    [self selectFrom:@"one" to:@"two"];
+    [textView setTextList:[[CPTextList alloc] initWithMarkerFormat:@"{decimal}." options:0 startingItemNumber:4]];
+    [self assert:@">4.>one/>5.>two" equals:[self textWithMarkers]];
+
+    [self showText:@"one/two"];
+    [self selectFrom:@"one" to:@"two"];
+    [self applyStyleWithTag:20];
+    [self placeInsertionPointBefore:@"one"];
+    [textView insertTab:nil];
+    [self assert:@">1.1.>one/>1.>two" equals:[self textWithMarkers] message:@"the first item is nested"];
+}
+
+/*
+    There are two lists without a line between them. The last item of the first one goes, together with the first item
+    of the second one.
+*/
+- (void)testTheListAfterTheChangedTextIsNumbered
+{
+    [self showText:@"one/two/six/ten"];
+    [self selectFrom:@"one" to:@"two"];
+    [self applyStyleWithTag:10];
+    [self selectFrom:@"six" to:@"ten"];
+    [textView setTextList:[[CPTextList alloc] initWithMarkerFormat:@"{decimal}." options:0]];
+    [self assert:@">1.>one/>2.>two/>1.>six/>2.>ten" equals:[self textWithMarkers]];
+
+    [textView setSelectedRange:CPMakeRange(8, 16)];
+    [textView deleteForward:nil];
+    [self assert:@">1.>one/>1.>ten {8, 0}" equals:[self state]];
+}
+
+/*
+    The insertion point is in front of the number, which the command deletes.
+*/
+- (void)testADamagedMarkerGetsItsNumberBack
+{
+    [self assert:@"ab/>1.>one/>2.>two/cd {15, 0}" equals:[self stateAfter:@selector(deleteForward:) withSelection:CPMakeRange(12, 0)]];
+}
+
+// MARK: Paste Ruler in Lists
+
+- (void)testAPastedRulerJoinsANestedList
+{
+    [self showText:@"one/two/six/ten"];
+    [self selectFrom:@"one" to:@"two"];
+    [self applyStyleWithTag:10];
+    [self placeInsertionPointBefore:@"two"];
+    [textView insertTab:nil];
+    [textView copyRuler:nil];
+
+    [self selectFrom:@"six" to:@"ten"];
+    [textView pasteRuler:nil];
+    [self assert:@">1.>one/>1.>two/>2.>six/>3.>ten" equals:[self textWithMarkers]];
+    [self assert:2 equals:[[[self styleOfText:@"six"] textLists] count]];
+}
+
+- (void)testAPastedRulerBesideAnotherList
+{
+    [self showText:@"one"];
+    [self applyStyleWithTag:10];
+    [textView copyRuler:nil];
+
+    [self showText:@"one/two"];
+    [self applyStyleWithTag:1];
+    [self placeInsertionPointBefore:@"two"];
+    [textView pasteRuler:nil];
+    [self assert:@">•>one/>1.>two" equals:[self textWithMarkers] message:@"below a list of another style"];
+
+    [self showText:@"one/two"];
+    [self placeInsertionPointBefore:@"two"];
+    [self applyStyleWithTag:10];
+    [self placeInsertionPointBefore:@"one"];
+    [textView pasteRuler:nil];
+    [self assert:@">1.>one/>2.>two" equals:[self textWithMarkers] message:@"above a list of the same style"];
+}
+
+/*
+    The user can change the indents of an item on the ruler. The pasted ruler has them.
+*/
+- (void)testAPastedRulerOfAnItemKeepsItsIndents
+{
+    [self showText:@"one/two"];
+    [self applyStyleWithTag:10];
+
+    var style = [[self styleOfText:@"one"] mutableCopy];
+
+    [style setHeadIndent:50.0];
+    [[textView textStorage] addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(0, 8)];
+    [textView copyRuler:nil];
+
+    [self placeInsertionPointBefore:@"two"];
+    [textView pasteRuler:nil];
+    [self assert:@">1.>one/>2.>two" equals:[self textWithMarkers]];
+    [self assert:@"0 50 0 11,36" equals:[self placesOfText:@"two"]];
+}
+
 @end
 
 /*
-    Records what the text view asks, and refuses it.
+    Records what the text view asks, and refuses it unless it allows changes.
 */
 @implementation _CPTextListTestDelegate : CPObject
 {
-    CPArray requests @accessors(readonly);
+    BOOL    allowsChanges   @accessors;
+    CPArray requests        @accessors(readonly);
+    int     changeCount     @accessors(readonly);
 }
 
 - (id)init
 {
     if (self = [super init])
+    {
+        allowsChanges = NO;
         requests = [];
+        changeCount = 0;
+    }
 
     return self;
 }
@@ -567,7 +1083,12 @@
 {
     requests.push(CPStringFromRange(aRange) + " " + aString);
 
-    return NO;
+    return allowsChanges;
+}
+
+- (void)textDidChange:(CPNotification)aNotification
+{
+    changeCount++;
 }
 
 @end

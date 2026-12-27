@@ -179,6 +179,14 @@ var _CPTextListRomanString = function(anItemNumber)
     _startingItemNumber = anItemNumber;
 }
 
+/* @ignore
+    Returns YES if the list has the marker format aFormat and the options aMask. The starting number does not count.
+*/
+- (BOOL)_hasMarkerFormat:(CPString)aFormat options:(unsigned)aMask
+{
+    return _markerFormat === aFormat && _listOptions === aMask;
+}
+
 /*!
     Returns \c YES if the markers are numbers or letters, and \c NO if they are bullets.
 */
@@ -297,6 +305,18 @@ var CPTextListMarkerFormatKey       = @"CPTextListMarkerFormat",
     return [paragraphStyle textLists] || [];
 }
 
+/* @ignore
+    Returns the text lists of the paragraph before the one that starts at aParagraphStart. There are none before the
+    first paragraph.
+*/
+- (CPArray)_textListsOfParagraphBeforeIndex:(unsigned)aParagraphStart
+{
+    if (aParagraphStart <= 0)
+        return [];
+
+    return [self _textListsOfParagraphAtIndex:[self _paragraphRangeForIndex:aParagraphStart - 1].location];
+}
+
 /*!
     Returns the range of the paragraphs that belong to aList, around anIndex. The paragraphs
     are contiguous: the range ends at the first paragraph on either side that does not belong
@@ -350,22 +370,13 @@ var CPTextListMarkerFormatKey       = @"CPTextListMarkerFormat",
     if (listRange.location === CPNotFound)
         return 0;
 
-    var target = [self _paragraphRangeForIndex:anIndex].location,
-        itemNumber = [aList startingItemNumber] - 1,
-        location = listRange.location;
+    var end = CPMaxRange([self _paragraphRangeForIndex:anIndex]),
+        paragraphRanges = [self _paragraphRangesInRange:CPMakeRange(listRange.location, end - listRange.location)],
+        itemNumber = [aList startingItemNumber] - 1;
 
-    while (location <= target)
-    {
-        var paragraphRange = [self _paragraphRangeForIndex:location];
-
-        if ([[self _textListsOfParagraphAtIndex:location] lastObject] === aList)
+    for (var i = 0; i < paragraphRanges.length; i++)
+        if ([[self _textListsOfParagraphAtIndex:paragraphRanges[i].location] lastObject] === aList)
             itemNumber++;
-
-        if (!paragraphRange.length)
-            break;
-
-        location = CPMaxRange(paragraphRange);
-    }
 
     return MAX(itemNumber, [aList startingItemNumber]);
 }

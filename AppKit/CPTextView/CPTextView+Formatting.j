@@ -517,18 +517,15 @@
 */
 - (void)_alignParagraphsInRange:(CPRange)aRange to:(CPTextAlignment)anAlignment
 {
-    var location = aRange.location;
+    var paragraphRanges = [_textStorage _paragraphRangesInRange:aRange];
 
     [_textStorage beginEditing];
 
-    while (location < CPMaxRange(aRange))
+    for (var i = 0; i < paragraphRanges.length; i++)
     {
-        var paragraphRange = [_textStorage _paragraphRangeForIndex:location],
-            oldStyle = [_textStorage attribute:CPParagraphStyleAttributeName atIndex:location effectiveRange:nil];
+        var oldStyle = [_textStorage attribute:CPParagraphStyleAttributeName atIndex:paragraphRanges[i].location effectiveRange:nil];
 
-        [_textStorage addAttribute:CPParagraphStyleAttributeName value:[self _paragraphStyle:oldStyle withAlignment:anAlignment] range:CPMakeRangeCopy(paragraphRange)];
-
-        location = CPMaxRange(paragraphRange);
+        [_textStorage addAttribute:CPParagraphStyleAttributeName value:[self _paragraphStyle:oldStyle withAlignment:anAlignment] range:paragraphRanges[i]];
     }
 
     [_textStorage endEditing];

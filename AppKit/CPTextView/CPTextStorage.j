@@ -616,12 +616,11 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
 {
     raiseUnlessRangeIsInText(self, aRange);
 
-    var location = aRange.location,
-        end = CPMaxRange(aRange);
+    var paragraphRanges = [self _paragraphRangesInRange:aRange];
 
-    do
+    for (var i = 0; i < paragraphRanges.length; i++)
     {
-        var paragraphRange = [self _paragraphRangeForIndex:location];
+        var paragraphRange = paragraphRanges[i];
 
         // The end of the text, after a line break or in an empty text, has no characters to fix.
         if (!paragraphRange.length)
@@ -638,10 +637,7 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
             [self addAttribute:CPParagraphStyleAttributeName value:paragraphStyle range:restRange];
         else if (restRange.length)
             [self removeAttribute:CPParagraphStyleAttributeName range:restRange];
-
-        location = CPMaxRange(paragraphRange);
     }
-    while (location < end);
 }
 
 @end
@@ -697,6 +693,28 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
 - (CPRange)_paragraphRangeForIndex:(unsigned)anIndex
 {
     return [self _paragraphRangeForRange:CPMakeRange(anIndex, 0)];
+}
+
+/* @ignore
+    Returns the range of each paragraph that has a character in a range, in the order of the text. An empty range
+    stands for the paragraph at that place. At the end of the text that can be an empty one.
+*/
+- (CPArray)_paragraphRangesInRange:(CPRange)aRange
+{
+    var paragraphRanges = [],
+        location = aRange.location,
+        end = MIN(CPMaxRange(aRange), [self length]);
+
+    do
+    {
+        var paragraphRange = [self _paragraphRangeForIndex:location];
+
+        paragraphRanges.push(paragraphRange);
+        location = CPMaxRange(paragraphRange);
+    }
+    while (location < end);
+
+    return paragraphRanges;
 }
 
 /* @ignore
