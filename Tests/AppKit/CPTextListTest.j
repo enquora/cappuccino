@@ -701,6 +701,101 @@
     [self assert:@">A.>one/>B.>two/six" equals:[self textWithMarkers]];
 }
 
+- (void)nestText:(CPString)aText
+{
+    [self placeInsertionPointBefore:aText];
+    [textView insertTab:nil];
+}
+
+/*
+    A list has the items of one level. With one style for items of several levels, each level still counts for itself.
+*/
+- (void)testEachLevelIsNumberedByItselfWhenItsListChanges
+{
+    var expected = {
+            10: @">1.>one/>1.>two/>2.>six/>3.>ten",
+            12: @">A.>one/>A.>two/>B.>six/>C.>ten",
+            20: @">1.>one/>1.1.>two/>2.>six/>3.>ten"
+        };
+
+    for (var tag in expected)
+    {
+        [self showText:@"one/two/six/ten"];
+        [self selectFrom:@"one" to:@"ten"];
+        [self applyStyleWithTag:20];
+        [self nestText:@"two"];
+        [self assert:@">1.>one/>1.1.>two/>2.>six/>3.>ten" equals:[self textWithMarkers]];
+
+        [self selectFrom:@"one" to:@"ten"];
+        [self applyStyleWithTag:parseInt(tag, 10)];
+        [self assert:expected[tag] equals:[self textWithMarkers] message:@"tag " + tag];
+    }
+
+    // Two nested lists do not become one.
+    [self nestText:@"ten"];
+    [self selectFrom:@"one" to:@"ten"];
+    [self applyStyleWithTag:12];
+    [self assert:@">A.>one/>A.>two/>B.>six/>A.>ten" equals:[self textWithMarkers] message:@"two nested lists"];
+}
+
+- (void)testThreeLevelsAreNumberedByThemselvesWhenTheirListsChange
+{
+    [self showText:@"one/two/six/ten"];
+    [self selectFrom:@"one" to:@"ten"];
+    [self applyStyleWithTag:20];
+    [self nestText:@"two"];
+    [self nestText:@"six"];
+    [self nestText:@"six"];
+    [self nestText:@"ten"];
+    [self assert:@">1.>one/>1.1.>two/>1.1.1.>six/>1.2.>ten" equals:[self textWithMarkers]];
+
+    [self selectFrom:@"one" to:@"ten"];
+    [self applyStyleWithTag:12];
+    [self assert:@">A.>one/>A.>two/>A.>six/>B.>ten" equals:[self textWithMarkers]];
+
+    [self selectFrom:@"one" to:@"ten"];
+    [self applyStyleWithTag:20];
+    [self assert:@">1.>one/>1.1.>two/>1.1.1.>six/>1.2.>ten" equals:[self textWithMarkers]];
+}
+
+/*
+    The first item stays above the selection, which begins in the list nested in it.
+*/
+- (void)testAListChangesFromANestedItemOnwards
+{
+    var expected = {
+            10: @">1.>one/>1.>two/>2.>six/>3.>ten",
+            12: @">1.>one/>A.>two/>A.>six/>B.>ten"
+        };
+
+    for (var tag in expected)
+    {
+        [self showText:@"one/two/six/ten"];
+        [self selectFrom:@"one" to:@"ten"];
+        [self applyStyleWithTag:10];
+        [self nestText:@"two"];
+
+        [self selectFrom:@"two" to:@"ten"];
+        [self applyStyleWithTag:parseInt(tag, 10)];
+        [self assert:expected[tag] equals:[self textWithMarkers] message:@"tag " + tag];
+    }
+}
+
+/*
+    A nested item belongs to the item before it, also when that was a plain line.
+*/
+- (void)testAPlainLineAboveANestedItemBeginsTheList
+{
+    [self showText:@"one/two/six/ten"];
+    [self selectFrom:@"two" to:@"ten"];
+    [self applyStyleWithTag:20];
+    [self nestText:@"two"];
+
+    [self selectFrom:@"one" to:@"ten"];
+    [self applyStyleWithTag:20];
+    [self assert:@">1.>one/>1.1.>two/>2.>six/>3.>ten" equals:[self textWithMarkers]];
+}
+
 /*
     The marker of an item stands 11 points behind the start of its level, and the text at the start of the next level.
     The alignment and the tail indent are those of the paragraph.

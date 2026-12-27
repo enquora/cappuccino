@@ -157,9 +157,10 @@ var _CPTextViewLocationAfterReplacement = function(aLocation, aRange, aLength)
 // MARK: Changing the lists of paragraphs
 
 /*!
-    Makes the selected paragraphs, or the paragraph at the insertion point, items of aList. A paragraph that is
-    already an item of a list changes to aList at the same level. With \c nil, the paragraphs are removed from their
-    lists, at every level.
+    Makes the selected paragraphs, or the paragraph at the insertion point, items of a list. A paragraph that is
+    already an item stays at its level. The first paragraph becomes an item of aList, and so do those that follow at
+    the same level, up to the first item of an enclosing list. The other items get lists of their own with the marker
+    format and the options of aList. With \c nil, the paragraphs are removed from their lists, at every level.
     @param aList the list, or \c nil
 */
 - (void)setTextList:(CPTextList)aList
@@ -167,11 +168,44 @@ var _CPTextViewLocationAfterReplacement = function(aLocation, aRange, aLength)
     if (![self isRichText])
         return;
 
+    // The new lists of the paragraph before.
+    var previousLists = nil;
+
     [self _changeTextListsOfParagraphsInRange:[_textStorage _paragraphRangeForRange:_selectionRange] usingFunction:function(someLists)
     {
-        // The innermost list changes, and with it the item keeps its level.
-        return aList ? someLists.slice(0, -1).concat([aList]) : [];
+        if (!aList)
+            return [];
+
+        if (previousLists)
+            previousLists = [self _textListsLikeTextList:aList forItemOfTextLists:someLists afterItemOfTextLists:previousLists];
+        else
+            previousLists = someLists.slice(0, -1).concat([aList]);
+
+        return previousLists;
     }];
+}
+
+/* @ignore
+    Returns the lists for an item of someLists that takes the style of aList and stays at its level. The item before it
+    is in previousLists now. The item is nested in the same lists as that one. It joins the list there at its own
+    level, if that has the style of aList, and begins a new list otherwise.
+
+    2026-12-26: Problem: a style from the menu for items of several levels numbered them all as one list: "1.", nested
+    "2.", then "3." Cause: every item got the same list, whatever its level. But a list has the items of one level.
+*/
+- (CPArray)_textListsLikeTextList:(CPTextList)aList forItemOfTextLists:(CPArray)someLists afterItemOfTextLists:(CPArray)previousLists
+{
+    // A plain paragraph becomes an item of the first level.
+    var innermostLevel = MAX(0, someLists.length - 1),
+        enclosingLists = previousLists.slice(0, innermostLevel).concat(someLists.slice(previousLists.length, innermostLevel)),
+        format = [aList markerFormat],
+        options = [aList listOptions],
+        list = previousLists[innermostLevel];
+
+    if (![list _hasMarkerFormat:format options:options])
+        list = [[CPTextList alloc] initWithMarkerFormat:format options:options];
+
+    return enclosingLists.concat([list]);
 }
 
 /* @ignore
@@ -210,7 +244,7 @@ var _CPTextViewLocationAfterReplacement = function(aLocation, aRange, aLength)
 
 /* @ignore
     Gives each paragraph in aParagraphsRange the lists that aFunction returns for its present ones, with the indents
-    and tab stops of its new level.
+    and tab stops of its new level. The function is called once for each paragraph, in the order of the text.
 */
 - (void)_changeTextListsOfParagraphsInRange:(CPRange)aParagraphsRange usingFunction:(Function)aFunction
 {
