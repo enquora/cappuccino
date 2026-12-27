@@ -902,6 +902,54 @@
     [self assert:@"cccccccc---" equals:[self centeredCharacters]];
 }
 
+/*
+    The first line is indented by 20 points, and its ruler goes to the second line.
+*/
+- (void)testPasteRulerLaysOutAndDrawsTheLines
+{
+    [self showFourLinesInWidth:300.0];
+
+    var delegate = [[_CPTextViewTestListeningDelegate alloc] init],
+        origin = [textView textContainerOrigin],
+        style = [[CPParagraphStyle defaultParagraphStyle] mutableCopy],
+        startOfLine = function(anIndex)
+        {
+            return CGRectGetMinX([[textView layoutManager] boundingRectForGlyphRange:CPMakeRange(anIndex, 1) inTextContainer:[textView textContainer]]);
+        };
+
+    [style setFirstLineHeadIndent:20.0];
+    [[textView textStorage] addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(0, 14)];
+
+    [textView setSelectedRange:CPMakeRange(1, 0)];
+    [textView copyRuler:nil];
+    [textView setSelectedRange:CPMakeRange(15, 0)];
+    [textView setDelegate:delegate];
+    textView._dirtyRect = nil;
+
+    [self assert:5.0 equals:startOfLine(14)];
+    [textView pasteRuler:nil];
+    [self assert:25.0 equals:startOfLine(14)];
+    [self assert:5.0 equals:startOfLine(29) message:@"the last line"];
+
+    [self assertTrue:[textView needsDisplay] && CGRectContainsRect(textView._dirtyRect, CGRectOffset([self rectOfLineAtCharacterIndex:14], origin.x, origin.y))];
+    [self assert:[@"typing attributes"] equals:[delegate messages].filter(function(aMessage) { return aMessage === @"typing attributes"; })];
+}
+
+- (void)testPasteRulerNeedsARulerOnThePasteboard
+{
+    [self setThreeParagraphs];
+    [[CPPasteboard pasteboardWithName:CPRulerPboard] declareTypes:[] owner:nil];
+    [[theWindow undoManager] removeAllActions];
+
+    [textView setSelectedRange:CPMakeRange(5, 1)];
+    [textView alignCenter:nil];
+    [textView pasteRuler:nil];
+    [self assert:@"----cccc---" equals:[self centeredCharacters]];
+
+    [[theWindow undoManager] undo];
+    [self assert:@"-----------" equals:[self centeredCharacters] message:@"the alignment was the last change"];
+}
+
 // MARK: - Context menu
 
 - (CPArray)titlesOfEnabledItemsInMenu:(CPMenu)aMenu
