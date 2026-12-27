@@ -175,6 +175,21 @@ var _CPCopyPlaceholder = '-';
         anElement.textContent = _CPCopyPlaceholder;
 }
 
+/*
+    Clears the hidden element and moves the browser's insertion point into it, so that the element receives the browser's
+    next paste event.
+*/
++ (void)moveInsertionPointToElement
+{
+    if (!CPDOMAvailable || !_CPNativeInputField)
+        return;
+
+    [self cancelCurrentInputSessionIfNeeded];
+
+    if (window.getSelection)
+        window.getSelection().collapse(_CPNativeInputField, 0);
+}
+
 + (void)focusForClipboardOfTextView:(CPTextView)textview
 {
     if (!CPDOMAvailable)

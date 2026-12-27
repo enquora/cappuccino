@@ -29,15 +29,16 @@
 @import "_CPRTFParser.j"
 @import "_CPRTFProducer.j"
 
-@global CPApp
-
 /*
     Copy, Cut and Paste: what a text view puts on a pasteboard, what it takes from it, and the spaces around a pasted
     word. Dragged text has a pasteboard of its own, see CPTextView+Dragging.j.
 
-    CPPlatformPasteboard connects the general pasteboard with the system clipboard. For a key such as Command-V, the
-    browser sends a clipboard event, and CPPlatformPasteboard then asks the first responder to copy, to delete or to
-    paste. For a menu item or a button there is no such event, and the commands here do the work.
+    CPPlatformPasteboard connects the general pasteboard with the system clipboard. paste: does the same work whoever
+    sends it: a menu item, also with its key, a button or the application.
+
+    For Copy and Cut with a key, the browser sends a clipboard event, and CPPlatformPasteboard then asks the first
+    responder to copy and to delete. For a menu item or a button there is no such event, and the commands here do the
+    work.
 */
 @implementation CPTextView (Clipboard)
 
@@ -105,14 +106,19 @@
 
 /*!
     Pastes the contents of the clipboard at the insertion point or over the selection. A rich text view pastes rich
-    text with its attributes.
+    text with its attributes, and images.
     @param sender the object requesting this
 */
 - (void)paste:(id)sender
 {
-    [CPPlatformPasteboard _pasteForActionOfSender:sender usingFunction:function()
+    [CPPlatformPasteboard _updateGeneralPasteboardAndPerform:function(someImages)
     {
-        [self _pasteString:[self _stringForPasting]];
+        if (![self isRichText])
+            [self _pasteString:[self _plainStringForPasting]];
+        else if ([someImages count])
+            [self _insertImagesFromItemProviders:someImages];
+        else
+            [self _pasteString:[self _stringForPasting]];
     }];
 }
 
@@ -122,54 +128,10 @@
 */
 - (void)pasteAsPlainText:(id)sender
 {
-    [CPPlatformPasteboard _pasteForActionOfSender:sender usingFunction:function()
+    [CPPlatformPasteboard _updateGeneralPasteboardAndPerform:function()
     {
         [self _pasteString:[self _plainStringForPasting]];
     }];
-}
-
-/* @ignore
-    Pastes after a paste event of the browser. The general pasteboard is already up to date with the system clipboard,
-    and anRTFString is the RTF on the system clipboard, or an empty string. With Shift or Option, the text is pasted
-    without its attributes.
-*/
-- (void)_pasteFromGeneralPasteboardWithRTF:(CPString)anRTFString
-{
-    var richText = [self isRichText] ? [self _richTextFromGeneralPasteboardWithRTF:anRTFString] : nil;
-
-    if (richText)
-    {
-        var withoutAttributes = [[CPApp currentEvent] modifierFlags] & (CPShiftKeyMask | CPAlternateKeyMask);
-
-        [self _pasteString:withoutAttributes && [richText length] ? [richText string] : richText];
-        return;
-    }
-
-    // The delay prevents flickering.
-    setTimeout(function()
-    {
-        [self _pasteString:[self _plainStringForPasting]];
-    }, 20);
-}
-
-/* @ignore
-    Returns the text with attributes that a paste event brings, or nil if it brings only plain text.
-
-    RTF that differs from the RTF on the general pasteboard was copied elsewhere. Otherwise the text was copied in the
-    application, and the archive on the general pasteboard is the better source.
-*/
-- (CPAttributedString)_richTextFromGeneralPasteboardWithRTF:(CPString)anRTFString
-{
-    var pasteboard = [CPPasteboard generalPasteboard],
-        text = nil;
-
-    if (!anRTFString || anRTFString === [pasteboard stringForType:CPRTFPboardType])
-        text = [pasteboard _objectFromArchiveForType:_CPASPboardType];
-
-    if (!text && anRTFString)
-        text = [[_CPRTFParser new] parseRTF:anRTFString];
-
-    return text;
 }
 
 // MARK: -

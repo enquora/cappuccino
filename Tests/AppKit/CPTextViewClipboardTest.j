@@ -25,7 +25,9 @@
     sends a clipboard event to the hidden element in which text views type. For a menu item it sends none, and the
     asynchronous Clipboard API is used.
 
-    The tests need no DOM. Plain objects stand for the element, the browser's events and the Clipboard API.
+    The tests need no DOM. Plain objects stand for the element, the browser's events and the Clipboard API. A press of
+    Command-V takes the whole way: the window sees the key, the browser sends its event to the element, and the event
+    goes on to the window unless it is stopped.
 */
 
 @import <AppKit/AppKit.j>
@@ -33,6 +35,7 @@
 @class CPPlatformPasteboard
 @class _CPNativeInputManager
 @class _CPTextViewClipboardTestField
+@class _CPTextViewClipboardTestMenuView
 
 @global CPApp
 
@@ -44,6 +47,9 @@
     /* What the hidden element listens to: pairs of an event's name and a function. */
     CPArray     listeners;
     JSObject    element;
+
+    /* Handles the keys and the clipboard events that reach the window. */
+    CPPlatformPasteboard    windowPasteboard;
 
     /* The questions for the text on the system clipboard, and the texts written to it. */
     CPArray     readings;
@@ -72,6 +78,9 @@
     delayedFunctions = [];
 
     [[CPPasteboard generalPasteboard] declareTypes:[] owner:nil];
+
+    windowPasteboard = [[CPPlatformPasteboard alloc] init];
+    windowPasteboard.supportsNativeCopyAndPaste = YES;
 
     [self showText:@"one two three"];
     [self makeElement];
@@ -139,22 +148,27 @@
     return @"{\\rtf1\\ansi{\\fonttbl\\f0\\fswiss Helvetica;}\\f0\\fs40 " + aString + @"}";
 }
 
+- (CPEvent)keyEventWithCharacters:(CPString)someCharacters modifierFlags:(unsigned)someFlags
+{
+    return [CPEvent keyEventWithType:CPKeyDown
+                            location:CGPointMakeZero()
+                       modifierFlags:someFlags
+                           timestamp:0
+                        windowNumber:[theWindow windowNumber]
+                             context:nil
+                          characters:someCharacters
+         charactersIgnoringModifiers:someCharacters.toLowerCase()
+                           isARepeat:NO
+                             keyCode:0
+                         isActionKey:NO];
+}
+
 /*
     From now on, the action that is sent comes from a key.
 */
 - (void)pressKeyWithModifierFlags:(unsigned)someFlags
 {
-    CPApp._currentEvent = [CPEvent keyEventWithType:CPKeyDown
-                                           location:CGPointMakeZero()
-                                      modifierFlags:someFlags
-                                          timestamp:0
-                                       windowNumber:[theWindow windowNumber]
-                                            context:nil
-                                         characters:@"c"
-                        charactersIgnoringModifiers:@"c"
-                                          isARepeat:NO
-                                            keyCode:0
-                                        isActionKey:YES];
+    CPApp._currentEvent = [self keyEventWithCharacters:@"c" modifierFlags:someFlags];
 }
 
 // MARK: - Stand-ins for the browser
@@ -175,9 +189,11 @@
         {
             listeners = [];
             element = {
+                nodeName: "DIV",
                 style: {},
                 innerHTML: "",
-                addEventListener: function(aType, aFunction) { listeners.push([aType, aFunction]); }
+                addEventListener: function(aType, aFunction) { listeners.push([aType, aFunction]); },
+                contains: function(aNode) { return aNode === element; }
             };
 
             return element;
@@ -187,6 +203,9 @@
     try
     {
         [_CPNativeInputManager initialize];
+
+        /* An element of a page returns a string. */
+        element.contentEditable = "" + !!element.contentEditable;
     }
     finally
     {
@@ -205,12 +224,24 @@
 */
 - (JSObject)sendEvent:(CPString)aType withData:(JSObject)someData files:(CPArray)someFiles
 {
+    return [self sendEvent:aType toNode:element withData:someData files:someFiles];
+}
+
+/*
+    As above, for the element or another node of the page. A paste event then goes on to the window, unless it is
+    stopped.
+*/
+- (JSObject)sendEvent:(CPString)aType toNode:(JSObject)aNode withData:(JSObject)someData files:(CPArray)someFiles
+{
     var result = {},
         isPrevented = NO,
+        isStopped = NO,
         savedSetTimeout = global.setTimeout,
         event = {
             type: aType,
+            target: aNode,
             preventDefault: function() { isPrevented = YES; },
+            stopPropagation: function() { isStopped = YES; },
             clipboardData: {
                 files: someFiles,
                 getData: function(aFormat) { return someData[aFormat] || ""; },
@@ -222,14 +253,15 @@
 
     try
     {
-        if (element["on" + aType])
-            element["on" + aType](event);
+        if (aNode === element)
+            listeners.forEach(function(aListener)
+            {
+                if (aListener[0] === aType)
+                    aListener[1](event);
+            });
 
-        listeners.forEach(function(aListener)
-        {
-            if (aListener[0] === aType)
-                aListener[1](event);
-        });
+        if (aType === "paste" && !isStopped)
+            [windowPasteboard nativePasteEvent:event];
     }
     finally
     {
@@ -247,6 +279,63 @@
 
     delayedFunctions = [];
     functions.forEach(function(aFunction) { aFunction(); });
+}
+
+/*
+    Presses Command-V while aNode has the focus. The window gets the key first. The browser then sends its paste event,
+    unless the key was stopped. someData holds the strings on the system clipboard.
+*/
+- (void)pressPasteKeyInNode:(JSObject)aNode withData:(JSObject)someData
+{
+    var isStopped = NO,
+        keyEvent = [self keyEventWithCharacters:@"v" modifierFlags:CPPlatformActionKeyMask];
+
+    keyEvent._DOMEvent = { target: aNode, preventDefault: function() { isStopped = YES; }, stopPropagation: function() {} };
+    [windowPasteboard windowMaySendKeyEvent:keyEvent];
+
+    if (![windowPasteboard windowShouldSuppressKeyEvent])
+        [CPApp sendEvent:keyEvent];
+
+    if (!isStopped && ![windowPasteboard windowShouldStopPropagation])
+        [self sendEvent:@"paste" toNode:aNode withData:someData files:[]];
+}
+
+/*
+    Gives the window a menu with Paste, whose key is Command-V.
+*/
+- (void)addMenuWithPaste
+{
+    var menu = [[CPMenu alloc] initWithTitle:@"Edit"],
+        view = [[_CPTextViewClipboardTestMenuView alloc] initWithFrame:CGRectMakeZero()];
+
+    [menu addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+    [view setMenu:menu];
+    [[theWindow contentView] addSubview:view];
+}
+
+/*
+    Calls aFunction, and returns how often a text view received paste: meanwhile.
+*/
+- (int)numberOfPasteMessagesDuring:(Function)aFunction
+{
+    var count = 0,
+        paste = class_replaceMethod([CPTextView class], @selector(paste:), function(aReceiver, aSelector, aSender)
+        {
+            count++;
+
+            return paste(aReceiver, aSelector, aSender);
+        });
+
+    try
+    {
+        aFunction();
+    }
+    finally
+    {
+        class_replaceMethod([CPTextView class], @selector(paste:), paste);
+    }
+
+    return count;
 }
 
 /*
@@ -509,21 +598,295 @@
     [self assert:@"one TWO threetwo {16, 0}" equals:[self state]];
 }
 
-- (void)testPasteWithAKeyIsLeftToTheBrowser
+/*
+    A menu item can have a key that the browser knows too, such as Shift-Command-V. The menu item pastes, and the
+    browser must not paste as well.
+*/
+- (void)testTheKeyOfAMenuItemPastesInPlaceOfTheBrowser
 {
+    var actions = [[@selector(paste:), @"one TWO threeTWO {16, 0}"], [@selector(pasteAsPlainText:), @"one TWO threetwo {16, 0}"]];
+
     [textView setSelectedRange:CPMakeRange(4, 3)];
     [textView copy:nil];
-    [textView setSelectedRange:CPMakeRange(13, 0)];
-    [self pressKeyWithModifierFlags:CPCommandKeyMask];
+
+    for (var i = 0; i < actions.length; i++)
+    {
+        var isStopped = NO,
+            keyEvent = [self keyEventWithCharacters:@"V" modifierFlags:CPPlatformActionKeyMask | CPShiftKeyMask];
+
+        keyEvent._DOMEvent = { target: element, preventDefault: function() { isStopped = YES; }, stopPropagation: function() {} };
+        CPApp._currentEvent = keyEvent;
+
+        [self showText:@"one two three"];
+        [self questionAfterAction:actions[i][0]].answer(@"two");
+        [self assert:actions[i][1] equals:[self state]];
+        [self assertTrue:isStopped message:actions[i][0]];
+    }
+}
+
+// MARK: - Command-V
+
+/*
+    A page can read the clipboard only during the browser's paste event. The key waits for it, and the browser gets the
+    key first. Other keys with a V, and Command-V in a field of the page, do not wait.
+*/
+- (void)testCommandVInATextViewWaitsForThePasteEvent
+{
+    var field = { nodeName: "INPUT" },
+        presses = [
+            [element, @"v", CPPlatformActionKeyMask, YES],
+            [element, @"V", CPPlatformActionKeyMask | CPAlphaShiftKeyMask, YES],
+            [element, @"V", CPPlatformActionKeyMask | CPShiftKeyMask, NO],
+            [element, @"v", CPPlatformActionKeyMask | CPAlternateKeyMask, NO],
+            [element, @"v", CPCommandKeyMask | CPControlKeyMask, NO],
+            [element, @"v", 0, NO],
+            [element, @"b", CPPlatformActionKeyMask, NO],
+            [field, @"v", CPPlatformActionKeyMask, NO]
+        ];
+
+    for (var i = 0; i < presses.length; i++)
+    {
+        var keyEvent = [self keyEventWithCharacters:presses[i][1] modifierFlags:presses[i][2]],
+            waits = presses[i][3],
+            message = @"press " + i;
+
+        keyEvent._DOMEvent = { target: presses[i][0] };
+        [windowPasteboard windowMaySendKeyEvent:keyEvent];
+
+        [self assert:waits equals:[windowPasteboard windowShouldSuppressKeyEvent] message:message];
+        [self assert:waits equals:[windowPasteboard windowShouldNotStopPropagation] message:message];
+    }
+}
+
+/*
+    The word is pasted in one piece and with its attributes, and Undo removes it in one step, however often it is
+    pasted. A paste only reads the pasteboard. A word that was selected by a double-click gets a space in front of it.
+*/
+- (void)testCommandVPastesAWordInOnePieceAnyNumberOfTimes
+{
+    var pasteboard = [CPPasteboard generalPasteboard],
+        undoManager = [theWindow undoManager],
+        kindsOfText = [
+            [YES, [@"one TWO three {13, 0}", @"one TWO three TWO {17, 0}", @"one TWO three TWO TWO {21, 0}", @"one TWO three TWO TWO TWO {25, 0}"]],
+            [NO,  [@"one TWO three {13, 0}", @"one TWO three two {17, 0}", @"one TWO three two two {21, 0}", @"one TWO three two two two {25, 0}"]]
+        ];
+
+    textView._previousSelectionGranularity = CPSelectByWord;
+
+    for (var i = 0; i < kindsOfText.length; i++)
+    {
+        var isRichText = kindsOfText[i][0],
+            states = kindsOfText[i][1],
+            kind = isRichText ? @"rich text" : @"plain text";
+
+        [self showText:@"one two three"];
+        [textView setRichText:isRichText];
+
+        var data = [self dataAfterCopyingRange:CPMakeRange(4, 3)],
+            types = [[pasteboard types] copy],
+            changeCount = [pasteboard changeCount];
+
+        [[CPRunLoop currentRunLoop] limitDateForMode:CPDefaultRunLoopMode];
+        [undoManager removeAllActions];
+
+        for (var paste = 1; paste < states.length; paste++)
+        {
+            var message = kind + @", paste " + paste;
+
+            [self pressPasteKeyInNode:element withData:data];
+
+            [self assert:states[paste] equals:[self state] message:message];
+            [self assert:0 equals:[undoManager groupingLevel] message:message];
+            [self assert:changeCount equals:[pasteboard changeCount] message:message];
+            [self assert:types equals:[pasteboard types] message:message];
+            [self assert:@"two" equals:[pasteboard stringForType:CPStringPboardType] message:message];
+        }
+
+        for (var paste = states.length - 1; paste > 0; paste--)
+        {
+            [undoManager undo];
+            [self assert:states[paste - 1] equals:[self state] message:kind + @", Undo of paste " + paste];
+        }
+
+        [self assertFalse:[undoManager canUndo] message:kind];
+    }
+
+    [self assert:0 equals:delayedFunctions.length message:@"nothing waits for a timer"];
+}
+
+/*
+    A page may read a text that it has copied itself without a question to the user. The browser does not get the key
+    then, so it can neither paste nor type anything.
+*/
+- (void)testCommandVPastesTextThatWasCopiedHereWithoutTheBrowser
+{
+    var undoManager = [theWindow undoManager],
+        states = [@"one TWO three {13, 0}", @"one TWO three TWO {17, 0}", @"one TWO three TWO TWO {21, 0}", @"one TWO three TWO TWO TWO {25, 0}"];
+
+    textView._previousSelectionGranularity = CPSelectByWord;
+
+    var data = [self dataAfterCopyingRange:CPMakeRange(4, 3)],
+        press = function() { [self pressPasteKeyInNode:element withData:data]; };
+
+    [[CPRunLoop currentRunLoop] limitDateForMode:CPDefaultRunLoopMode];
+    [undoManager removeAllActions];
+
+    for (var i = 1; i < states.length; i++)
+    {
+        readings = [];
+        [self withClipboardAPIPerform:press];
+        [self assert:1 equals:readings.length message:@"paste " + i];
+        [self assert:states[i - 1] equals:[self state] message:@"no paste event, paste " + i];
+
+        readings[0].answer(@"two");
+        [self assert:states[i] equals:[self state] message:@"paste " + i];
+    }
+
+    for (var i = states.length - 1; i > 0; i--)
+    {
+        [undoManager undo];
+        [self assert:states[i - 1] equals:[self state] message:@"Undo of paste " + i];
+    }
+
+    [self assertFalse:[undoManager canUndo]];
+}
+
+/*
+    Returns whether Command-V waits for the browser's paste event, in a browser with the Clipboard API.
+*/
+- (BOOL)commandVWaitsForThePasteEvent
+{
+    var keyEvent = [self keyEventWithCharacters:@"v" modifierFlags:CPPlatformActionKeyMask],
+        result = NO;
+
+    keyEvent._DOMEvent = { target: element };
 
     [self withClipboardAPIPerform:function()
     {
-        [textView paste:nil];
-        [textView pasteAsPlainText:nil];
+        [windowPasteboard windowMaySendKeyEvent:keyEvent];
+        result = [windowPasteboard windowShouldSuppressKeyEvent];
     }];
 
-    [self assert:0 equals:readings.length];
+    /* The next key ends the waiting. */
+    [windowPasteboard windowMaySendKeyEvent:[self keyEventWithCharacters:@"a" modifierFlags:0]];
+
+    return result;
+}
+
+- (void)testCommandVNeedsThePasteEventIfTheClipboardMayHaveChanged
+{
+    [self assertTrue:[self commandVWaitsForThePasteEvent] message:@"nothing was copied here"];
+
+    var data = [self dataAfterCopyingRange:CPMakeRange(4, 3)];
+    [self assertFalse:[self commandVWaitsForThePasteEvent] message:@"a text was copied here"];
+
+    [self questionAfterAction:@selector(paste:)].answer(@"");
+    [self assertTrue:[self commandVWaitsForThePasteEvent] message:@"the clipboard holds no text, but perhaps an image"];
+
+    [self sendEvent:@"paste" withData:data files:[]];
+    [self assertFalse:[self commandVWaitsForThePasteEvent] message:@"the clipboard still holds the RTF that was copied here"];
+
+    [self questionAfterAction:@selector(paste:)].answer(@"other");
+    [self assertTrue:[self commandVWaitsForThePasteEvent] message:@"a text from elsewhere"];
+}
+
+- (void)testCommandVPutsTheBrowsersInsertionPointIntoTheElementForThePasteEvent
+{
+    var nodes = [],
+        contents = nil;
+
+    element.innerHTML = "x";
+    window.getSelection = function()
+    {
+        return { collapse: function(aNode, anOffset) { nodes.push(aNode); contents = element.innerHTML; } };
+    };
+
+    try
+    {
+        [self assertTrue:[self commandVWaitsForThePasteEvent]];
+    }
+    finally
+    {
+        delete window.getSelection;
+    }
+
+    [self assert:1 equals:nodes.length];
+    [self assertTrue:nodes[0] === element];
+    [self assert:"" equals:contents message:@"nothing is left from the typing"];
+}
+
+/*
+    The browser's copy event reaches the element first and then the window, which has copy: sent once more. The pasteboard
+    changes a second time, and still holds what is on the system clipboard.
+*/
+- (void)testCommandVNeedsNoPasteEventAfterCommandCWithAMenuItem
+{
+    var menu = [[CPMenu alloc] initWithTitle:@"Edit"],
+        view = [[_CPTextViewClipboardTestMenuView alloc] initWithFrame:CGRectMakeZero()],
+        event = {
+            type: "copy",
+            target: element,
+            preventDefault: function() {},
+            stopPropagation: function() {},
+            clipboardData: { setData: function(aFormat, aString) {} }
+        };
+
+    [menu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+    [view setMenu:menu];
+    [[theWindow contentView] addSubview:view];
+    [textView setSelectedRange:CPMakeRange(4, 3)];
+
+    [self sendEvent:@"copy" withData:{} files:[]];
+
+    var changeCount = [[CPPasteboard generalPasteboard] changeCount];
+
+    [windowPasteboard nativeCopyOrCutEvent:event];
+    [self assertTrue:([[CPPasteboard generalPasteboard] changeCount] > changeCount) message:@"the menu item copies too"];
+    [self assert:@"two" equals:[[CPPasteboard generalPasteboard] stringForType:CPStringPboardType]];
+    [self assertFalse:[self commandVWaitsForThePasteEvent]];
+}
+
+/*
+    With and without a menu item for it.
+*/
+- (void)testCommandVSendsPasteOnce
+{
+    var data = [self dataAfterCopyingRange:CPMakeRange(4, 3)],
+        press = function() { [self pressPasteKeyInNode:element withData:data]; };
+
+    [self assert:1 equals:[self numberOfPasteMessagesDuring:press] message:@"without a menu item"];
+    [self assert:@"one TWO threeTWO {16, 0}" equals:[self state]];
+
+    [self addMenuWithPaste];
+    [self assert:1 equals:[self numberOfPasteMessagesDuring:press] message:@"with a menu item"];
+    [self assert:@"one TWO threeTWOTWO {19, 0}" equals:[self state]];
+
+    [textView setEditable:NO];
+    [self assert:0 equals:[self numberOfPasteMessagesDuring:press] message:@"the menu item is disabled"];
+    [self assert:@"one TWO threeTWOTWO {19, 0}" equals:[self state]];
+}
+
+- (void)testCommandVDoesNotChangeReadOnlyText
+{
+    var data = [self dataAfterCopyingRange:CPMakeRange(4, 3)];
+
+    [textView setEditable:NO];
+    [self pressPasteKeyInNode:element withData:data];
     [self assert:@"one TWO three {13, 0}" equals:[self state]];
+}
+
+/*
+    The hidden element can lose the focus. The browser then sends the event to the page, and only the window handles it.
+*/
+- (void)testCommandVPastesIfTheHiddenElementDoesNotHaveTheFocus
+{
+    var data = [self dataAfterCopyingRange:CPMakeRange(4, 3)],
+        body = { nodeName: "BODY" },
+        press = function() { [self pressPasteKeyInNode:body withData:data]; };
+
+    [self addMenuWithPaste];
+    [self assert:1 equals:[self numberOfPasteMessagesDuring:press]];
+    [self assert:@"one TWO threeTWO {16, 0}" equals:[self state]];
 }
 
 // MARK: - The browser's events
@@ -605,15 +968,15 @@
 
     [self sendEvent:@"paste" withData:{ "text/plain": @"big", "text/rtf": [self RTFWithText:@"big"] } files:[]];
     [self assert:@"one TWO threeONEBIG {19, 0}" equals:[self state]];
-    [self assert:[CPStringPboardType] equals:[pasteboard types]];
+    [self assert:[CPStringPboardType, CPRTFPboardType] equals:[pasteboard types]];
     [self assert:@"big" equals:[pasteboard stringForType:CPStringPboardType]];
+
+    [self questionAfterAction:@selector(paste:)].answer(@"big");
+    [self assert:@"one TWO threeONEBIGBIG {22, 0}" equals:[self state] message:@"the pasteboard has the attributes for a menu item too"];
 
     [self dataAfterCopyingRange:CPMakeRange(4, 3)];
     [self sendEvent:@"paste" withData:{ "text/plain": @"other" } files:[]];
-    [self assert:@"one TWO threeONEBIG {19, 0}" equals:[self state]];
-
-    [self runDelayedFunctions];
-    [self assert:@"one TWO threeONEBIGother {24, 0}" equals:[self state]];
+    [self assert:@"one TWO threeONEBIGBIGother {27, 0}" equals:[self state]];
     [self assert:[CPStringPboardType] equals:[pasteboard types]];
 }
 
@@ -638,86 +1001,27 @@
     [textView setRichText:NO];
 
     [self sendEvent:@"paste" withData:data files:[]];
-    [self assert:@"one TWO three {13, 0}" equals:[self state]];
-
-    [self runDelayedFunctions];
     [self assert:@"one TWO threetwo {16, 0}" equals:[self state]];
 
     [self sendEvent:@"paste" withData:{} files:[]];
-    [self runDelayedFunctions];
     [self assert:@"one TWO threetwotwo {19, 0}" equals:[self state] message:@"an event without a text brings what was copied here"];
 }
 
 /*
-    From now on, the window handles each paste event after the hidden element, as it does in a page.
-*/
-- (void)letTheWindowHandlePasteEvents
-{
-    var windowPasteboard = [[CPPlatformPasteboard alloc] init];
-
-    windowPasteboard.supportsNativeCopyAndPaste = YES;
-    listeners.push(["paste", function(anEvent) { [windowPasteboard nativePasteEvent:anEvent]; }]);
-}
-
-/*
-    A paste only reads the pasteboard, so the same text can be pasted any number of times. A word that was selected by a
-    double-click gets a space in front of it each time.
-*/
-- (void)testPasteWithAKeyLeavesThePasteboardAsItIs
-{
-    var pasteboard = [CPPasteboard generalPasteboard],
-        expectedStates = [
-            [YES, @"one TWO three TWO {17, 0}", @"one TWO three TWO TWO {21, 0}"],
-            [NO,  @"one TWO three two {17, 0}", @"one TWO three two two {21, 0}"]
-        ];
-
-    [self letTheWindowHandlePasteEvents];
-    [self pressKeyWithModifierFlags:CPCommandKeyMask];
-    textView._previousSelectionGranularity = CPSelectByWord;
-
-    for (var i = 0; i < expectedStates.length; i++)
-    {
-        var isRichText = expectedStates[i][0],
-            message = isRichText ? @"rich text" : @"plain text";
-
-        [self showText:@"one two three"];
-        [textView setRichText:isRichText];
-
-        var data = [self dataAfterCopyingRange:CPMakeRange(4, 3)],
-            types = [[pasteboard types] copy],
-            changeCount = [pasteboard changeCount];
-
-        for (var paste = 1; paste <= 2; paste++)
-        {
-            [self sendEvent:@"paste" withData:data files:[]];
-            [self runDelayedFunctions];
-
-            [self assert:expectedStates[i][paste] equals:[self state] message:message + @", paste " + paste];
-            [self assert:changeCount equals:[pasteboard changeCount] message:message + @", paste " + paste];
-            [self assert:types equals:[pasteboard types] message:message + @", paste " + paste];
-            [self assert:@"two" equals:[pasteboard stringForType:CPStringPboardType] message:message + @", paste " + paste];
-        }
-    }
-}
-
-/*
     A system clipboard can change the line ends of a text. It is still the text that was copied here, so it keeps its
-    attributes. The window handles the same event after the hidden element, and must see that too, or the text would
-    lose its attributes for the next time.
+    attributes, however often it is pasted.
 */
 - (void)testTextCopiedHereKeepsItsAttributesIfAPasteEventHasOtherLineEnds
 {
     var data = { "text/plain": @"one\r\ntwo" };
 
-    [self letTheWindowHandlePasteEvents];
     [self showText:@"one\ntwo"];
-    [self pressKeyWithModifierFlags:CPCommandKeyMask];
     [self dataAfterCopyingRange:CPMakeRange(0, 7)];
 
-    [self sendEvent:@"paste" withData:data files:[]];
+    [self pressPasteKeyInNode:element withData:data];
     [self assert:@"one\\nTWOone\\nTWO {14, 0}" equals:[self state]];
 
-    [self sendEvent:@"paste" withData:data files:[]];
+    [self pressPasteKeyInNode:element withData:data];
     [self assert:@"one\\nTWOone\\nTWOone\\nTWO {21, 0}" equals:[self state] message:@"for the second time"];
 }
 
@@ -728,7 +1032,6 @@
     [self dataAfterCopyingRange:CPMakeRange(0, 7)];
 
     [self sendEvent:@"paste" withData:{ "text/plain": @"two\r\none" } files:[]];
-    [self runDelayedFunctions];
     [self assert:@"TWO\\nonetwo\\none {14, 0}" equals:[self state]];
 }
 
@@ -748,19 +1051,16 @@
     {
         [textView setRichText:NO];
         [self sendEvent:@"paste" withData:{} files:files];
-        [self runDelayedFunctions];
         [self assert:0 equals:insertedItems.length message:@"plain text has no images"];
 
         [textView setRichText:YES];
         [self sendEvent:@"paste" withData:{} files:files];
-        [self runDelayedFunctions];
         [self assert:1 equals:insertedItems.length];
         [self assert:1 equals:insertedItems[0].length];
         [self assertTrue:[insertedItems[0][0] hasItemConformingToTypeIdentifier:@"image/png"]];
         [self assert:@"one TWO three {13, 0}" equals:[self state]];
 
         [self sendEvent:@"paste" withData:{ "text/plain": @"other" } files:files];
-        [self runDelayedFunctions];
         [self assert:1 equals:insertedItems.length];
         [self assert:@"one TWO threeother {18, 0}" equals:[self state]];
     }
@@ -787,6 +1087,20 @@
 - (CPRange)selectedRange
 {
     return CPMakeRange(1, 3);
+}
+
+@end
+
+/*
+    Gives its menu the keys that the window receives, as the menu bar does.
+*/
+@implementation _CPTextViewClipboardTestMenuView : CPView
+{
+}
+
+- (BOOL)performKeyEquivalent:(CPEvent)anEvent
+{
+    return [[self menu] performKeyEquivalent:anEvent];
 }
 
 @end

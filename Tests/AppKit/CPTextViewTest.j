@@ -295,14 +295,14 @@
 
     // The system clipboard still holds the copied text, so the rich text is pasted.
     [textView setSelectedRange:CPMakeRange(length, 0)];
-    [CPPlatformPasteboard _updateGeneralPasteboardWithString:@"My"];
+    [CPPlatformPasteboard _updateGeneralPasteboardWithString:@"My" RTF:nil];
     [textView paste:nil];
 
     [self assert:stringValue + @"My" equals:[textView stringValue]];
     [self assert:[font cssString] equals:[[[textView textStorage] attribute:CPFontAttributeName atIndex:length effectiveRange:nil] cssString]];
 
     // Text copied elsewhere replaces the internal pasteboard, and is pasted as plain text.
-    [CPPlatformPasteboard _updateGeneralPasteboardWithString:@"other"];
+    [CPPlatformPasteboard _updateGeneralPasteboardWithString:@"other" RTF:nil];
     [textView paste:nil];
 
     [self assert:stringValue + @"Myother" equals:[textView stringValue]];

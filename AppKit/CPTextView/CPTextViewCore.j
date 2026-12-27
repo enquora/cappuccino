@@ -34,6 +34,7 @@
 @import "_CPCaret.j"
 
 @class CPMenu;
+@class CPPlatformPasteboard;
 @class _CPNativeInputManager;
 
 @protocol CPTextViewDelegate <CPTextDelegate>
@@ -519,6 +520,13 @@ CPSelectByParagraph = 2;
 
 - (void)keyDown:(CPEvent)event
 {
+    // Command-V comes here if the application has no menu item for it.
+    if ([CPPlatformPasteboard _isPasteKeyEvent:event])
+    {
+        [self paste:self];
+        return;
+    }
+
     [[_window platformWindow] _propagateCurrentDOMEvent:YES];
 
     if ([event _isActionOrCommandEvent])
