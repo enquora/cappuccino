@@ -21,13 +21,14 @@
  */
 
 /*
-    Tests of Copy, Cut and Paste in a text view. Text reaches the system clipboard in two ways. For a key, the browser
-    sends a clipboard event to the hidden element in which text views type. For a menu item it sends none, and the
-    asynchronous Clipboard API is used.
+    These tests cover Copy, Cut and Paste in a text view. The system clipboard is accessed in two ways. After a key press,
+    the browser sends a clipboard event to the hidden element that receives keyboard input for text views. After a click
+    on a menu item it sends no such event, and the asynchronous Clipboard API is used.
 
-    The tests need no DOM. Plain objects stand for the element, the browser's events and the Clipboard API. A press of
-    Command-V takes the whole way: the window sees the key, the browser sends its event to the element, and the event
-    goes on to the window unless it is stopped.
+    The tests do not need a DOM. Plain JavaScript objects replace the hidden element, the browser's events and the
+    Clipboard API. A simulated Command-V follows the same path as in a browser: the window receives the key event, the
+    hidden element receives the paste event, and the window receives the paste event too unless its propagation is
+    stopped.
 */
 
 @import <AppKit/AppKit.j>
@@ -44,18 +45,18 @@
     CPWindow    theWindow;
     CPTextView  textView;
 
-    /* What the hidden element listens to: pairs of an event's name and a function. */
+    /* The event listeners of the hidden element, each a pair of an event name and a function. */
     CPArray     listeners;
     JSObject    element;
 
-    /* Handles the keys and the clipboard events that reach the window. */
+    /* The object that handles the key events and clipboard events of the window. */
     CPPlatformPasteboard    windowPasteboard;
 
-    /* The questions for the text on the system clipboard, and the texts written to it. */
+    /* The pending requests to read the system clipboard, and the strings that were written to it. */
     CPArray     readings;
     CPArray     writtenStrings;
 
-    /* What the browser's events have put off for a moment. */
+    /* The functions that were passed to setTimeout while a browser event was handled. */
     CPArray     delayedFunctions;
 }
 
@@ -64,7 +65,7 @@
     /* Sets the global CPApp, which AppKit uses. */
     [[CPApplication alloc] init];
 
-    /* Titled, so that it can become the key window. */
+    /* The window has a title bar because a window without one cannot become the key window. */
     theWindow = [[CPWindow alloc] initWithContentRect:CGRectMake(0.0, 0.0, 400.0, 300.0) styleMask:CPTitledWindowMask];
     [theWindow makeKeyWindow];
 
@@ -93,7 +94,8 @@
 }
 
 /*
-    Shows a text in which "two" has 20 points and the rest 12, with the insertion point at its end.
+    Sets the text of the text view to aString, with "two" at 20 points and the rest at 12 points, and places the insertion
+    point at the end.
 */
 - (void)showText:(CPString)aString
 {
@@ -105,8 +107,8 @@
 }
 
 /*
-    Returns the characters of a text. Those with 20 points are capital letters. An image is shown as @, and the
-    characters that end a line as \n and \r.
+    Returns the characters of aText. Characters at 20 points are returned as capital letters, images as @, and line
+    breaks as \n and \r.
 */
 - (CPString)charactersOfText:(CPAttributedString)aText
 {
@@ -141,7 +143,7 @@
 }
 
 /*
-    Returns RTF as another application writes it, with a text of 20 points.
+    Returns RTF that contains aString at 20 points and differs from the RTF that Cappuccino produces.
 */
 - (CPString)RTFWithText:(CPString)aString
 {
@@ -164,7 +166,7 @@
 }
 
 /*
-    From now on, the action that is sent comes from a key.
+    Makes a key-down event the current event, so that actions sent afterwards appear to come from a key.
 */
 - (void)pressKeyWithModifierFlags:(unsigned)someFlags
 {
@@ -174,7 +176,7 @@
 // MARK: - Stand-ins for the browser
 
 /*
-    Has the hidden element made for typing, from a document that is a plain object.
+    Makes _CPNativeInputManager create its hidden element, with a plain object in place of the document.
 */
 - (void)makeElement
 {
@@ -204,7 +206,7 @@
     {
         [_CPNativeInputManager initialize];
 
-        /* An element of a page returns a string. */
+        /* In a browser, contentEditable is a string even if it was set to a Boolean value. */
         element.contentEditable = "" + !!element.contentEditable;
     }
     finally
@@ -219,8 +221,8 @@
 }
 
 /*
-    Sends the hidden element a clipboard event. someData holds the clipboard's strings by their type. Returns what the
-    application has put on the clipboard, in the same form.
+    Sends a clipboard event to the hidden element. someData maps each type on the system clipboard to its string. Returns
+    the data that the application wrote to the clipboard, in the same format.
 */
 - (JSObject)sendEvent:(CPString)aType withData:(JSObject)someData files:(CPArray)someFiles
 {
@@ -228,8 +230,9 @@
 }
 
 /*
-    As above, for the element or another node of the page. A paste event then goes on to the window, unless it is
-    stopped.
+    Sends a clipboard event to aNode, which is the hidden element or another node of the page. A paste event is then sent
+    to the window as well, unless its propagation was stopped. The arguments and the result are the same as for
+    -sendEvent:withData:files:.
 */
 - (JSObject)sendEvent:(CPString)aType toNode:(JSObject)aNode withData:(JSObject)someData files:(CPArray)someFiles
 {
@@ -282,8 +285,8 @@
 }
 
 /*
-    Presses Command-V while aNode has the focus. The window gets the key first. The browser then sends its paste event,
-    unless the key was stopped. someData holds the strings on the system clipboard.
+    Simulates Command-V while aNode has the focus. The window receives the key event first. The paste event is then sent to
+    aNode, unless the key event was stopped. someData maps each type on the system clipboard to its string.
 */
 - (void)pressPasteKeyInNode:(JSObject)aNode withData:(JSObject)someData
 {
@@ -301,7 +304,7 @@
 }
 
 /*
-    Gives the window a menu with Paste, whose key is Command-V.
+    Adds a menu to the window that contains a Paste item with the key equivalent Command-V.
 */
 - (void)addMenuWithPaste
 {
@@ -314,7 +317,7 @@
 }
 
 /*
-    Calls aFunction, and returns how often a text view received paste: meanwhile.
+    Calls aFunction and returns the number of paste: messages that text views received during the call.
 */
 - (int)numberOfPasteMessagesDuring:(Function)aFunction
 {
@@ -339,8 +342,9 @@
 }
 
 /*
-    Calls aFunction as in a browser that has the Clipboard API. A question for the text is kept, and the test answers it
-    later. Views would look for their elements while aFunction runs, so it must not change what they show.
+    Calls aFunction with a simulated Clipboard API. Each request to read the clipboard is added to readings, and the test
+    completes it later. CPDOMAvailable is YES during the call, so aFunction must not change the display of a view, which
+    would then try to use DOM elements that do not exist.
 */
 - (void)withClipboardAPIPerform:(Function)aFunction
 {
@@ -431,7 +435,7 @@
 }
 
 /*
-    Some browsers let a page write to the clipboard, but not read it.
+    Copy must also work in a browser that lets the page write to the clipboard but not read it.
 */
 - (void)testCopyFromAMenuDoesNotDependOnReadingTheClipboard
 {
@@ -456,7 +460,8 @@
 }
 
 /*
-    A field is edited in the window's field editor. Some fields, such as a token field, have an element of their own.
+    Most text fields are edited in the window's field editor, but some, such as a token field, use their own DOM element.
+    Both kinds are tested.
 */
 - (void)testFieldsCopyToTheSystemClipboardInTheSameWay
 {
@@ -489,7 +494,8 @@
 }
 
 /*
-    Without the Clipboard API, Cut and Copy in the menu of a field could not reach the system clipboard.
+    Without the Clipboard API, the Cut and Copy items in the menu of a field cannot write to the system clipboard, so they
+    must be disabled.
 */
 - (void)testTheMenuOfAFieldOffersCutAndCopyIfThePageCanWriteToTheClipboard
 {
@@ -533,7 +539,8 @@
 // MARK: - Paste from a menu
 
 /*
-    Sends the text view an action that asks for the text on the system clipboard once. Returns the question.
+    Sends anAction to the text view, asserts that it requests the text on the system clipboard exactly once, and returns
+    that request. The test completes the request by calling its answer or refuse function.
 */
 - (JSObject)questionAfterAction:(SEL)anAction
 {
@@ -599,8 +606,8 @@
 }
 
 /*
-    A menu item can have a key that the browser knows too, such as Shift-Command-V. The menu item pastes, and the
-    browser must not paste as well.
+    The key equivalent of a menu item, such as Shift-Command-V, may also be a paste shortcut of the browser. The browser
+    must not paste in addition to the menu item.
 */
 - (void)testTheKeyOfAMenuItemPastesInPlaceOfTheBrowser
 {
@@ -627,8 +634,8 @@
 // MARK: - Command-V
 
 /*
-    A page can read the clipboard only during the browser's paste event. The key waits for it, and the browser gets the
-    key first. Other keys with a V, and Command-V in a field of the page, do not wait.
+    Command-V in a text view is held back until the browser's paste event, because the simulated browser here has no
+    Clipboard API. Other key combinations with V, and Command-V in an input element of the page, are not held back.
 */
 - (void)testCommandVInATextViewWaitsForThePasteEvent
 {
@@ -659,8 +666,8 @@
 }
 
 /*
-    The word is pasted in one piece and with its attributes, and Undo removes it in one step, however often it is
-    pasted. A paste only reads the pasteboard. A word that was selected by a double-click gets a space in front of it.
+    Every Command-V must insert the whole word with its attributes, and every Undo must remove one whole word. Pasting must
+    not change the general pasteboard. Because the word was selected by word, a space is inserted before it.
 */
 - (void)testCommandVPastesAWordInOnePieceAnyNumberOfTimes
 {
@@ -715,8 +722,8 @@
 }
 
 /*
-    A page may read a text that it has copied itself without a question to the user. The browser does not get the key
-    then, so it can neither paste nor type anything.
+    If the application copied the text itself, Command-V reads it through the Clipboard API. The key event is not passed
+    on to the browser, so no paste event is sent.
 */
 - (void)testCommandVPastesTextThatWasCopiedHereWithoutTheBrowser
 {
@@ -752,7 +759,7 @@
 }
 
 /*
-    Returns whether Command-V waits for the browser's paste event, in a browser with the Clipboard API.
+    Returns whether Command-V is held back until the browser's paste event when the Clipboard API is available.
 */
 - (BOOL)commandVWaitsForThePasteEvent
 {
@@ -767,7 +774,7 @@
         result = [windowPasteboard windowShouldSuppressKeyEvent];
     }];
 
-    /* The next key ends the waiting. */
+    /* Any other key event discards the Command-V event that is held back. */
     [windowPasteboard windowMaySendKeyEvent:[self keyEventWithCharacters:@"a" modifierFlags:0]];
 
     return result;
@@ -816,8 +823,8 @@
 }
 
 /*
-    The browser's copy event reaches the element first and then the window, which has copy: sent once more. The pasteboard
-    changes a second time, and still holds what is on the system clipboard.
+    The browser's copy event reaches the hidden element first and then the window, which causes copy: to be sent again. The
+    change count of the general pasteboard increases a second time, but its text still matches the system clipboard.
 */
 - (void)testCommandVNeedsNoPasteEventAfterCommandCWithAMenuItem
 {
@@ -847,7 +854,8 @@
 }
 
 /*
-    With and without a menu item for it.
+    Command-V must send paste: exactly once, whether or not a menu item has it as a key equivalent. If that menu item is
+    disabled, paste: must not be sent.
 */
 - (void)testCommandVSendsPasteOnce
 {
@@ -876,7 +884,8 @@
 }
 
 /*
-    The hidden element can lose the focus. The browser then sends the event to the page, and only the window handles it.
+    If the hidden element has lost the browser's focus, the paste event is sent to the body of the page, and only the window
+    handles it.
 */
 - (void)testCommandVPastesIfTheHiddenElementDoesNotHaveTheFocus
 {
@@ -892,8 +901,8 @@
 // MARK: - The browser's events
 
 /*
-    Selects a range, and sends the events of Copy from the browser. Returns what is then on the clipboard. The insertion
-    point goes to the end of the text.
+    Selects aRange, sends the browser's copy event to the hidden element, and places the insertion point at the end of the
+    text. Returns the data that the application wrote to the clipboard.
 */
 - (JSObject)dataAfterCopyingRange:(CPRange)aRange
 {
@@ -939,7 +948,8 @@
 }
 
 /*
-    RTF does not carry images. The pasteboard of the application does, and is used for text that was copied here.
+    The RTF that the application writes does not include images, but the archive on the general pasteboard does. Text that
+    was copied in the application must therefore be pasted from the general pasteboard.
 */
 - (void)testTheBrowsersPasteEventBringsBackWhatWasCopiedHere
 {
@@ -955,7 +965,8 @@
 }
 
 /*
-    The first text is the same as the one that was copied here, but another application has copied it since.
+    The first paste event contains the same characters that the application copied, but different RTF, as if another
+    application had copied the same word afterwards. The text must then be pasted from the event's RTF.
 */
 - (void)testTheBrowsersPasteEventBringsTextFromElsewhere
 {
@@ -1008,8 +1019,8 @@
 }
 
 /*
-    A system clipboard can change the line ends of a text. It is still the text that was copied here, so it keeps its
-    attributes, however often it is pasted.
+    The system clipboard may convert the line endings of a text. The text must still be recognized as the one that the
+    application copied, and it must keep its attributes every time it is pasted.
 */
 - (void)testTextCopiedHereKeepsItsAttributesIfAPasteEventHasOtherLineEnds
 {
@@ -1036,7 +1047,8 @@
 }
 
 /*
-    Such as a screenshot. If there is also a text, that is pasted.
+    A rich text view must insert an image from the clipboard, such as a screenshot. If the clipboard also contains text,
+    only the text must be pasted.
 */
 - (void)testTheBrowsersPasteEventBringsAnImage
 {
@@ -1073,7 +1085,8 @@
 @end
 
 /*
-    A field that is edited in an element of its own, as a token field is. Its selection is given.
+    A text field that, like a token field, is edited in its own DOM element instead of the field editor. Its selected range
+    is fixed, because the tests have no DOM element from which it could be read.
 */
 @implementation _CPTextViewClipboardTestField : CPTextField
 {
@@ -1092,7 +1105,7 @@
 @end
 
 /*
-    Gives its menu the keys that the window receives, as the menu bar does.
+    A view that passes the key equivalents it receives to its menu, as the menu bar does.
 */
 @implementation _CPTextViewClipboardTestMenuView : CPView
 {

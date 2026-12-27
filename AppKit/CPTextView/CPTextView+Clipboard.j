@@ -30,15 +30,15 @@
 @import "_CPRTFProducer.j"
 
 /*
-    Copy, Cut and Paste: what a text view puts on a pasteboard, what it takes from it, and the spaces around a pasted
-    word. Dragged text has a pasteboard of its own, see CPTextView+Dragging.j.
+    This category implements the Copy, Cut and Paste commands of a text view, including the spaces that are inserted or
+    removed around a pasted word. Dragging uses a separate pasteboard and is implemented in CPTextView+Dragging.j.
 
-    CPPlatformPasteboard connects the general pasteboard with the system clipboard. paste: does the same work whoever
-    sends it: a menu item, also with its key, a button or the application.
+    CPPlatformPasteboard synchronizes the general pasteboard with the system clipboard. paste: behaves the same whether
+    it is sent by a menu item, a key equivalent, a button or the application.
 
-    For Copy and Cut with a key, the browser sends a clipboard event, and CPPlatformPasteboard then asks the first
-    responder to copy and to delete. For a menu item or a button there is no such event, and the commands here do the
-    work.
+    When the user copies or cuts with a key, the browser sends a clipboard event, and CPPlatformPasteboard sends copy:
+    and, for Cut, deleteBackward: to the first responder. A menu item or a button causes no clipboard event, so copy:
+    and cut: do all of the work themselves.
 */
 @implementation CPTextView (Clipboard)
 
@@ -55,7 +55,7 @@
     var text = [_textStorage attributedSubstringFromRange:CPMakeRangeCopy(_selectionRange)],
         pasteboard = [CPPasteboard generalPasteboard];
 
-    // FIXME: Without a selection, an empty text takes the place of what was copied before.
+    // FIXME: If nothing is selected, the contents of the general pasteboard are replaced with an empty string.
     [self _writeText:text toPasteboard:pasteboard];
 
     if (_selectionRange.length)
@@ -77,8 +77,8 @@
 }
 
 /* @ignore
-    Writes aText to a pasteboard in every form that the text view supports. The archive keeps what RTF does not yet
-    carry, such as images.
+    Writes aText to aPasteboard in every format that the text view supports. The archive preserves content that the RTF
+    producer does not support yet, such as images.
 */
 - (void)_writeText:(CPAttributedString)aText toPasteboard:(CPPasteboard)aPasteboard
 {
@@ -97,7 +97,7 @@
 
     [aPasteboard setString:string forType:CPStringPboardType];
 
-    // Whether the text was selected by words decides about the spaces around it when it is pasted.
+    // The selection granularity determines whether spaces are adjusted around the text when it is pasted.
     [aPasteboard setString:_previousSelectionGranularity + "" forType:_CPSmartPboardType];
 }
 
@@ -105,8 +105,8 @@
 // MARK: Paste
 
 /*!
-    Pastes the contents of the clipboard at the insertion point or over the selection. A rich text view pastes rich
-    text with its attributes, and images.
+    Pastes the contents of the clipboard at the insertion point, or in place of the selection. A rich text view keeps the
+    attributes of the pasted text and also accepts images.
     @param sender the object requesting this
 */
 - (void)paste:(id)sender
@@ -138,8 +138,8 @@
 // MARK: Pasting text
 
 /* @ignore
-    Inserts a string or an attributed string in place of the selection. If the text was selected by words when it was
-    copied, it gets the spaces that separate it from the words around it.
+    Inserts a string or an attributed string in place of the selection. If the text was selected by word when it was
+    copied, spaces are added or removed so that it is separated from the neighboring words.
 */
 - (void)_pasteString:(id)aString
 {
@@ -162,9 +162,9 @@
 }
 
 /* @ignore
-    Separates the text that is about to be pasted from the word in front of it. If there is no space between them, one
-    is inserted. If there are two, the one at the start of aText is removed, but not at the end of the text. At the very
-    start of the text, no space is needed.
+    Ensures that aText, which is about to be pasted, is separated from the preceding word. If neither side has a space, one
+    is inserted into the text view. If both have one, the leading space of aText is removed, unless the insertion point
+    is at the end of the document. At the start of the document, aText needs no leading space, so any is removed.
 */
 - (void)_adjustSpaceBeforePastingText:(CPAttributedString)aText
 {
@@ -181,8 +181,8 @@
 }
 
 /* @ignore
-    Separates the text that was pasted from the word behind it. No space is needed if there already is one, if the
-    pasted text ends its line, or at the end of the text.
+    Inserts a space between the pasted text and the word that follows it. No space is inserted if one is already present,
+    if the pasted text ends with a line break, or if the insertion point is at the end of the document.
 */
 - (void)_insertSpaceAfterPastedText
 {

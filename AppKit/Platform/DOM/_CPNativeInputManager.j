@@ -36,11 +36,11 @@ var _CPNativeInputField,
 var _CPCopyPlaceholder = '-';
 
 /*
-    A text view draws its text itself, so the browser has no element in which to type. This class keeps a hidden
-    element that has the browser's focus while a text view is first responder, and passes the characters typed there to
-    the text view.
+    CPTextView draws its own text, so the page contains no editable element to receive keyboard input for it. This class
+    maintains a hidden editable element, which has the browser's focus while a text view is the first responder, and
+    passes the characters typed into that element to the text view.
 
-    The browser sends its clipboard events to the same element. CPPlatformPasteboard handles them.
+    The hidden element also receives the browser's clipboard events, which CPPlatformPasteboard handles.
 */
 @implementation _CPNativeInputManager : CPObject
 

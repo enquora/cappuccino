@@ -520,7 +520,7 @@ CPSelectByParagraph = 2;
 
 - (void)keyDown:(CPEvent)event
 {
-    // Command-V comes here if the application has no menu item for it.
+    // The text view receives Command-V as a key event only if no menu item has it as a key equivalent.
     if ([CPPlatformPasteboard _isPasteKeyEvent:event])
     {
         [self paste:self];

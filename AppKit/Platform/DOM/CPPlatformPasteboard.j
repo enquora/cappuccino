@@ -80,18 +80,18 @@ var isEventOfTextView = function(aDOMEvent)
  * dozen places in CPPlatformWindow+DOM.j, this class serves to collect
  * and isolate that code for easier testing and maintenance.
  *
- * Text reaches the system clipboard in two ways:
+ * The application accesses the system clipboard in two ways:
  *
- * - For a key such as Command-C, Command-X or Command-V, the browser sends a
- *   clipboard event after the key event. The event carries the data of the
- *   clipboard, and RTF as well as plain text.
- * - For a menu item or a button it sends no such event. The asynchronous
- *   Clipboard API is used then. It carries only plain text in current
- *   browsers.
+ * - When the user presses Command-C, Command-X or Command-V, the browser sends
+ *   a clipboard event after the key event. This event gives access to the
+ *   clipboard, both as plain text and as RTF.
+ * - When the user chooses a menu item or clicks a button, the browser sends no
+ *   clipboard event. The asynchronous Clipboard API is used instead, and only
+ *   for plain text.
  *
- * The general pasteboard holds what the application copied last, with the
- * attributes of the text. It is pasted for as long as the system clipboard
- * holds the same text.
+ * The general pasteboard holds the text that the application copied last,
+ * including its attributes. Paste uses it as long as the system clipboard
+ * contains the same text.
  *
  * A text view pastes whenever it receives paste:, regardless of the sender.
  * This class updates the general pasteboard from the system clipboard first.
@@ -131,8 +131,8 @@ var isEventOfTextView = function(aDOMEvent)
 // MARK: The system clipboard
 
 /* @ignore
-    Returns whether the browser itself takes part in copy: or cut:. For a key, it sends a clipboard event of its own
-    after the key event. The action can also come from that event, and this class is then the sender.
+    Returns whether the browser sends a clipboard event for a copy: or cut: action. It does so if the user pressed a key.
+    If aSender is this class, the action was itself sent in response to a clipboard event.
 */
 + (BOOL)_browserSendsEventForActionOfSender:(id)aSender
 {
@@ -157,8 +157,8 @@ var isEventOfTextView = function(aDOMEvent)
 }
 
 /* @ignore
-    Copies aString to the system clipboard for an action, unless the browser sends an event for it. The browser accepts
-    this only while it handles something that the user did, such as a click on a menu item.
+    Writes aString to the system clipboard, unless the browser sends a clipboard event for the action of aSender. The
+    browser permits this only in response to a user action, such as a click on a menu item.
 */
 + (void)_copyStringToSystemClipboard:(CPString)aString forActionOfSender:(id)aSender
 {
@@ -179,7 +179,7 @@ var isEventOfTextView = function(aDOMEvent)
 }
 
 /* @ignore
-    Notes that the system clipboard now holds the text that is on the general pasteboard.
+    Records that the system clipboard now contains the same text as the general pasteboard.
 */
 + (void)_didCopyToSystemClipboard
 {
@@ -204,14 +204,14 @@ var isEventOfTextView = function(aDOMEvent)
 }
 
 /* @ignore
-    Brings the general pasteboard up to date with the system clipboard, and calls aFunction, which pastes from it.
-    aFunction receives an array of item providers for the images that the browser's paste event brings in place of a
-    text. Otherwise the array is empty.
+    Updates the general pasteboard from the system clipboard, and then calls aFunction, which pastes from the general
+    pasteboard. The argument of aFunction is an array of item providers for the images in the browser's paste event. The
+    array is empty if the event contains text, or if there is no paste event.
 
-    During a paste event, aFunction is called at once. Without such an event, for example after a click on a menu item,
-    reading the system clipboard takes a moment. If it holds no text, or if the browser refuses access, for example
-    because the user declines, aFunction is not called. In a browser without the Clipboard API, the general pasteboard
-    is taken as it is.
+    During a paste event, aFunction is called immediately. Otherwise, for example after a click on a menu item, the system
+    clipboard is read asynchronously, and aFunction is called when the text is available. It is not called if the
+    clipboard contains no text or if the browser denies access. In a browser without the Clipboard API, aFunction is
+    called without updating the general pasteboard.
 */
 + (void)_updateGeneralPasteboardAndPerform:(Function)aFunction
 {
@@ -236,7 +236,7 @@ var isEventOfTextView = function(aDOMEvent)
 
     navigator.clipboard.readText().then(function(aString)
     {
-        // FIXME: An image that was copied alone is on the general pasteboard, but the system clipboard has no text then.
+        // FIXME: If the application copied only an image, the system clipboard contains no text, so nothing is pasted.
         if (aString)
         {
             [self _updateGeneralPasteboardWithString:aString RTF:nil];
@@ -245,12 +245,13 @@ var isEventOfTextView = function(aDOMEvent)
         else
             ClipboardMayHaveChanged = YES;
 
-        // The answer comes outside the run loop. One pass closes the undo group and displays the change.
+        // The browser calls this function outside of the run loop. Run it once to close the undo group and update the
+        // display.
         [[CPRunLoop currentRunLoop] limitDateForMode:CPDefaultRunLoopMode];
     },
     function(anError)
     {
-        // The next Command-V waits for the browser's paste event.
+        // Make the next Command-V wait for the browser's paste event.
         ClipboardMayHaveChanged = YES;
 
         CPLog.warn("CPPlatformPasteboard: the browser refused to read the clipboard: " + anError);
@@ -258,14 +259,16 @@ var isEventOfTextView = function(aDOMEvent)
 }
 
 /* @ignore
-    Brings the general pasteboard up to date with the system clipboard, which holds aString and, if the browser gives
-    it, the same text as anRTFString. If the general pasteboard has the same, the application copied it last, and the
-    general pasteboard keeps what else it holds, such as images. Otherwise the text was copied elsewhere, and replaces
-    everything on the general pasteboard. Without a text, the general pasteboard stays as it is.
+    Updates the general pasteboard from the system clipboard. aString is the plain text on the system clipboard, and
+    anRTFString is the RTF, or nil if the browser does not provide it.
 
-    2026-12-26: Problem: where the system clipboard changes line ends, text of several lines that was copied in the
-    application lost its attributes on the general pasteboard after it was pasted once. Cause: the texts were compared
-    in several places, and one of them did not allow for other line ends.
+    If the general pasteboard already contains the same text, it is left unchanged, so that it keeps its other types, such
+    as the archive with images. Otherwise the text was copied in another application, and it replaces the entire contents
+    of the general pasteboard. If both arguments are empty, nothing is changed.
+
+    2026-12-26: Problem: text of several lines that was copied in the application lost its attributes after it had been
+    pasted once, if the system clipboard had converted its line endings. Cause: the two texts were compared in several
+    places, and one comparison did not allow for different line endings.
 */
 + (void)_updateGeneralPasteboardWithString:(CPString)aString RTF:(CPString)anRTFString
 {
@@ -302,7 +305,7 @@ var isEventOfTextView = function(aDOMEvent)
     if (anRTFString)
         ClipboardMayHaveChanged = NO;
 
-    // An image, such as a screenshot, is pasted if the clipboard holds no text.
+    // Images, such as a screenshot, are pasted only if the clipboard contains no text.
     PasteboardIsUpToDate = YES;
     ImagesOfPasteEvent = !aString && files && files.length ? [CPItemProvider _itemProvidersWithFiles:files] : [];
 
@@ -316,7 +319,7 @@ var isEventOfTextView = function(aDOMEvent)
         ImagesOfPasteEvent = [];
     }
 
-    // One pass of the run loop closes the undo group and displays the change.
+    // Run the run loop once to close the undo group and update the display.
     [[CPRunLoop currentRunLoop] limitDateForMode:CPDefaultRunLoopMode];
 }
 
@@ -324,13 +327,14 @@ var isEventOfTextView = function(aDOMEvent)
 // MARK: The clipboard events of an element
 
 /* @ignore
-    Has the browser copy, cut and paste in the first responder of the key window while anElement has the focus. Text
-    views show their text themselves, and take the typing from this element.
+    Registers handlers for the clipboard events of anElement, the hidden element that receives keyboard input for text
+    views. The handlers forward each event to the application as an action.
 
-    A paste event stops here. The others go on to the window, see -nativeCopyOrCutEvent:.
+    A paste event is not propagated any further. Copy and cut events also reach the window, where -nativeCopyOrCutEvent:
+    handles them a second time.
 
-    FIXME: The element keeps the focus after a text view has given up first responder. If the new first responder cannot
-    copy, an exception is raised here, and only the window handles the event.
+    FIXME: anElement keeps the browser's focus after a text view has resigned first responder status. If the new first
+    responder does not implement copy:, the handler raises an exception, and only the window handles the event.
 */
 + (void)_handleClipboardEventsOfElement:(DOMElement)anElement
 {
@@ -370,12 +374,12 @@ var isEventOfTextView = function(aDOMEvent)
 }
 
 /* @ignore
-    Pastes in a text view. The event comes after Command-V, after another key that the browser knows, or from the
-    browser's own menu.
+    Handles a paste event of the hidden element. The browser sends this event after Command-V, after another of its own
+    paste shortcuts, or when the user chooses Paste in the browser's menu.
 
-    2026-12-26: Until now, paste: did nothing if a key had sent it. The text was inserted here, outside of the responder
-    chain. The window then handled the same event again, and sent paste: once more, which did nothing either. Now
-    paste: is sent once and does the work, and the event goes no further.
+    2026-12-26: Problem: each paste event was handled twice. Cause: this handler inserted the text without sending paste:,
+    and the event then reached the window, which sent paste: as well. paste: therefore had to ignore actions that came
+    from a key. Now paste: is sent once and inserts the text, and the event is not propagated to the window.
 */
 + (void)_elementDidReceivePasteEvent:(DOMEvent)anEvent
 {
@@ -384,7 +388,7 @@ var isEventOfTextView = function(aDOMEvent)
 
     WaitingPasteKeyEvent = nil;
 
-    // The browser must not put the text into the element, and the window must not handle the event too.
+    // Prevent the browser from inserting the text into the element, and the window from handling the event again.
     _CPDOMEventStop(anEvent);
 
     [self _handlePasteEvent:anEvent string:clipboardData.getData("text/plain") RTF:clipboardData.getData("text/rtf") usingFunction:function()
@@ -395,7 +399,7 @@ var isEventOfTextView = function(aDOMEvent)
             return;
         }
 
-        // In a browser, the same key with Shift or Option pastes the text without its attributes.
+        // Browsers paste without formatting if Shift or Option is held down together with Command-V.
         var withoutAttributes = [[CPApp currentEvent] modifierFlags] & (CPShiftKeyMask | CPAlternateKeyMask);
 
         [CPApp sendAction:withoutAttributes ? @selector(pasteAsPlainText:) : @selector(paste:) to:nil from:nil];
@@ -403,7 +407,8 @@ var isEventOfTextView = function(aDOMEvent)
 }
 
 /* @ignore
-    Returns whether anEvent is the press of Command-V, or of Control-V where Control takes the place of Command.
+    Returns whether anEvent is a key-down event for Command-V, or for Control-V on platforms that use Control instead of
+    Command.
 */
 + (BOOL)_isPasteKeyEvent:(CPEvent)anEvent
 {
@@ -672,11 +677,11 @@ var isEventOfTextView = function(aDOMEvent)
 }
 
 /* @ignore
-    Returns a key event that stands for a clipboard event of the browser.
+    Returns a simulated key event that represents a clipboard event of the browser.
 
-    2026-12-26: Problem: a clipboard event raised an exception if the application had not received any event before it.
-    This can happen with a command in the browser's own menu. Cause: the location was taken from the current event, and
-    there was none.
+    2026-12-26: Problem: a clipboard event raised an exception if the application had not yet received any other event,
+    for example if the user chose a command in the browser's menu first. Cause: the location of the simulated event was
+    taken from the current event, which was nil.
 */
 - (CPEvent)_fakeClipboardEvent:(DOMEvent)aDOMEvent type:(CPString)aType
 {
