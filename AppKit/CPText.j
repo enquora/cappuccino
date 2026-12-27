@@ -212,11 +212,10 @@ CPKernAttributeName = @"CPKernAttributeName";
 {
     var pasteboard = [CPPasteboard generalPasteboard],
         dataForPasting = [pasteboard stringForType:CPRTFPboardType],
-        stringForPasting = [pasteboard stringForType:CPStringPboardType],
-        attributedStringData = [pasteboard stringForType:_CPASPboardType];
+        stringForPasting = [pasteboard stringForType:CPStringPboardType];
 
-    if ([self isRichText] && attributedStringData)
-        return [CPKeyedUnarchiver unarchiveObjectWithData:[CPData dataWithRawString:attributedStringData]];
+    if ([self isRichText] && [pasteboard stringForType:_CPASPboardType])
+        return [pasteboard _objectFromArchiveForType:_CPASPboardType];
 
     if (dataForPasting || [stringForPasting hasPrefix:"{\\rtf1\\ansi"])
         stringForPasting = [[_CPRTFParser new] parseRTF:dataForPasting ? dataForPasting : stringForPasting];

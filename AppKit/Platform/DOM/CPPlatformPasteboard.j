@@ -20,6 +20,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
+@import <Foundation/CPItemProvider.j>
 @import <Foundation/CPObject.j>
 @import <Foundation/CPRunLoop.j>
 
@@ -55,6 +56,22 @@ var hasEditableTarget = function(aDOMEvent)
  * DOM environment. While originally all of this code was apread out in a
  * dozen places in CPPlatformWindow+DOM.j, this class serves to collect
  * and isolate that code for easier testing and maintenance.
+ *
+ * Text reaches the system clipboard in two ways:
+ *
+ * - For a key such as Command-C, Command-X or Command-V, the browser sends a
+ *   clipboard event after the key event. The event carries the data of the
+ *   clipboard, and RTF as well as plain text.
+ * - For a menu item or a button it sends no such event. The asynchronous
+ *   Clipboard API is used then. It carries only plain text in current
+ *   browsers.
+ *
+ * The general pasteboard holds what the application copied last, with the
+ * attributes of the text. It is pasted for as long as the system clipboard
+ * holds the same text.
+ *
+ * The instances, one for each platform window, handle the events that reach
+ * the window. The class methods serve the views.
  */
 @implementation CPPlatformPasteboard : CPObject
 {
@@ -77,6 +94,178 @@ var hasEditableTarget = function(aDOMEvent)
 
     JSObject    _clipboardListeners;
 }
+
+// MARK: -
+// MARK: The system clipboard
+
+/* @ignore
+    Returns whether the browser itself takes part in an action such as copy:. For a key, it sends a clipboard event of
+    its own after the key event. The action can also come from that event, and this class is then the sender.
+*/
++ (BOOL)_browserSendsEventForActionOfSender:(id)aSender
+{
+    return aSender === self || [[CPApp currentEvent] type] === CPKeyDown;
+}
+
+/* @ignore
+    Returns whether the page can write to the system clipboard outside of the browser's clipboard events. The browser
+    offers this only in a secure context.
+*/
++ (BOOL)_canWriteToSystemClipboard
+{
+    return CPDOMAvailable && typeof navigator !== "undefined" && !!navigator.clipboard && !!navigator.clipboard.writeText;
+}
+
+/* @ignore
+    Returns whether the page can read the system clipboard outside of the browser's clipboard events.
+*/
++ (BOOL)_canReadSystemClipboard
+{
+    return CPDOMAvailable && typeof navigator !== "undefined" && !!navigator.clipboard && !!navigator.clipboard.readText;
+}
+
+/* @ignore
+    Copies aString to the system clipboard for an action, unless the browser sends an event for it. The browser accepts
+    this only while it handles something that the user did, such as a click on a menu item.
+*/
++ (void)_copyStringToSystemClipboard:(CPString)aString forActionOfSender:(id)aSender
+{
+    if ([self _browserSendsEventForActionOfSender:aSender] || ![self _canWriteToSystemClipboard])
+        return;
+
+    navigator.clipboard.writeText(aString || "").then(nil, function(anError)
+    {
+        CPLog.warn("CPPlatformPasteboard: the browser refused to write to the clipboard: " + anError);
+    });
+}
+
+/* @ignore
+    Calls aFunction, which pastes from the general pasteboard, for an action. If the browser sends an event for the
+    action, that event pastes, and nothing happens here.
+
+    The general pasteboard is first brought up to date with the system clipboard, which takes a moment. If the system
+    clipboard holds no text, or if the browser refuses access, for example because the user declines, nothing is pasted.
+    A browser without the Clipboard API pastes the general pasteboard as it is.
+*/
++ (void)_pasteForActionOfSender:(id)aSender usingFunction:(Function)aFunction
+{
+    if ([self _browserSendsEventForActionOfSender:aSender])
+        return;
+
+    if (![self _canReadSystemClipboard])
+    {
+        aFunction();
+        return;
+    }
+
+    navigator.clipboard.readText().then(function(aString)
+    {
+        // FIXME: An image that was copied alone is on the general pasteboard, but the system clipboard has no text then.
+        if (aString)
+        {
+            [self _updateGeneralPasteboardWithString:aString];
+            aFunction();
+        }
+
+        // The answer comes outside the run loop. One pass closes the undo group and displays the change.
+        [[CPRunLoop currentRunLoop] limitDateForMode:CPDefaultRunLoopMode];
+    },
+    function(anError)
+    {
+        CPLog.warn("CPPlatformPasteboard: the browser refused to read the clipboard: " + anError);
+    });
+}
+
+/* @ignore
+    Brings the general pasteboard up to date with aString, the text on the system clipboard. If both hold the same text,
+    the application copied it last, and the general pasteboard keeps its attributes too. Otherwise the text was copied
+    elsewhere, and replaces everything on the general pasteboard.
+
+    2026-12-26: Problem: where the system clipboard changes line ends, text of several lines that was copied in the
+    application lost its attributes on the general pasteboard after it was pasted once. Cause: the texts were compared
+    in several places, and one of them did not allow for other line ends.
+*/
++ (void)_updateGeneralPasteboardWithString:(CPString)aString
+{
+    var pasteboard = [CPPasteboard generalPasteboard],
+        string = [pasteboard stringForType:CPStringPboardType];
+
+    if (string && string.replace(/\r\n?/g, "\n") === aString.replace(/\r\n?/g, "\n"))
+        return;
+
+    [pasteboard declareTypes:[CPStringPboardType] owner:nil];
+    [pasteboard setString:aString forType:CPStringPboardType];
+}
+
+// MARK: -
+// MARK: The clipboard events of an element
+
+/* @ignore
+    Has the browser copy, cut and paste in the first responder of the key window while anElement has the focus. Views
+    that show their text themselves, such as a text view, take the typing from such an element.
+
+    The events go on to the window, see -nativeCopyOrCutEvent: and -nativePasteEvent:.
+
+    FIXME: The element keeps the focus after a text view has given up first responder. If the new first responder cannot
+    copy or paste, an exception is raised here, and only the window handles the event.
+*/
++ (void)_handleClipboardEventsOfElement:(DOMElement)anElement
+{
+    anElement.addEventListener("copy", function(anEvent) { [self _elementDidReceiveCopyOrCutEvent:anEvent]; });
+    anElement.addEventListener("cut", function(anEvent) { [self _elementDidReceiveCopyOrCutEvent:anEvent]; });
+    anElement.addEventListener("paste", function(anEvent) { [self _elementDidReceivePasteEvent:anEvent]; });
+}
+
++ (void)_elementDidReceiveCopyOrCutEvent:(DOMEvent)anEvent
+{
+    var responder = [[CPApp keyWindow] firstResponder],
+        pasteboard = [CPPasteboard generalPasteboard];
+
+    anEvent.preventDefault();
+
+    [responder copy:self];
+
+    var rtf = [pasteboard stringForType:CPRTFPboardType];
+
+    anEvent.clipboardData.setData("text/plain", [pasteboard stringForType:CPStringPboardType] || "");
+
+    if (rtf)
+        anEvent.clipboardData.setData("text/rtf", rtf);
+
+    if (anEvent.type !== "cut")
+        return;
+
+    // The delay prevents flickering.
+    setTimeout(function()
+    {
+        [responder deleteBackward:self];
+    }, 20);
+}
+
++ (void)_elementDidReceivePasteEvent:(DOMEvent)anEvent
+{
+    var responder = [[CPApp keyWindow] firstResponder],
+        clipboardData = anEvent.clipboardData,
+        string = clipboardData.getData("text/plain"),
+        files = clipboardData.files;
+
+    anEvent.preventDefault();
+
+    // An image, such as a screenshot, is pasted if the clipboard holds no text.
+    if (!string && files && files.length && [responder respondsToSelector:@selector(_insertImagesFromItemProviders:)] && [responder isRichText])
+    {
+        [responder _insertImagesFromItemProviders:[CPItemProvider _itemProvidersWithFiles:files]];
+        return;
+    }
+
+    if (string)
+        [self _updateGeneralPasteboardWithString:string];
+
+    [responder _pasteFromGeneralPasteboardWithRTF:clipboardData.getData("text/rtf")];
+}
+
+// MARK: -
+// MARK: The clipboard events of a window
 
 - (id)init
 {
@@ -393,16 +582,7 @@ Return true if the event may be a copy and paste event, but the target is not an
     var value = _DOMPasteboardElement.value;
 
     if ([value length])
-    {
-        var pasteboard = [CPPasteboard generalPasteboard],
-            cappString = [pasteboard stringForType:CPStringPboardType];
-
-        if (cappString != value)
-        {
-            [pasteboard declareTypes:[CPStringPboardType] owner:self];
-            [pasteboard setString:value forType:CPStringPboardType];
-        }
-    }
+        [CPPlatformPasteboard _updateGeneralPasteboardWithString:value];
 
     [self _clearDOMPasteboardElement];
 
@@ -460,16 +640,7 @@ Return true if the event may be a copy and paste event, but the target is not an
         value = _DOMWindow.clipboardData.getData("Text");
 
     if ([value length])
-    {
-        var pasteboard = [CPPasteboard generalPasteboard],
-            cappString = [pasteboard stringForType:CPStringPboardType];
-
-        if (cappString != value)
-        {
-            [pasteboard declareTypes:[CPStringPboardType] owner:self];
-            [pasteboard setString:value forType:CPStringPboardType];
-        }
-    }
+        [CPPlatformPasteboard _updateGeneralPasteboardWithString:value];
 
     var anEvent = [self _fakeClipboardEvent:aDOMEvent type:"v"],
         platformWindow = [[anEvent window] platformWindow];

@@ -20,8 +20,6 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
-@import <Foundation/CPData.j>
-@import <Foundation/CPKeyedArchiver.j>
 @import <Foundation/CPKeyedUnarchiver.j>
 
 @import "CPColor.j"
@@ -126,7 +124,7 @@
         pasteboard = [CPPasteboard pasteboardWithName:CPDragPboard];
 
     [pasteboard declareTypes:[_CPASPboardType, CPStringPboardType] owner:nil];
-    [pasteboard setString:[[CPKeyedArchiver archivedDataWithRootObject:text] rawString] forType:_CPASPboardType];
+    [pasteboard _setArchiveOfObject:text forType:_CPASPboardType];
 
     // A text view is registered for strings, and is not asked about a drag without one.
     [pasteboard setString:[text string] forType:CPStringPboardType];
@@ -186,7 +184,7 @@
     [self _deleteForRange:_selectionRange];
     [self setSelectedRange:_movingSelection];
 
-    var text = [CPKeyedUnarchiver unarchiveObjectWithData:[CPData dataWithRawString:[aPasteboard stringForType:_CPASPboardType]]];
+    var text = [aPasteboard _objectFromArchiveForType:_CPASPboardType];
 
     // The delay works around a problem with the groups of the undo manager.
     setTimeout(function()

@@ -24,6 +24,8 @@
 @import <Foundation/CPArray.j>
 @import <Foundation/CPData.j>
 @import <Foundation/CPDictionary.j>
+@import <Foundation/CPKeyedArchiver.j>
+@import <Foundation/CPKeyedUnarchiver.j>
 @import <Foundation/CPPropertyListSerialization.j>
 
 @class CPWebScriptObject
@@ -303,6 +305,25 @@ var CPPasteboards = nil;
     return [self propertyListForType:aType];
 }
 
+/* @ignore
+    Writes an archive of anObject as the string for a type. The archive carries what other types cannot, such as the
+    images in a text, between the views of the application.
+*/
+- (void)_setArchiveOfObject:(id)anObject forType:(CPString)aType
+{
+    [self setString:[[CPKeyedArchiver archivedDataWithRootObject:anObject] rawString] forType:aType];
+}
+
+/* @ignore
+    Returns a new object from the archive that -_setArchiveOfObject:forType: has written, or nil if there is none.
+*/
+- (id)_objectFromArchiveForType:(CPString)aType
+{
+    var archive = [self stringForType:aType];
+
+    return archive ? [CPKeyedUnarchiver unarchiveObjectWithData:[CPData dataWithRawString:archive]] : nil;
+}
+
 /* @ignore */
 - (CPString)_generateStateUID
 {
@@ -323,32 +344,6 @@ var CPPasteboards = nil;
 }
 
 @end
-
-/*
-    Returns YES if the page can write text to the system clipboard outside the browser's own
-    clipboard events, through the asynchronous Clipboard API. The browser offers it only in a
-    secure context.
-*/
-_CPPasteboardCanWriteToSystemClipboard = function()
-{
-    return CPDOMAvailable && typeof navigator !== "undefined" && !!navigator.clipboard && !!navigator.clipboard.writeText;
-};
-
-/*
-    Writes aString to the system clipboard through the asynchronous Clipboard API. The browser
-    accepts this only during a user action, such as a click on a menu item. A refusal is logged
-    with the name of aRequester.
-*/
-_CPPasteboardWriteStringToSystemClipboard = function(aString, aRequester)
-{
-    if (!_CPPasteboardCanWriteToSystemClipboard())
-        return;
-
-    navigator.clipboard.writeText(aString || "").then(nil, function(anError)
-    {
-        CPLog.warn(aRequester + ": the browser refused to write to the clipboard: " + anError);
-    });
-};
 
 var DOMDataTransferPasteboard = nil;
 

@@ -30,6 +30,7 @@
 
 @class CPMenuItem
 @class CPPasteboard
+@class CPPlatformPasteboard
 @class CPScrollView
 
 @global CPApp
@@ -1505,7 +1506,7 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     */
     [menu setAutoenablesItems:NO];
 
-    var canWriteToSystemClipboard = _CPPasteboardCanWriteToSystemClipboard(),
+    var canWriteToSystemClipboard = [CPPlatformPasteboard _canWriteToSystemClipboard],
         items = [menu itemArray];
 
     for (var i = 0, count = [items count]; i < count; i++)
@@ -2634,8 +2635,8 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
         asynchronous Clipboard API. Without it, a paste with the key equivalent would insert the
         old contents of the system clipboard.
     */
-    if (stringToCopy && [[CPApp currentEvent] type] !== CPKeyDown)
-        _CPPasteboardWriteStringToSystemClipboard(stringToCopy, "CPTextField");
+    if (stringToCopy)
+        [CPPlatformPasteboard _copyStringToSystemClipboard:stringToCopy forActionOfSender:sender];
 }
 
 - (void)cut:(id)sender

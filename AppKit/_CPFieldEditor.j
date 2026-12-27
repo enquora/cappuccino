@@ -24,10 +24,10 @@
 
 @class CPFont
 @class CPPlatform
+@class CPPlatformPasteboard
 @class CPPlatformString
 
 @global CPApp
-@global _CPPasteboardWriteStringToSystemClipboard
 
 @global document
 
@@ -579,8 +579,7 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
     if ([CPPlatform isBrowser])
         [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
 
-    if ([[CPApp currentEvent] type] !== CPKeyDown)
-        _CPPasteboardWriteStringToSystemClipboard(string, "CPTextField");
+    [CPPlatformPasteboard _copyStringToSystemClipboard:string forActionOfSender:sender];
 }
 
 /*!
