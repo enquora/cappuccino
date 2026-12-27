@@ -36,6 +36,11 @@ function _CPRunLoopPerformCompare(lhs, rhs)
     return [rhs order] - [lhs order];
 }
 
+function _CPRunLoopTimerCompare(lhs, rhs)
+{
+    return lhs._fireDate - rhs._fireDate;
+}
+
 var _CPRunLoopPerformPool           = [],
     _CPRunLoopPerformPoolCapacity   = 5;
 
@@ -383,16 +388,25 @@ var CPRunLoopLastNativeRunLoop = 0,
 
         // Empty timers to avoid catastrophe if a timer is added during a timer fire.
         var timers = _timersForModes[aMode],
-            index = timers.length;
+            index = 0;
 
         _timersForModes[aMode] = nil;
+
+        /*
+            Timers fire in the order of their dates, and timers with the same date in the order in which they were added.
+
+            2026-12-26: Problem: letters that were typed within a moment changed places in a text view, so "two" became
+            "owt" or "tow". Cause: each letter waits for a timer, and timers that were due in the same pass fired from
+            the last one to the first. The browser's own setTimeout, which CPTimer replaces, keeps the order.
+        */
+        timers.sort(_CPRunLoopTimerCompare);
 
         // If we're running in CommonJS (unit tests) we shouldn't wait for at least 1 native run loop
         // since those will never happen.
         var hasNativeTimers = [CFBundle.environments() indexOfObject:("Browser")] !== CPNotFound;
 
         // Loop through timers looking for ones that had fired
-        while (index--)
+        while (index < timers.length)
         {
             var timer = timers[index];
 
@@ -401,8 +415,10 @@ var CPRunLoopLastNativeRunLoop = 0,
 
             // Timer may or may not still be valid
             if (timer._isValid)
+            {
                 nextFireDate = (nextFireDate == nil) ? timer._fireDate : [nextFireDate earlierDate:timer._fireDate];
-
+                index++;
+            }
             else
             {
                 // FIXME: Is there an issue with reseting the fire date in -fire? or adding it back to the run loop?...
@@ -431,7 +447,7 @@ var CPRunLoopLastNativeRunLoop = 0,
                     newTimers.splice(index, 1);
             }
 
-            _timersForModes[aMode] = newTimers.concat(timers);
+            _timersForModes[aMode] = timers.concat(newTimers);
         }
         else
             _timersForModes[aMode] = timers;
