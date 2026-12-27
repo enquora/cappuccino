@@ -127,6 +127,9 @@
     [[textView textContainer] setTextView:nil];
 
     [self assert:2.0 equals:[[[ruler markers] lastObject] markerLocation]];
+
+    // A text view that stays in its superview is told of images that load in later tests.
+    [textView removeFromSuperview];
 }
 
 /*

@@ -22,6 +22,7 @@
 
 @import <Foundation/CPObject.j>
 @import <Foundation/CPData.j>
+@import <Foundation/CPItemProvider.j>
 @import <Foundation/CPNotificationCenter.j>
 
 @import "CPImage.j"
@@ -95,6 +96,48 @@ _CPTextAttachmentDidChangeSizeNotification = @"_CPTextAttachmentDidChangeSizeNot
     var data = match[2] ? [CPData dataWithBase64:match[3]] : [CPData dataWithRawString:decodeURIComponent(match[3])];
 
     return [[self alloc] initWithData:data ofType:match[1]];
+}
+
+/* @ignore
+    Loads the images among some items, such as chosen files, and makes an attachment from each of them. An image that
+    cannot be loaded is reported in the console and left out.
+
+    The completion handler is called once, when the last image has loaded, with the attachments in the order of the
+    items. An item provider ends a load inside a run loop pass. So if the handler changes a text, its undo group is
+    closed and the change is displayed, as after an event.
+    @param someItemProviders the items. Those that are not images are left out.
+    @param aCompletionHandler a function that takes an array of attachments, which can be empty
+*/
++ (void)_loadTextAttachmentsFromItemProviders:(CPArray)someItemProviders completionHandler:(Function /*(CPArray attachments)*/)aCompletionHandler
+{
+    var images = someItemProviders.filter(function(anItemProvider)
+        {
+            return [anItemProvider hasItemConformingToTypeIdentifier:@"image/*"];
+        }),
+        attachments = [],
+        remainingCount = images.length;
+
+    if (!remainingCount)
+        aCompletionHandler(attachments);
+
+    images.forEach(function(anItemProvider, anIndex)
+    {
+        var typeIdentifier = [anItemProvider _registeredTypeIdentifierConformingToTypeIdentifier:@"image/*"];
+
+        [anItemProvider loadDataRepresentationForTypeIdentifier:typeIdentifier completionHandler:function(someData, anError)
+        {
+            if (someData)
+                attachments[anIndex] = [[self alloc] initWithData:someData ofType:typeIdentifier];
+            else
+                CPLog.warn("CPTextAttachment: the image " + [anItemProvider suggestedName] + " could not be loaded. " + [anError localizedDescription]);
+
+            remainingCount--;
+
+            // The array has a gap for each image that could not be loaded.
+            if (!remainingCount)
+                aCompletionHandler(attachments.filter(function(anAttachment) { return !!anAttachment; }));
+        }];
+    });
 }
 
 /*!

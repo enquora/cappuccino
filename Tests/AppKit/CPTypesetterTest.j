@@ -1397,7 +1397,7 @@ var CPTypesetterTestMaximumLineCount = 20;
 
     // The image takes the place of the item's text, after the marker.
     [textView setSelectedRange:CPMakeRange(4, 3)];
-    [textView _insertAttachmentsIfComplete:[attachment]];
+    [textView _insertTextAttachments:[attachment]];
 
     var textContainer = [textView textContainer],
         lineWidth = [textContainer containerSize].width - 2.0 * [textContainer lineFragmentPadding];

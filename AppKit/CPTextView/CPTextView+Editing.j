@@ -122,7 +122,7 @@
 
     // Only rich text takes the attributes of the new text.
     if (isAttributed && [self isRichText])
-        [self _prepareTextAttachmentsInAttributedString:aString];
+        [aString _addTextAttachmentViews];
     else
         aString = [[CPAttributedString alloc] initWithString:string attributes:_typingAttributes];
 

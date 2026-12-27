@@ -32,6 +32,7 @@
 */
 
 @import "CPTextViewCore.j"
+@import "CPTextView+Attachments.j"
 @import "CPTextView+Bindings.j"
 @import "CPTextView+Coding.j"
 @import "CPTextView+Delegate.j"

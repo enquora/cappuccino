@@ -487,6 +487,71 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
     return result;
 }
 
+/* @ignore
+    Calls aFunction with each CPTextAttachment of the string and the index of its character, in the order of the text.
+    The function may change the attributes of the string.
+*/
+- (void)_enumerateTextAttachmentsUsingFunction:(Function /*(CPTextAttachment anAttachment, unsigned anIndex)*/)aFunction
+{
+    var string = [self string],
+        index = string.indexOf(_CPAttachmentCharacterAsString);
+
+    while (index !== -1)
+    {
+        var attachment = [self attribute:CPAttachmentAttributeName atIndex:index effectiveRange:nil];
+
+        if ([attachment isKindOfClass:[CPTextAttachment class]])
+            aFunction(attachment, index);
+
+        index = string.indexOf(_CPAttachmentCharacterAsString, index + 1);
+    }
+}
+
+/* @ignore
+    Returns the index of the first character that stands for anAttachment, or CPNotFound.
+*/
+- (unsigned)_indexOfTextAttachment:(CPTextAttachment)anAttachment
+{
+    var result = CPNotFound;
+
+    [self _enumerateTextAttachmentsUsingFunction:function(aTextAttachment, anIndex)
+    {
+        if (result === CPNotFound && aTextAttachment === anAttachment)
+            result = anIndex;
+    }];
+
+    return result;
+}
+
+/* @ignore
+    Gives the character of each CPTextAttachment the view with which the text is laid out. A string from an archive,
+    such as the pasteboard, holds the attachments without their views.
+*/
+- (void)_addTextAttachmentViews
+{
+    [self _enumerateTextAttachmentsUsingFunction:function(anAttachment, anIndex)
+    {
+        [self addAttribute:_CPAttachmentView value:[anAttachment _attachmentView] range:CPMakeRange(anIndex, 1)];
+    }];
+}
+
+/* @ignore
+    Returns a copy of the string for an archive, without the views of its CPTextAttachments. An attachment archives the
+    data of its image, and makes a new view when it is needed, see -_addTextAttachmentViews. A view that is in the text
+    without an attachment, such as a table, stays.
+*/
+- (CPAttributedString)_attributedStringForArchiving
+{
+    var result = [[CPAttributedString alloc] initWithAttributedString:self];
+
+    [result _enumerateTextAttachmentsUsingFunction:function(anAttachment, anIndex)
+    {
+        [result removeAttribute:_CPAttachmentView range:CPMakeRange(anIndex, 1)];
+    }];
+
+    return result;
+}
+
 @end
 
 
