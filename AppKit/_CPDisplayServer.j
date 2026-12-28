@@ -25,84 +25,61 @@
 
 PREPARE_DOM_OPTIMIZATION();
 
-var displayObjects      = [],
-    displayObjectsByUID = { },
+// The objects awaiting layout or display. A set preserves insertion order and excludes duplicates.
+var displayObjects  = new Set(),
+    layoutObjects   = new Set(),
 
-    layoutObjects       = [],
-    layoutObjectsByUID  = { },
-
-    runLoop             = [CPRunLoop mainRunLoop];
+    runLoop         = [CPRunLoop mainRunLoop];
 
 function _CPDisplayServerAddDisplayObject(anObject)
 {
-    var UID = [anObject UID];
-
-    if (typeof displayObjectsByUID[UID] !== "undefined")
-        return;
-
-    var index = displayObjects.length;
-
-    displayObjectsByUID[UID] = index;
-    displayObjects[index] = anObject;
+    displayObjects.add(anObject);
 }
 
 function _CPDisplayServerAddLayoutObject(anObject)
 {
-    var UID = [anObject UID];
-
-    if (typeof layoutObjectsByUID[UID] !== "undefined")
-        return;
-
-    var index = layoutObjects.length;
-
-    layoutObjectsByUID[UID] = index;
-    layoutObjects[index] = anObject;
+    layoutObjects.add(anObject);
 }
 
 @implementation _CPDisplayServer : CPObject
 {
 }
 
+/* @ignore
+    Lays out and displays all pending objects. Each object is removed from its set before it is processed. It can
+    therefore be added again during its own layout or display, and an object that raises an exception does not block
+    the remaining ones in the next pass of the run loop.
+
+    2026-12-28: Problem: an exception during the layout or drawing of a view ended all further display updates.
+    Cause: this method rescheduled itself with the run loop only on normal completion.
+*/
 + (void)run
 {
-    while (layoutObjects.length || displayObjects.length)
+    try
     {
-        var index = 0;
-
-        for (; index < layoutObjects.length; ++index)
+        while (layoutObjects.size || displayObjects.size)
         {
-            var object = layoutObjects[index];
+            for (var object of layoutObjects)
+            {
+                layoutObjects.delete(object);
+                [object layoutIfNeeded];
+            }
 
-            delete layoutObjectsByUID[[object UID]];
-            [object layoutIfNeeded];
+            for (var object of displayObjects)
+            {
+                // Layout requested during display takes precedence over the remaining display work.
+                if (layoutObjects.size)
+                    break;
+
+                displayObjects.delete(object);
+                [object displayIfNeeded];
+            }
         }
-
-        layoutObjects = [];
-        layoutObjectsByUID = { };
-
-        index = 0;
-
-        for (; index < displayObjects.length; ++index)
-        {
-            if (layoutObjects.length)
-                break;
-
-            var object = displayObjects[index];
-
-            delete displayObjectsByUID[[object UID]];
-            [object displayIfNeeded];
-        }
-
-        if (index === displayObjects.length)
-        {
-            displayObjects = [];
-            displayObjectsByUID = { };
-        }
-        else
-            displayObjects.splice(0, index);
     }
-
-    [runLoop performSelector:@selector(run) target:self argument:nil order:0 modes:[CPDefaultRunLoopMode]];
+    finally
+    {
+        [runLoop performSelector:@selector(run) target:self argument:nil order:0 modes:[CPDefaultRunLoopMode]];
+    }
 }
 
 @end

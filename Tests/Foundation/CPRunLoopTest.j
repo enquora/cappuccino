@@ -119,6 +119,157 @@
     [self assert:"123" equals:numbers];
 }
 
+// MARK: -
+// MARK: Exceptions
+
+/*
+    Returns a non-repeating timer that is already due.
+*/
+- (CPTimer)dueTimerWithCallback:(Function)aFunction
+{
+    var date = [CPDate dateWithTimeIntervalSinceNow:-1];
+
+    return [[CPTimer alloc] initWithFireDate:date interval:0 callback:aFunction repeats:NO];
+}
+
+- (void)testATimerThatRaisesAnExceptionDoesNotStopTheOthers
+{
+    var runLoop = [[CPRunLoop alloc] init],
+        letters = "",
+        firstTimer = [self dueTimerWithCallback:function() { letters += "a"; }],
+        secondTimer = [self dueTimerWithCallback:function() { letters += "b"; throw new Error("b"); }],
+        thirdTimer = [self dueTimerWithCallback:function() { letters += "c"; }];
+
+    [runLoop addTimer:firstTimer forMode:CPDefaultRunLoopMode];
+    [runLoop addTimer:secondTimer forMode:CPDefaultRunLoopMode];
+    [runLoop addTimer:thirdTimer forMode:CPDefaultRunLoopMode];
+
+    [self assertThrows:function() { [runLoop limitDateForMode:CPDefaultRunLoopMode]; }];
+    [self assert:"ab" equals:letters];
+
+    [runLoop limitDateForMode:CPDefaultRunLoopMode];
+    [self assert:"abc" equals:letters];
+}
+
+/*
+    The first perform adds a fourth one during the pass.
+*/
+- (void)testAPerformThatRaisesAnExceptionDoesNotStopTheOthers
+{
+    var runLoop = [[CPRunLoop alloc] init],
+        modes = [CPDefaultRunLoopMode],
+        letters = "";
+
+    [runLoop performBlock:function()
+    {
+        letters += "a";
+        [runLoop performBlock:function() { letters += "d"; } argument:nil order:0 modes:modes];
+    } argument:nil order:0 modes:modes];
+    [runLoop performBlock:function() { letters += "b"; throw new Error("b"); } argument:nil order:0 modes:modes];
+    [runLoop performBlock:function() { letters += "c"; } argument:nil order:0 modes:modes];
+
+    [self assertThrows:function() { [runLoop limitDateForMode:CPDefaultRunLoopMode]; }];
+    [self assert:"ab" equals:letters];
+
+    [runLoop limitDateForMode:CPDefaultRunLoopMode];
+    [self assert:"abcd" equals:letters];
+}
+
+- (void)testAnotherPassFollowsIfPerformsStillWait
+{
+    var runLoop = [[_CPRunLoopWithoutBrowser alloc] init],
+        modes = [CPDefaultRunLoopMode],
+        timer = [self dueTimerWithCallback:function() { throw new Error("timer"); }],
+        letters = "";
+
+    [runLoop addTimer:timer forMode:CPDefaultRunLoopMode];
+    [runLoop performBlock:function() { throw new Error("perform"); } argument:nil order:0 modes:modes];
+    [runLoop performBlock:function() { letters += "a"; } argument:nil order:0 modes:modes];
+
+    runLoop.scheduledPassCount = 0;
+    [self assertThrows:function() { [runLoop limitDateForMode:CPDefaultRunLoopMode]; }];
+    [self assert:1 equals:runLoop.scheduledPassCount message:"after the exception in the timer"];
+
+    [self assertThrows:function() { [runLoop limitDateForMode:CPDefaultRunLoopMode]; }];
+    [self assert:2 equals:runLoop.scheduledPassCount message:"after the exception in the perform"];
+
+    [runLoop limitDateForMode:CPDefaultRunLoopMode];
+    [self assert:2 equals:runLoop.scheduledPassCount message:"after a pass without an exception"];
+    [self assert:"a" equals:letters];
+}
+
+/*
+    Observers are called after the timers and performs have been processed. An immediate further pass would only
+    invoke the failing observer again, so none is scheduled.
+*/
+- (void)testAnObserverThatRaisesAnExceptionDoesNotStopTheRunLoop
+{
+    var runLoop = [[_CPRunLoopWithoutBrowser alloc] init],
+        observer = CFRunLoopObserverCreate(2, true, 0, function() { throw new Error("observer"); }, 0),
+        letters = "";
+
+    CFRunLoopAddObserver(runLoop, observer);
+
+    [self assertThrows:function() { [runLoop limitDateForMode:CPDefaultRunLoopMode]; }];
+    [self assert:0 equals:runLoop.scheduledPassCount];
+
+    CFRunLoopRemoveObserver(runLoop, observer);
+
+    [runLoop performBlock:function() { letters += "a"; } argument:nil order:0 modes:[CPDefaultRunLoopMode]];
+    [runLoop limitDateForMode:CPDefaultRunLoopMode];
+    [self assert:"a" equals:letters];
+}
+
+- (void)testATimerHasFiredAlsoIfItsCallbackRaisesAnException
+{
+    var callback = function() { throw new Error("timer"); },
+        date = [CPDate dateWithTimeIntervalSinceNow:-1],
+        timer = [[CPTimer alloc] initWithFireDate:date interval:1000 callback:callback repeats:NO],
+        repeatingTimer = [[CPTimer alloc] initWithFireDate:date interval:1000 callback:callback repeats:YES];
+
+    [self assertThrows:function() { [timer fire]; }];
+    [self assertFalse:[timer isValid]];
+
+    [self assertThrows:function() { [repeatingTimer fire]; }];
+    [self assertTrue:[repeatingTimer isValid]];
+    [self assertTrue:[[repeatingTimer fireDate] timeIntervalSinceNow] > 0];
+}
+
+- (void)testATimerInAnotherModeDoesNotStopThePass
+{
+    var runLoop = [[CPRunLoop alloc] init],
+        letters = "";
+
+    [runLoop addTimer:[self dueTimerWithCallback:function() { letters += "a"; }] forMode:@"AnotherMode"];
+    [runLoop performBlock:function() { letters += "b"; } argument:nil order:0 modes:[CPDefaultRunLoopMode]];
+
+    [runLoop limitDateForMode:CPDefaultRunLoopMode];
+    [self assert:"b" equals:letters];
+}
+
+@end
+
+/*
+    A run loop that counts the passes scheduled, without involving the browser.
+*/
+@implementation _CPRunLoopWithoutBrowser : CPRunLoop
+{
+    int scheduledPassCount;
+}
+
+- (id)init
+{
+    if (self = [super init])
+        scheduledPassCount = 0;
+
+    return self;
+}
+
+- (void)_scheduleNextPass
+{
+    scheduledPassCount++;
+}
+
 @end
 
 @implementation Performer : CPObject

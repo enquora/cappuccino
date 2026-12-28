@@ -195,18 +195,24 @@ const CPTimerDefaultTimeInterval = 0.1;
     if (!_isValid)
         return;
 
-    if (_callback)
-        _callback();
-    else
-        [_invocation invoke];
-
-    if (!_isValid)
-        return;
-
-    if (_repeats)
-        _fireDate = [CPDate dateWithTimeIntervalSinceNow:_timeInterval];
-    else
-        [self invalidate];
+    // A timer counts as fired even if its callback raises an exception. Otherwise it would fire again in every pass.
+    try
+    {
+        if (_callback)
+            _callback();
+        else
+            [_invocation invoke];
+    }
+    finally
+    {
+        if (_isValid)
+        {
+            if (_repeats)
+                _fireDate = [CPDate dateWithTimeIntervalSinceNow:_timeInterval];
+            else
+                [self invalidate];
+        }
+    }
 }
 
 /*!
