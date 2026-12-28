@@ -3282,6 +3282,35 @@ var CPLayoutManagerTestSteps = [];
 }
 
 /*
+    The second line begins at 12 points, with 5 points of space before its paragraph. The baseline is 8 points below
+    that space. The underline begins 1 point below the baseline. The image is 6 points high and stands on the baseline.
+*/
+- (void)testTheTextOfAParagraphIsDrawnBelowTheSpaceBeforeIt
+{
+    var text = [self attributedStringWithString:@"a\nb" lineSpacing:0.0],
+        style = [[CPParagraphStyle defaultParagraphStyle] mutableCopy],
+        attachment = [[CPTextAttachment alloc] initWithData:nil ofType:@"image/png"],
+        image = [[CPImage alloc] initWithContentsOfFile:@"image.png" size:CGSizeMake(20.0, 6.0)];
+
+    image._loadStatus = CPImageLoadStatusCompleted;
+    [attachment setBounds:CGRectMake(0.0, 0.0, 20.0, 6.0)];
+    [attachment setImage:image];
+    [style setParagraphSpacingBefore:5.0];
+
+    [text appendAttributedString:[CPTextStorage attributedStringWithAttachment:attachment]];
+    [text addAttribute:CPFontAttributeName value:font range:CPMakeRange(0, 4)];
+    [text addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(0, 4)];
+    [text addAttribute:CPUnderlineStyleAttributeName value:CPUnderlineStyleSingle range:CPMakeRange(2, 1)];
+    [self layOutAttributedString:text];
+
+    var graphicsPort = [self graphicsPortAfterDrawingGlyphRange:CPMakeRange(0, 4) atPoint:CGPointMakeZero()];
+
+    [self assert:[@"a\n {5, 8}", @"b {5, 25}"] equals:graphicsPort.texts];
+    [self assert:[CPStringFromRect(CGRectMake(5.0, 26.0, 10.0, 1.0))] equals:graphicsPort.fills.map(function(aFill) { return aFill.rect; })];
+    [self assert:[CPStringFromRect(CGRectMake(15.0, 19.0, 20.0, 6.0))] equals:graphicsPort.images.map(function(anImage) { return anImage.rect; })];
+}
+
+/*
     A text view shows its text with elements, also if it has a graphics context. If another view draws the same text,
     the text is drawn in the context of that view, and the text view does not change.
 */

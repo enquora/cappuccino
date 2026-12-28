@@ -161,6 +161,7 @@ var _CPTypesetterDecimalSeparator = function()
     float               _rightMargin;
     CPLineBreakMode     _lineBreakMode;
     BOOL                _isFirstLineOfParagraph;
+    BOOL                _isFirstLineInContainer;
 
     // The attributes of the current glyph, and what follows from them
     CPRange             _attributesRange;
@@ -223,6 +224,10 @@ var _CPTypesetterDecimalSeparator = function()
     _spacing = nil;
 
     [self _useTextContainerAtIndex:[self _indexOfTextContainerForGlyphAtIndex:glyphIndex]];
+
+    // The line above is not laid out again. It can be in the text container before this one.
+    if (glyphIndex > 0)
+        _isFirstLineInContainer = [_layoutManager textContainerForGlyphAtIndex:glyphIndex - 1 effectiveRange:nil withoutAdditionalLayout:YES] !== _currentTextContainer;
 
     // The old line is there until the first new one is stored. The indent of the line is added when it begins.
     _lineOrigin = CGPointMake(0, glyphIndex > 0 ? CGRectGetMinY([_layoutManager lineFragmentRectForGlyphAtIndex:glyphIndex effectiveRange:nil]) : 0);
@@ -333,9 +338,11 @@ var _CPTypesetterDecimalSeparator = function()
         return;
     }
 
-    _lineOrigin.y += [self _lineHeight];
+    // The next line begins where this one ends.
+    _lineOrigin.y = CGRectGetMaxY([_layoutManager lineFragmentRectForGlyphAtIndex:lineGlyphRange.location effectiveRange:nil withoutAdditionalLayout:YES]);
 
     _isFirstLineOfParagraph = NO;
+    _isFirstLineInContainer = NO;
     _numberOfLineFragments++;
     _numberOfLinesInContainer++;
 
@@ -364,6 +371,47 @@ var _CPTypesetterDecimalSeparator = function()
     usedRect.size.width = MIN(2.0 * [_currentTextContainer lineFragmentPadding], containerWidth);
 
     [_layoutManager setExtraLineFragmentRect:rect usedRect:usedRect textContainer:_currentTextContainer];
+}
+
+// MARK: -
+// MARK: Line spacing and paragraph spacing
+
+/*!
+    Returns the space below the text of a line. It is a part of the rectangle of the line and of its used rectangle.
+
+    The typesetter sends this message and the two below when it stores a line. A subclass can override them to give the
+    lines another spacing than that of their paragraph style.
+    @param glyphIndex the index of the last glyph of the line
+    @param rect the rectangle of the line without any spacing
+*/
+- (float)lineSpacingAfterGlyphAtIndex:(unsigned)glyphIndex withProposedLineFragmentRect:(CGRect)rect
+{
+    return [_currentParagraph lineSpacing] || 0.0;
+}
+
+/*!
+    Returns the space before a paragraph. It is a part of the rectangle of the first line, but not of its used
+    rectangle. This space separates a paragraph from the one above it, see paragraphSpacingBefore in Apple's
+    NSParagraphStyle.h. A paragraph at the top of a text container has none, and the typesetter does not send this
+    message for it.
+    @param glyphIndex the index of the first glyph of the paragraph
+    @param rect the rectangle of the first line without any spacing
+*/
+- (float)paragraphSpacingBeforeGlyphAtIndex:(unsigned)glyphIndex withProposedLineFragmentRect:(CGRect)rect
+{
+    return [_currentParagraph paragraphSpacingBefore] || 0.0;
+}
+
+/*!
+    Returns the space after a paragraph. It is a part of the rectangle of the last line, but not of its used rectangle.
+    If the text does not end with a line end, no paragraph follows the last one, and the typesetter does not send this
+    message for it.
+    @param glyphIndex the index of the last glyph of the paragraph, which is its line end
+    @param rect the rectangle of the last line without any spacing
+*/
+- (float)paragraphSpacingAfterGlyphAtIndex:(unsigned)glyphIndex withProposedLineFragmentRect:(CGRect)rect
+{
+    return [_currentParagraph paragraphSpacing] || 0.0;
 }
 
 // MARK: -
@@ -397,6 +445,7 @@ var _CPTypesetterDecimalSeparator = function()
     _containerHeight = size.height;
     _maximumNumberOfLines = [_currentTextContainer maximumNumberOfLines];
     _numberOfLinesInContainer = 0;
+    _isFirstLineInContainer = YES;
 }
 
 // MARK: -
@@ -882,24 +931,20 @@ var _CPTypesetterDecimalSeparator = function()
 }
 
 /* @ignore
-    Returns the height of the current line. It includes the line spacing, see the comment on
-    getLineFragmentRect:usedRect:remainingRect:… in Apple's NSTypesetter.h.
+    Returns the height of the current line without any spacing. The text and the attachments need a certain height. The
+    paragraph multiplies it by its line height multiple, and then limits it to its minimum and its maximum line height,
+    see lineHeightMultiple in Apple's NSParagraphStyle.h. Text that is higher than the line reaches into the neighboring
+    lines.
 */
 - (float)_lineHeight
 {
-    return [self _lineHeightWithoutSpacing] + ([_currentParagraph lineSpacing] || 0.0);
-}
-
-/* @ignore
-    Returns the height that the text and the attachments give the current line, within the minimum and the maximum line
-    height of the paragraph. Text that is higher than the maximum reaches into the neighboring lines, see
-    maximumLineHeight in Apple's NSParagraphStyle.h.
-*/
-- (float)_lineHeightWithoutSpacing
-{
     var height = [_line height],
+        multiple = [_currentParagraph lineHeightMultiple],
         minimumLineHeight = [_currentParagraph minimumLineHeight],
         maximumLineHeight = [_currentParagraph maximumLineHeight];
+
+    if (multiple > 0.0)
+        height *= multiple;
 
     if (minimumLineHeight && minimumLineHeight > height)
         height = minimumLineHeight;
@@ -985,6 +1030,11 @@ var _CPTypesetterDecimalSeparator = function()
     not change the rectangles of the line itself. The line spacing is now below the text. The height that a minimum
     adds is above the text, and a maximum takes height away there, as in Cocoa, see
     https://developer.apple.com/forums/thread/119626.
+
+    2026-12-28: Problem: the space before and after a paragraph and the line height multiple had no effect. Cause: the
+    typesetter did not ask the paragraph style for them. The space between two paragraphs is the sum of the space after
+    the first and the space before the second, see paragraphSpacing in Apple's NSParagraphStyle.h. It is a part of the
+    rectangles of the lines, but not of the used ones, see "Line Fragment Generation" again.
     @param aStart where the text begins. Like every position on a line in this class, it does not include the
     padding.
     @param aWidth the width of the text
@@ -995,15 +1045,27 @@ var _CPTypesetterDecimalSeparator = function()
     var padding = [_currentTextContainer lineFragmentPadding],
         lineWidth = [_currentTextContainer _layoutSize].width,
         lineHeight = [self _lineHeight],
-        baseline = [_line baseline] + ([self _lineHeightWithoutSpacing] - [_line height]),
+        baseline = [_line baseline] + (lineHeight - [_line height]),
         // Text can be wider than its line, but the used rectangle is a part of the line.
         usedStart = MIN(MAX(0.0, aStart), lineWidth),
-        usedEnd = MIN(MAX(usedStart, aStart + aWidth + 2.0 * padding), lineWidth);
+        usedEnd = MIN(MAX(usedStart, aStart + aWidth + 2.0 * padding), lineWidth),
+        firstIndex = aGlyphRange.location,
+        lastIndex = CPMaxRange(aGlyphRange) - 1,
+        proposedRect = CGRectMake(0.0, aTop, lineWidth, lineHeight),
+        usedHeight = lineHeight + [self lineSpacingAfterGlyphAtIndex:lastIndex withProposedLineFragmentRect:proposedRect],
+        spaceBefore = 0.0,
+        spaceAfter = 0.0;
 
-    [_layoutManager setLineFragmentRect:CGRectMake(0.0, aTop, lineWidth, lineHeight)
+    if (_isFirstLineOfParagraph && !_isFirstLineInContainer)
+        spaceBefore = [self paragraphSpacingBeforeGlyphAtIndex:firstIndex withProposedLineFragmentRect:proposedRect];
+
+    if (_CPIsLineEndCharacter(_string.charCodeAt(lastIndex)))
+        spaceAfter = [self paragraphSpacingAfterGlyphAtIndex:lastIndex withProposedLineFragmentRect:proposedRect];
+
+    [_layoutManager setLineFragmentRect:CGRectMake(0.0, aTop, lineWidth, spaceBefore + usedHeight + spaceAfter)
                           forGlyphRange:aGlyphRange
-                               usedRect:CGRectMake(usedStart, aTop, usedEnd - usedStart, lineHeight)];
-    [_layoutManager setLocation:CGPointMake(padding + aStart, baseline) forStartOfGlyphRange:aGlyphRange];
+                               usedRect:CGRectMake(usedStart, aTop + spaceBefore, usedEnd - usedStart, usedHeight)];
+    [_layoutManager setLocation:CGPointMake(padding + aStart, spaceBefore + baseline) forStartOfGlyphRange:aGlyphRange];
 }
 
 // MARK: -

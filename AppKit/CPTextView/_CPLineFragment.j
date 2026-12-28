@@ -141,7 +141,7 @@ var _CPSetShadowOfText = function(aGraphicsPort, aShadow)
 
     // These have an entry for each glyph, once the typesetter has placed the glyphs.
     CPArray         _glyphsFrames       @accessors(readonly, property=glyphFrames);
-    CPArray         _glyphsOffsets;     // from the top of the line down to the top of the glyph
+    CPArray         _glyphsOffsets;     // from the top of the used rectangle down to the top of the glyph
     CPArray         _glyphsDescents;    // from the baseline of the line to the bottom of the glyph, below 0 if that is lower
 }
 
@@ -192,17 +192,28 @@ var _CPSetShadowOfText = function(aGraphicsPort, aShadow)
 }
 
 /* @ignore
-    Places the glyphs one after the other. The line has its rectangles and its location already.
+    Returns the distance from the top of the used rectangle down to the baseline. The space before a paragraph is above
+    the used rectangle.
+*/
+- (float)_baselineInUsedRect
+{
+    return _location.y - (CGRectGetMinY(_usedRect) - CGRectGetMinY(_fragmentRect));
+}
+
+/* @ignore
+    Places the glyphs one after the other. The line has its rectangles and its location already. The frames of the
+    glyphs are as high as the used rectangle.
     @param someAdvancements an object for each glyph, with its width, its height above the baseline of the line, and its
     descent
 */
 - (void)setAdvancements:(CPArray)someAdvancements
 {
-    var top = CGRectGetMinY(_fragmentRect),
-        height = CGRectGetHeight(_usedRect);
+    var top = CGRectGetMinY(_usedRect),
+        height = CGRectGetHeight(_usedRect),
+        baseline = [self _baselineInUsedRect];
 
     _glyphsFrames = someAdvancements.map(function(anAdvancement) { return CGRectMake(0.0, top, anAdvancement.width, height); });
-    _glyphsOffsets = someAdvancements.map(function(anAdvancement) { return _location.y - anAdvancement.height; });
+    _glyphsOffsets = someAdvancements.map(function(anAdvancement) { return baseline - anAdvancement.height; });
     _glyphsDescents = someAdvancements.map(function(anAdvancement) { return anAdvancement.descent; });
 
     [self placeGlyphs];
@@ -258,7 +269,7 @@ var _CPSetShadowOfText = function(aGraphicsPort, aShadow)
         _glyphsFrames[index + i].size.width = 0.0;
 
     _glyphsFrames[index].size.width = aWidth;
-    _glyphsOffsets[index] = _location.y - ([font ascender] || 0.0) - baselineOffset;
+    _glyphsOffsets[index] = [self _baselineInUsedRect] - ([font ascender] || 0.0) - baselineOffset;
     _glyphsDescents[index] = ([font descender] || 0.0) + baselineOffset;
 
     _runs.forEach(function(aRun)
@@ -448,7 +459,7 @@ var _CPSetShadowOfText = function(aGraphicsPort, aShadow)
 }
 
 /* @ignore
-    Returns the distance from the top of the line down to the top of a glyph.
+    Returns the distance from the top of the used rectangle down to the top of a glyph.
 */
 - (float)offsetOfGlyphAtIndex:(unsigned)anIndex
 {
@@ -611,7 +622,7 @@ var _CPSetShadowOfText = function(aGraphicsPort, aShadow)
 */
 - (void)drawGlyphsInRange:(CPRange)aRange withAttributes:(CPDictionary)someAttributes atPoint:(CGPoint)aPoint inGraphicsPort:(CGContext)aGraphicsPort
 {
-    var top = aPoint.y + CGRectGetMinY(_fragmentRect),
+    var baseline = aPoint.y + CGRectGetMinY(_fragmentRect) + _location.y,
         attachment = [someAttributes objectForKey:CPAttachmentAttributeName],
         image = [attachment isKindOfClass:[CPTextAttachment class]] ? [attachment image] : nil;
 
@@ -636,14 +647,17 @@ var _CPSetShadowOfText = function(aGraphicsPort, aShadow)
 
             [aRun drawStringInRange:stringRange
                         atPositions:positions
-                           baseline:top + _location.y - [aRun baselineOffset]
+                           baseline:baseline - [aRun baselineOffset]
                      inGraphicsPort:aGraphicsPort];
         }
         else if (view && CPLocationInRange(range.location, aRange) && [image loadStatus] === CPImageLoadStatusCompleted)
         {
-            var size = [view frameSize];
+            var frame = _glyphsFrames[firstIndex],
+                size = [view frameSize],
+                left = aPoint.x + CGRectGetMinX(frame),
+                top = aPoint.y + CGRectGetMinY(frame) + _glyphsOffsets[firstIndex];
 
-            CGContextDrawImage(aGraphicsPort, CGRectMake(aPoint.x + CGRectGetMinX(_glyphsFrames[firstIndex]), top + _glyphsOffsets[firstIndex], size.width, size.height), image);
+            CGContextDrawImage(aGraphicsPort, CGRectMake(left, top, size.width, size.height), image);
         }
     });
 
@@ -669,7 +683,7 @@ var _CPSetShadowOfText = function(aGraphicsPort, aShadow)
 
         rects = rects.concat([aDecoration rectsFrom:aPoint.x + CGRectGetMinX(_glyphsFrames[firstIndex])
                                                  to:aPoint.x + CGRectGetMaxX(_glyphsFrames[firstIndex + range.length - 1])
-                                                top:aPoint.y + CGRectGetMinY(_fragmentRect) + _glyphsOffsets[firstIndex]
+                                                top:aPoint.y + CGRectGetMinY(_glyphsFrames[firstIndex]) + _glyphsOffsets[firstIndex]
                                                font:[aRun font]]);
     });
 

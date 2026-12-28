@@ -134,7 +134,8 @@
 
 /*!
     Returns the rectangle of the line fragment with a glyph. It is as wide as the text container, and includes
-    the line fragment padding, the indents and the space beside aligned text.
+    the line fragment padding, the indents and the space beside aligned text. The space before a paragraph is a
+    part of its first line, and the space after it is a part of its last line.
     @param glyphIndex the index of the glyph
     @param effectiveGlyphRange returns the range of the line fragment. May be \c nil.
     @param flag if \c YES, the text is not laid out. If its layout is invalid, the rectangle and the range are
@@ -228,7 +229,7 @@
 }
 
 /* @ignore
-    Returns the distance from the top of its line down to the top of the character at aLocation.
+    Returns the distance from the top of the used rectangle of its line down to the top of the character at aLocation.
 */
 - (double)_characterOffsetAtLocation:(unsigned)aLocation
 {
@@ -405,7 +406,8 @@
 
 /*!
     Returns the rectangles that hold characters, to draw their background or their highlight. Each line has a
-    rectangle of its own. The rectangles are in the coordinate system of the text container.
+    rectangle of its own, which is as high as its line fragment rectangle. So the rectangles of two paragraphs
+    also cover the space between them. All rectangles are in the coordinate system of the text container.
     @param charRange the range of the characters
     @param selectedCharRange the selection, if the rectangles are for drawing it. It has to contain charRange. Where it
     goes on in the next line, the rectangle reaches to the edge of the text container. For rectangles that hold only
@@ -433,6 +435,9 @@
 
         if (!rect)
             return;
+
+        rect.origin.y = CGRectGetMinY([aFragment fragmentRect]);
+        rect.size.height = CGRectGetHeight([aFragment fragmentRect]);
 
         if (endOfSelection > CPMaxRange([aFragment range]))
             rect.size.width = containerWidth - rect.origin.x;

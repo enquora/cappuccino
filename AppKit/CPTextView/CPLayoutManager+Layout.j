@@ -453,6 +453,10 @@
 /* @ignore
     Compares the line that was stored last with the old line at the same place in the list, to find out which old lines
     show the text below it.
+
+    2026-12-28: Problem: a wrapped line that became the first line of a paragraph could keep the indent of a wrapped
+    line. Cause: if the added line break had a line of its own, the old line below it was kept. The first line of a
+    paragraph has an indent of its own, and includes the space before the paragraph.
     @return an object, or \c nil if there are no such lines. \c newLine and \c oldLine are a new and an old line that
     end at the same place in the text, and \c indexBelow is the index of the first old line below them.
 */
@@ -469,7 +473,8 @@
         oldRange = [oldLine range],
         changeInLength = [self _changeInLength];
 
-    if (newRange.location !== oldRange.location)
+    // The line break has to begin a paragraph. The text after it then begins one too, both before and after the change.
+    if (newRange.location !== oldRange.location || ![_textStorage _isLineEndAtIndex:newRange.location - 1])
         return nil;
 
     // A line break was added at the start of the old line. It has a line of its own, and the old line is below it.

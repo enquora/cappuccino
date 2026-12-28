@@ -52,6 +52,32 @@ var CPTypesetterTestMaximumLineCount = 20;
 @end
 
 /*
+    Puts 7 points of space before a paragraph, whatever its style says. It notes the glyphs and the rectangles that it
+    is asked about.
+*/
+@implementation _CPTypesetterTestSpacingTypesetter : CPSimpleTypesetter
+{
+    CPArray _questions @accessors(readonly, property=questions);
+}
+
+- (id)init
+{
+    if (self = [super init])
+        _questions = [];
+
+    return self;
+}
+
+- (float)paragraphSpacingBeforeGlyphAtIndex:(unsigned)glyphIndex withProposedLineFragmentRect:(CGRect)rect
+{
+    _questions.push(glyphIndex + @" " + CPStringFromRect(rect));
+
+    return 7.0;
+}
+
+@end
+
+/*
     The container is 300 points wide and its line fragment padding is 5 points, so a line has 290
     points of room, and an unindented line starts at 5. Without a browser, text has no size: letters
     are 0 points wide, and the minimum line height gives the lines their height. A test that needs
@@ -2163,6 +2189,209 @@ var CPTypesetterTestMaximumLineCount = 20;
     [self assert:[19.0, 6.0] equals:[self heightAndBaselineOfLineAtIndex:0]];
     [self assert:19.0 equals:CGRectGetHeight([layoutManager lineFragmentUsedRectForGlyphAtIndex:0 effectiveRange:nil])];
     [self assertOrigin:CGPointMake(5.0, 19.0) ofLineFragmentAtIndex:2];
+}
+
+/*
+    The font needs 11 points, with the baseline 8 points down. The multiple changes the room above the text, and the
+    limits apply to the result. The line spacing of 4 points is not multiplied. A multiple of 0 has no effect.
+*/
+- (void)testTheLineHeightMultipleIsAppliedBeforeTheLimits
+{
+    // The multiple, the minimum, the maximum, and the expected height and baseline.
+    var cases = [[0.0, 0.0, 0.0, 15.0, 8.0],
+                 [2.0, 0.0, 0.0, 26.0, 19.0],
+                 [0.5, 0.0, 0.0, 9.5, 2.5],
+                 [2.0, 30.0, 0.0, 34.0, 27.0],
+                 [2.0, 0.0, 15.0, 19.0, 12.0]];
+
+    for (var i = 0; i < cases.length; i++)
+    {
+        var style = [self styleWithSpaceBefore:0.0 after:0.0];
+
+        [style setLineHeightMultiple:cases[i][0]];
+        [style setMinimumLineHeight:cases[i][1]];
+        [style setMaximumLineHeight:cases[i][2]];
+        [style setLineSpacing:4.0];
+        [self layOutString:@"a\nb" style:style];
+
+        [self assert:[cases[i][3], cases[i][4]] equals:[self heightAndBaselineOfLineAtIndex:0] message:@"case " + i];
+        [self assertOrigin:CGPointMake(5.0, cases[i][3]) ofLineFragmentAtIndex:2];
+    }
+}
+
+// MARK: The space between paragraphs
+
+- (CPParagraphStyle)styleWithSpaceBefore:(float)aSpaceBefore after:(float)aSpaceAfter
+{
+    var style = [self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0];
+
+    [style setMinimumLineHeight:0.0];
+    [style setParagraphSpacingBefore:aSpaceBefore];
+    [style setParagraphSpacing:aSpaceAfter];
+
+    return style;
+}
+
+/*
+    Lays out aString in a font that is 11 points high and has its baseline 8 points down.
+*/
+- (void)layOutString:(CPString)aString style:(CPParagraphStyle)aStyle
+{
+    var font = [self fontOfSize:10.0 ascender:8.0 descender:-2.0 lineHeight:11.0];
+
+    [self layOutString:aString attachments:[] style:aStyle];
+    [textStorage addAttribute:CPFontAttributeName value:font range:CPMakeRange(0, [aString length])];
+}
+
+/*
+    Returns the upper edge and the height of a line, those of its used rectangle, and the distance from the upper edge
+    of the line down to its baseline.
+*/
+- (CPArray)verticalPlaceOfLineAtIndex:(unsigned)anIndex
+{
+    var rect = [layoutManager lineFragmentRectForGlyphAtIndex:anIndex effectiveRange:nil],
+        usedRect = [layoutManager lineFragmentUsedRectForGlyphAtIndex:anIndex effectiveRange:nil];
+
+    return [CGRectGetMinY(rect), CGRectGetHeight(rect), CGRectGetMinY(usedRect), CGRectGetHeight(usedRect), [layoutManager locationForGlyphAtIndex:anIndex].y];
+}
+
+/*
+    The second paragraph has two lines. Only the first of them has the space of 5 points before the paragraph, and only
+    the second one the space of 3 points after it. No paragraph follows the last one, and none is before the first. The
+    line spacing of 2 points is below each line, and in the used rectangle.
+*/
+- (void)testTheSpaceBetweenParagraphsIsInTheRectanglesOfTheirLines
+{
+    var style = [self styleWithSpaceBefore:5.0 after:3.0],
+        indexes = [0, 2, 31, 38],
+        expectedPlaces = [[0.0, 16.0, 0.0, 13.0, 8.0], [16.0, 18.0, 21.0, 13.0, 13.0], [34.0, 16.0, 34.0, 13.0, 8.0], [50.0, 18.0, 55.0, 13.0, 13.0]];
+
+    [style setLineSpacing:2.0];
+    [self makeLettersTenPointsWide];
+    [self layOutString:@"a\n" + [self lettersWithCount:35] + @"\na" style:style];
+
+    [self assert:[@"{0, 2}", @"{2, 29}", @"{31, 7}", @"{38, 1}"] equals:[self rangesOfLineFragments]];
+
+    for (var i = 0; i < indexes.length; i++)
+    {
+        [self assert:expectedPlaces[i] equals:[self verticalPlaceOfLineAtIndex:indexes[i]] message:@"line " + i];
+
+        // The baseline measured from the upper edge of the letter.
+        [self assert:expectedPlaces[i][0] + expectedPlaces[i][4] equals:[self baselineOfCharacterAtIndex:indexes[i]] message:@"line " + i];
+    }
+}
+
+/*
+    The first text container has room for one line, so the second paragraph is the first one in the second container.
+    After a change of a letter, the layout begins at the line above that letter.
+*/
+- (void)testTheFirstParagraphInATextContainerHasNoSpaceBeforeIt
+{
+    var indexes = [0, 2, 4, 6],
+        heights = function() { return indexes.map(function(anIndex) { return [self verticalPlaceOfLineAtIndex:anIndex][1]; }); };
+
+    [container setMaximumNumberOfLines:1];
+    [layoutManager addTextContainer:[[CPTextContainer alloc] initWithContainerSize:CGSizeMake(300.0, 1e7)]];
+    [self layOutString:@"a\nb\nc\nd" style:[self styleWithSpaceBefore:5.0 after:0.0]];
+
+    [self assert:[11.0, 11.0, 16.0, 16.0] equals:heights()];
+
+    for (var i = 0; i < indexes.length; i++)
+    {
+        [textStorage replaceCharactersInRange:CPMakeRange(indexes[i], 1) withString:@"x"];
+
+        [self assert:[11.0, 11.0, 16.0, 16.0] equals:heights() message:@"after a change at " + indexes[i]];
+    }
+}
+
+/*
+    The highlight and the background of three paragraphs have no gaps. The rectangle around a letter, which gives the
+    insertion point its place, does not include the space between the paragraphs.
+*/
+- (void)testTheHighlightCoversTheSpaceBetweenParagraphs
+{
+    var selections = [CPMakeRange(0, 5), CPMakeRange(CPNotFound, 0)];
+
+    [self makeLettersTenPointsWide];
+    [self layOutString:@"a\nb\nc" style:[self styleWithSpaceBefore:5.0 after:3.0]];
+
+    for (var i = 0; i < selections.length; i++)
+    {
+        var rects = [layoutManager rectArrayForCharacterRange:CPMakeRange(0, 5)
+                                 withinSelectedCharacterRange:selections[i]
+                                              inTextContainer:container
+                                                    rectCount:nil];
+
+        [self assert:[[0.0, 14.0], [14.0, 19.0], [33.0, 16.0]]
+              equals:rects.map(function(aRect) { return [CGRectGetMinY(aRect), CGRectGetHeight(aRect)]; })
+             message:@"selection " + i];
+    }
+
+    [self assert:CPStringFromRect(CGRectMake(5.0, 19.0, 10.0, 11.0))
+          equals:CPStringFromRect([layoutManager boundingRectForGlyphRange:CPMakeRange(2, 1) inTextContainer:container])];
+}
+
+/*
+    The typesetter asks about the first line of the second paragraph, and never about the first line of the text.
+*/
+- (void)testASubclassCanChangeTheSpaceBeforeAParagraph
+{
+    var typesetter = [[_CPTypesetterTestSpacingTypesetter alloc] init];
+
+    [layoutManager setTypesetter:typesetter];
+    [self layOutString:@"a\nb" style:[self styleWithSpaceBefore:5.0 after:0.0]];
+
+    [self assert:[11.0, 18.0, 18.0, 11.0, 15.0] equals:[self verticalPlaceOfLineAtIndex:2]];
+    [self assert:@"2 " + CPStringFromRect(CGRectMake(0.0, 11.0, 300.0, 11.0)) equals:[[typesetter questions] lastObject]];
+    [self assertTrue:[typesetter questions].every(function(aQuestion) { return aQuestion.indexOf("2 ") === 0; })];
+}
+
+/*
+    After a change, only some of the lines are laid out again. A complete layout of the same text shows where all of
+    them should be. The first line of a paragraph has room for 27 letters, so "bb" is on a wrapped line. Every second
+    change reverses the one before it.
+*/
+- (void)testAChangeOfTheTextKeepsTheSpaceBetweenParagraphs
+{
+    var style = [self styleWithSpaceBefore:5.0 after:3.0],
+        // The characters that are replaced, and the text that takes their place.
+        changes = [
+            [CPMakeRange(31, 0), @"\n"], [CPMakeRange(31, 1), @""],
+            [CPMakeRange(2, 0), @"\n"], [CPMakeRange(2, 1), @""],
+            [CPMakeRange(2, 1), @""], [CPMakeRange(2, 0), @"\n"],
+            [CPMakeRange(33, 1), @" "], [CPMakeRange(33, 1), @"\n"],
+            [CPMakeRange(0, 0), @"x"], [CPMakeRange(0, 1), @""],
+            [CPMakeRange(40, 0), @"x"], [CPMakeRange(40, 1), @""],
+            [CPMakeRange(39, 1), @""], [CPMakeRange(39, 0), @"\n"]
+        ],
+        placesInLayout = function()
+        {
+            var places = [CPStringFromRect([layoutManager extraLineFragmentRect])];
+
+            for (var index = 0; index < [textStorage length]; index++)
+                places.push([self verticalPlaceOfLineAtIndex:index].concat([self extentOfCharacterAtIndex:index]).join(" "));
+
+            return places;
+        };
+
+    [style setFirstLineHeadIndent:20.0];
+    [style setHeadIndent:10.0];
+    [self makeLettersTenPointsWide];
+    [self layOutString:@"a\n\n" + [self lettersWithCount:27] + @" bb\ncc\ndd\n" style:style];
+
+    [self assert:[@"{0, 2}", @"{2, 1}", @"{3, 28}", @"{31, 3}", @"{34, 3}", @"{37, 3}"] equals:[self rangesOfLineFragments]];
+
+    for (var i = 0; i < changes.length; i++)
+    {
+        [textStorage replaceCharactersInRange:changes[i][0] withString:changes[i][1]];
+
+        var placesAfterChange = placesInLayout();
+
+        // Lays out the whole text.
+        [layoutManager textContainerChangedGeometry:container];
+
+        [self assert:placesInLayout() equals:placesAfterChange message:@"change " + i];
+    }
 }
 
 @end
