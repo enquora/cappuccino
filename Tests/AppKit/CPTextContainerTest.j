@@ -41,7 +41,7 @@
 {
     [[CPApplication alloc] init];
 
-    // Fonts are shared, so this one has a name of its own. The typesetter adds a fifth between the lines.
+    // Fonts are shared, so this one has a name of its own. Its line height contains 2 points of leading.
     font = [CPFont fontWithName:@"CPTextContainerTest" size:10.0];
 
     font._ascender = 8.0;

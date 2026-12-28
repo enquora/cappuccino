@@ -210,8 +210,9 @@
     var index = [self _indexOfLaidOutCharacterAtLocation:location],
         font = [_textStorage attribute:CPFontAttributeName atIndex:index effectiveRange:nil] || [self font];
 
-    // On a line with a larger font or an image, the character begins below the top of the line.
-    rect.origin.y += MAX(0.0, [_layoutManager _characterOffsetAtLocation:index]);
+    // On a line with a larger font or an image, the character begins below the top of the line. A character that is
+    // higher than the maximum line height begins above the line.
+    rect.origin.y += [_layoutManager _characterOffsetAtLocation:index];
     rect.size.width = MAX(1.0, rect.size.width);
     rect.size.height = MAX(1.0, [font size]) + 2;
 

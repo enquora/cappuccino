@@ -1221,18 +1221,13 @@ var CPTypesetterTestMaximumLineCount = 20;
 {
     var modes = [CPLineBreakByWordWrapping, CPLineBreakByClipping, CPLineBreakByTruncatingHead, CPLineBreakByTruncatingTail, CPLineBreakByTruncatingMiddle],
         expectedRanges = [@"{0, 29}", @"{0, 29}", @"{0, 35}", @"{0, 29}", @"{0, 35}"],
-        // Fonts are shared, so this one has a name of its own. The typesetter adds a fifth between the lines.
-        font = [CPFont fontWithName:@"CPTypesetterTest" size:10.0];
-
-    font._ascender = 8.0;
-    font._descender = -2.0;
-    font._lineHeight = 12.0;
+        font = [self fontOfSize:10.0 ascender:8.0 descender:-2.0 lineHeight:12.0];
 
     [self makeLettersTenPointsWide];
 
     for (var i = 0; i < modes.length; i++)
     {
-        [self layOutString:[self lettersWithCount:35] lineBreakMode:modes[i]];
+        [self layOutString:[self lettersWithCount:35] naturalHeightWithLineBreakMode:modes[i]];
         [textStorage addAttribute:CPFontAttributeName value:font range:CPMakeRange(0, 35)];
 
         [self assert:expectedRanges[i]
@@ -1246,15 +1241,10 @@ var CPTypesetterTestMaximumLineCount = 20;
 */
 - (void)layOutStringTwelvePointsHigh:(CPString)aString
 {
-    // Fonts are shared, so this one has a name of its own. The typesetter adds a fifth between the lines.
-    var font = [CPFont fontWithName:@"CPTypesetterTest" size:10.0];
-
-    font._ascender = 8.0;
-    font._descender = -2.0;
-    font._lineHeight = 12.0;
+    var font = [self fontOfSize:10.0 ascender:8.0 descender:-2.0 lineHeight:12.0];
 
     [self makeLettersTenPointsWide];
-    [self layOutString:aString lineBreakMode:CPLineBreakByWordWrapping];
+    [self layOutString:aString naturalHeightWithLineBreakMode:CPLineBreakByWordWrapping];
     [textStorage addAttribute:CPFontAttributeName value:font range:CPMakeRange(0, [aString length])];
 }
 
@@ -1924,17 +1914,37 @@ var CPTypesetterTestMaximumLineCount = 20;
 // MARK: Lines with several fonts
 
 /*
-    Fonts are shared, so these have a name of their own.
+    Fonts are shared, so these have a name of their own. The line height also holds the leading of the font.
 */
-- (CPFont)fontOfSize:(float)aSize ascender:(float)anAscender descender:(float)aDescender
+- (CPFont)fontOfSize:(float)aSize ascender:(float)anAscender descender:(float)aDescender lineHeight:(float)aLineHeight
 {
     var font = [CPFont fontWithName:@"CPTypesetterTest" size:aSize];
 
     font._ascender = anAscender;
     font._descender = aDescender;
-    font._lineHeight = anAscender - aDescender;
+    font._lineHeight = aLineHeight;
 
     return font;
+}
+
+/*
+    Returns a font without leading.
+*/
+- (CPFont)fontOfSize:(float)aSize ascender:(float)anAscender descender:(float)aDescender
+{
+    return [self fontOfSize:aSize ascender:anAscender descender:aDescender lineHeight:anAscender - aDescender];
+}
+
+/*
+    Lays out aString without a minimum line height. The font then decides how high the lines are.
+*/
+- (void)layOutString:(CPString)aString naturalHeightWithLineBreakMode:(CPLineBreakMode)aMode
+{
+    var style = [self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0];
+
+    [style setMinimumLineHeight:0.0];
+    [style setLineBreakMode:aMode];
+    [self layOutString:aString attachments:[] style:style];
 }
 
 - (CPArray)heightAndBaselineOfLineAtIndex:(unsigned)anIndex
@@ -1962,12 +1972,12 @@ var CPTypesetterTestMaximumLineCount = 20;
         var length = texts[i].length,
             message = @"mode " + modes[i];
 
-        [self layOutString:texts[i] lineBreakMode:modes[i]];
+        [self layOutString:texts[i] naturalHeightWithLineBreakMode:modes[i]];
         [textStorage addAttribute:CPFontAttributeName value:smallFont range:CPMakeRange(0, length)];
 
         var expected = [self heightAndBaselineOfLineAtIndex:0];
 
-        [self layOutString:texts[i] + [self lettersWithCount:10] lineBreakMode:modes[i]];
+        [self layOutString:texts[i] + [self lettersWithCount:10] naturalHeightWithLineBreakMode:modes[i]];
         [textStorage addAttribute:CPFontAttributeName value:smallFont range:CPMakeRange(0, length)];
         [textStorage addAttribute:CPFontAttributeName value:largeFont range:CPMakeRange(length, 10)];
 
@@ -1997,7 +2007,7 @@ var CPTypesetterTestMaximumLineCount = 20;
         return [aFont size] * aReceiver.length;
     });
 
-    [self layOutString:@"aaa" lineBreakMode:CPLineBreakByWordWrapping];
+    [self layOutString:@"aaa" naturalHeightWithLineBreakMode:CPLineBreakByWordWrapping];
     [textStorage addAttribute:CPFontAttributeName value:font range:CPMakeRange(0, 3)];
     [textStorage addAttribute:CPSuperscriptAttributeName value:1 range:CPMakeRange(1, 1)];
     [textStorage addAttribute:CPSuperscriptAttributeName value:-1 range:CPMakeRange(2, 1)];
@@ -2016,6 +2026,143 @@ var CPTypesetterTestMaximumLineCount = 20;
         [self assert:expectedBaselines[i] equals:[layoutManager _characterOffsetAtLocation:i] + [runFont ascender] message:message];
         [self assert:expectedBaselines[i] equals:[layoutManager locationForGlyphAtIndex:i].y message:message];
     }
+}
+
+// MARK: The height of a line
+
+/*
+    From its ascender to its descender the font takes 10 points. Its line height, which a cell uses too, is 11 points.
+*/
+- (void)testALineIsAsHighAsTheLineHeightOfItsFont
+{
+    var font = [self fontOfSize:10.0 ascender:8.0 descender:-2.0 lineHeight:11.0];
+
+    [self layOutString:@"a\nb" naturalHeightWithLineBreakMode:CPLineBreakByWordWrapping];
+    [textStorage addAttribute:CPFontAttributeName value:font range:CPMakeRange(0, 3)];
+
+    [self assert:[11.0, 8.0] equals:[self heightAndBaselineOfLineAtIndex:0]];
+    [self assertOrigin:CGPointMake(5.0, 11.0) ofLineFragmentAtIndex:2];
+}
+
+/*
+    Both fonts are 14 points high. The first reaches 12 points above the baseline, and the second 6 points below it.
+*/
+- (void)testALineHasRoomForItsHighestAndForItsLowestText
+{
+    var highFont = [self fontOfSize:14.0 ascender:12.0 descender:-2.0],
+        lowFont = [self fontOfSize:15.0 ascender:8.0 descender:-6.0];
+
+    [self layOutString:@"ab\nc" naturalHeightWithLineBreakMode:CPLineBreakByWordWrapping];
+    [textStorage addAttribute:CPFontAttributeName value:highFont range:CPMakeRange(0, 4)];
+    [textStorage addAttribute:CPFontAttributeName value:lowFont range:CPMakeRange(1, 1)];
+
+    [self assert:[18.0, 12.0] equals:[self heightAndBaselineOfLineAtIndex:0]];
+    [self assertOrigin:CGPointMake(5.0, 18.0) ofLineFragmentAtIndex:3];
+}
+
+/*
+    Lays out aString in a font that is 11 points high and has its baseline 8 points down. Each attachment character
+    stands for the next of someViews.
+*/
+- (void)layOutString:(CPString)aString views:(CPArray)someViews minimumLineHeight:(float)aMinimum maximumLineHeight:(float)aMaximum
+{
+    var style = [self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0],
+        font = [self fontOfSize:10.0 ascender:8.0 descender:-2.0 lineHeight:11.0];
+
+    [style setMinimumLineHeight:aMinimum];
+    [style setMaximumLineHeight:aMaximum];
+    [self layOutString:aString attachments:someViews style:style];
+    [textStorage addAttribute:CPFontAttributeName value:font range:CPMakeRange(0, [aString length])];
+}
+
+/*
+    A view stands on the baseline. The text needs 3 points below it.
+*/
+- (void)testALineWithAViewHasRoomBelowItsBaseline
+{
+    var heights = [5.0, 9.0, 50.0],
+        expected = [[11.0, 8.0], [12.0, 9.0], [53.0, 50.0]];
+
+    for (var i = 0; i < heights.length; i++)
+    {
+        [self layOutString:@"a" + _CPAttachmentCharacterAsString
+                     views:[[self viewWithSize:CGSizeMake(20.0, heights[i])]]
+         minimumLineHeight:0.0
+         maximumLineHeight:0.0];
+
+        [self assert:expected[i] equals:[self heightAndBaselineOfLineAtIndex:0] message:@"height " + heights[i]];
+    }
+}
+
+/*
+    The first line has room for 29 letters, so the view goes to the second one. The font of the view is larger than that
+    of the letters, and the view is lower than both.
+*/
+- (void)testAViewThatMovesToTheNextLineTakesTheHeightOfItsFontAlong
+{
+    var largeFont = [self fontOfSize:20.0 ascender:16.0 descender:-4.0];
+
+    [self makeLettersTenPointsWide];
+    [self layOutString:[self lettersWithCount:25] + _CPAttachmentCharacterAsString
+                 views:[[self viewWithSize:CGSizeMake(100.0, 5.0)]]
+     minimumLineHeight:0.0
+     maximumLineHeight:0.0];
+    [textStorage addAttribute:CPFontAttributeName value:largeFont range:CPMakeRange(25, 1)];
+
+    [self assert:[@"{0, 25}", @"{25, 1}"] equals:[self rangesOfLineFragments]];
+    [self assert:[11.0, 8.0] equals:[self heightAndBaselineOfLineAtIndex:0]];
+    [self assert:[20.0, 16.0] equals:[self heightAndBaselineOfLineAtIndex:25]];
+}
+
+/*
+    The text needs 3 points below the baseline at every height, so a limit changes only the room above the text. 0 is no
+    limit. The view would make the line 53 points high.
+*/
+- (void)testTheLineHeightLimitsChangeTheRoomAboveTheText
+{
+    // The minimum, the maximum, and the expected height and baseline.
+    var limits = [[0.0, 0.0, 11.0, 8.0], [20.0, 0.0, 20.0, 17.0], [5.0, 20.0, 11.0, 8.0], [0.0, 6.0, 6.0, 3.0], [15.0, 15.0, 15.0, 12.0]];
+
+    for (var i = 0; i < limits.length; i++)
+    {
+        var limit = limits[i],
+            message = @"limits " + limit[0] + @" and " + limit[1];
+
+        [self layOutString:@"a\nb" views:[] minimumLineHeight:limit[0] maximumLineHeight:limit[1]];
+
+        [self assert:[limit[2], limit[3]] equals:[self heightAndBaselineOfLineAtIndex:0] message:message];
+        [self assert:limit[2] equals:CGRectGetHeight([layoutManager lineFragmentUsedRectForGlyphAtIndex:0 effectiveRange:nil]) message:message];
+        [self assertOrigin:CGPointMake(5.0, limit[2]) ofLineFragmentAtIndex:2];
+
+        // The upper edge of the letter is 8 points above the baseline.
+        [self assert:limit[3] - 8.0 equals:[layoutManager _characterOffsetAtLocation:0] message:message];
+    }
+
+    [self layOutString:_CPAttachmentCharacterAsString
+                 views:[[self viewWithSize:CGSizeMake(20.0, 50.0)]]
+     minimumLineHeight:0.0
+     maximumLineHeight:20.0];
+    [self assert:[20.0, 17.0] equals:[self heightAndBaselineOfLineAtIndex:0]];
+}
+
+/*
+    The font needs 11 points, and the maximum leaves 9. The line spacing of 10 points is added below the text, and the
+    maximum does not limit it.
+*/
+- (void)testTheLineSpacingIsAPartOfTheLine
+{
+    var style = [self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0],
+        font = [self fontOfSize:10.0 ascender:8.0 descender:-2.0 lineHeight:11.0];
+
+    [style setMinimumLineHeight:0.0];
+    [style setMaximumLineHeight:9.0];
+    [style setLineSpacing:10.0];
+    [self layOutString:@"a\nb" attachments:[] style:style];
+    [textStorage addAttribute:CPFontAttributeName value:font range:CPMakeRange(0, 3)];
+
+    [self assert:[19.0, 6.0] equals:[self heightAndBaselineOfLineAtIndex:0]];
+    [self assert:19.0 equals:CGRectGetHeight([layoutManager lineFragmentUsedRectForGlyphAtIndex:0 effectiveRange:nil])];
+    [self assertOrigin:CGPointMake(5.0, 19.0) ofLineFragmentAtIndex:2];
 }
 
 @end

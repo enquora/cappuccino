@@ -34,8 +34,8 @@
 {
     CPRange     _range              @accessors(readonly, property=range);
     float       _width              @accessors(readonly, property=width);
-    float       _height             @accessors(property=height);
     float       _baseline           @accessors(readonly, property=baseline);        // from the upper edge
+    float       _depth;             // from the baseline to the lower edge
     CPArray     _advancements       @accessors(readonly, property=advancements);    // one for each glyph
     BOOL        _isTooLong          @accessors(getter=isTooLong, setter=setTooLong:);           // if a line that does not wrap reaches past the margin
     BOOL        _isWordWrapped      @accessors(getter=isWordWrapped, setter=setWordWrapped:);   // if the paragraph goes on in the next line
@@ -54,8 +54,8 @@
     {
         _range = CPMakeRange(anIndex, 0);
         _width = 0.0;
-        _height = 0.0;
         _baseline = 0.0;
+        _depth = 0.0;
         _advancements = [];
         _isTooLong = NO;
         _isWordWrapped = NO;
@@ -85,15 +85,30 @@
 }
 
 /* @ignore
-    Makes the line at least as high as aHeight, and puts its baseline at least as far down as aBaseline.
-*/
-- (void)makeRoomForHeight:(float)aHeight baseline:(float)aBaseline
-{
-    if (aHeight > _height)
-        _height = aHeight;
+    Makes the line high enough for glyphs that need this much room above and below its baseline.
 
-    if (aBaseline > _baseline)
-        _baseline = aBaseline;
+    2026-12-28: Problem: the text of a line with several fonts, or with raised or lowered text, could reach into the
+    next line. Cause: the line was only as high as the highest of its fonts. The glyph that needs the most room above
+    the baseline and the glyph that needs the most room below it can have different fonts.
+    @param aHeight the room above the baseline
+    @param aDepth the room below the baseline
+*/
+- (void)makeRoomAboveBaseline:(float)aHeight belowBaseline:(float)aDepth
+{
+    if (aHeight > _baseline)
+        _baseline = aHeight;
+
+    if (aDepth > _depth)
+        _depth = aDepth;
+}
+
+/* @ignore
+    Returns the height that the glyphs need. The paragraph style can give the line another height, see
+    -[CPSimpleTypesetter _lineHeight].
+*/
+- (float)height
+{
+    return _baseline + _depth;
 }
 
 /* @ignore
@@ -150,7 +165,7 @@
 
 - (JSObject)_state
 {
-    return {length: _range.length, width: _width, height: _height, baseline: _baseline};
+    return {length: _range.length, width: _width, baseline: _baseline, depth: _depth};
 }
 
 /* @ignore
@@ -162,8 +177,8 @@
 {
     _range.length = aState.length;
     _width = aState.width;
-    _height = aState.height;
     _baseline = aState.baseline;
+    _depth = aState.depth;
     _advancements.length = aState.length;
 }
 

@@ -1522,7 +1522,7 @@
             return 10.0 * aReceiver.replace(/\n/g, "").length;
         });
 
-    // Fonts are shared, so this one has a name of its own. The typesetter adds a fifth between the lines.
+    // Fonts are shared, so this one has a name of its own. Its line height contains 2 points of leading.
     var font = [CPFont fontWithName:@"CPTextViewTest" size:10.0];
 
     font._ascender = 8.0;
@@ -4011,6 +4011,22 @@
     }
 }
 
+/*
+    The lines are limited to 6 points, and the letters need 12. The letters of the second line therefore begin 6 points
+    above their line, which is at the top of the text.
+*/
+- (void)testTheInsertionPointStandsBesideLettersThatAreHigherThanTheirLine
+{
+    var style = [[CPParagraphStyle defaultParagraphStyle] mutableCopy];
+
+    [self showString:@"abc\ndef"];
+    [style setMaximumLineHeight:6.0];
+    [[textView textStorage] addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(0, 7)];
+    [textView setSelectedRange:CPMakeRange(5, 0)];
+
+    [self assert:0.0 equals:CGRectGetMinY([textView _caretRect])];
+}
+
 - (void)testTheInsertionPointIsDrawnOnlyWhereTextCanBeTyped
 {
     [textView setSelectedRange:CPMakeRange(3, 0)];
@@ -4722,8 +4738,7 @@
 }
 
 /*
-    The view makes the second line 50 points high. The letters stand at the bottom of it, far below the first
-    line.
+    The view is 50 points high. The letters stand at the bottom of its line, far below the first line.
 */
 - (void)testDownToALineWithAHighAttachment
 {

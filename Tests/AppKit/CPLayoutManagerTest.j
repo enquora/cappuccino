@@ -371,7 +371,7 @@ var CPLayoutManagerTestSteps = [];
 {
     [[CPApplication alloc] init];
 
-    // Fonts are shared, so this one has a name of its own. The typesetter adds a fifth between the lines.
+    // Fonts are shared, so this one has a name of its own. Its line height contains 2 points of leading.
     font = [CPFont fontWithName:@"CPLayoutManagerTest" size:10.0];
 
     font._ascender = 8.0;
@@ -413,6 +413,7 @@ var CPLayoutManagerTestSteps = [];
 - (void)layOutText:(CPString)aString
 {
     font._ascender = 8.0;
+    font._lineHeight = 12.0;
 
     textStorage = [[CPTextStorage alloc] initWithString:aString attributes:@{CPFontAttributeName: font}];
     layoutManager = [[CPLayoutManager alloc] init];
@@ -426,11 +427,20 @@ var CPLayoutManagerTestSteps = [];
 }
 
 /*
+    Makes the font taller. The next layout then makes lines that are 24 points high.
+*/
+- (void)makeTheFontTaller
+{
+    font._ascender = 18.0;
+    font._lineHeight = 24.0;
+}
+
+/*
     Makes the lines 24 points high, and invalidates the layout of all the text.
 */
 - (void)makeTheLinesTaller
 {
-    font._ascender = 18.0;
+    [self makeTheFontTaller];
     [layoutManager invalidateLayoutForCharacterRange:CPMakeRange(0, [textStorage length]) actualCharacterRange:nil];
 }
 
@@ -641,7 +651,7 @@ var CPLayoutManagerTestSteps = [];
         visibleRect = CGRectMake(0.0, 0.0, 300.0, 24.0);
 
     [self layOutFourLines];
-    font._ascender = 18.0;
+    [self makeTheFontTaller];
     [layoutManager invalidateLayoutForCharacterRange:CPMakeRange(8, 1) actualCharacterRange:invalidRange];
 
     [self assert:@"{4, 14}" equals:CPStringFromRange(invalidRange)];
@@ -1080,12 +1090,13 @@ var CPLayoutManagerTestSteps = [];
 }
 
 /*
-    The lines reach from 0 to 12, from 22 to 34 and from 44 to 56 points.
+    The line spacing of 10 points is a part of the line above it. The lines reach from 0 to 22, from 22 to 44 and from
+    44 to 66 points.
 */
-- (void)testAPointBetweenTwoLinesBelongsToTheNearerLine
+- (void)testAPointInTheLineSpacingBelongsToTheLineAboveIt
 {
-    var distances = [11.0, 13.0, 16.0, 18.0, 21.0, 38.0, 40.0],
-        expectedIndexes = [1, 1, 1, 5, 5, 5, 9];
+    var distances = [11.0, 13.0, 21.0, 23.0, 35.0, 43.0, 45.0, 65.0],
+        expectedIndexes = [1, 1, 1, 5, 5, 5, 9, 9];
 
     [self layOutAttributedString:[self attributedStringWithString:@"abc\ndef\nghi" lineSpacing:10.0]];
 
@@ -1139,7 +1150,7 @@ var CPLayoutManagerTestSteps = [];
     [self assertGlyph:0 fraction:0.0 atPoint:CGPointMake(0.0, 5.0) inTextContainer:firstContainer];
     [self assertGlyph:6 fraction:1.0 atPoint:CGPointMake(200.0, 5.0) inTextContainer:firstContainer];
 
-    // The line is as high as the view. The letters stand at the bottom of it, and the point is above them.
+    // The view makes the line higher. The letters stand at the bottom of it, and the point is above them.
     var text = [self attributedStringWithString:@"one\t" lineSpacing:0.0],
         view = [[CPView alloc] initWithFrame:CGRectMake(0.0, 0.0, 40.0, 50.0)];
 
@@ -1151,8 +1162,8 @@ var CPLayoutManagerTestSteps = [];
 }
 
 /*
-    A border between two lines belongs to the lower one, and so does the middle of the space between them. A border
-    between two letters belongs to the second one. The lower edge of the last line is below the text.
+    A border between two lines belongs to the lower one, also with line spacing. A border between two letters belongs to
+    the second one. The lower edge of the last line is below the text.
 */
 - (void)testAPointOnABorder
 {
@@ -1164,9 +1175,10 @@ var CPLayoutManagerTestSteps = [];
     [self assertGlyph:0 fraction:0.0 atPoint:CGPointMake(5.0, 5.0) inTextContainer:firstContainer];
     [self assertGlyph:1 fraction:0.0 atPoint:CGPointMake(15.0, 5.0) inTextContainer:firstContainer];
 
-    // The lines reach from 0 to 12 and from 22 to 34 points.
+    // The lines reach from 0 to 22 and from 22 to 44 points.
     [self layOutAttributedString:[self attributedStringWithString:@"abc\ndef" lineSpacing:10.0]];
-    [self assertGlyph:5 fraction:0.1 atPoint:CGPointMake(16.0, 17.0) inTextContainer:firstContainer];
+    [self assertGlyph:5 fraction:0.1 atPoint:CGPointMake(16.0, 22.0) inTextContainer:firstContainer];
+    [self assertGlyph:6 fraction:1.0 atPoint:CGPointMake(16.0, 44.0) inTextContainer:firstContainer];
 }
 
 /*

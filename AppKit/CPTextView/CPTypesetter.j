@@ -168,10 +168,9 @@ var _CPTypesetterDecimalSeparator = function()
     CPParagraphStyle    _currentParagraph;
     CPFont              _font;
     JSObject            _spacing;                       // kerning and ligatures, nil if they are those of the font
-    float               _ascent;
-    float               _descent;
-    float               _leading;
-    float               _fontLineHeight;
+    float               _ascent;                        // how far the text reaches above the baseline of the line
+    float               _descent;                       // the bottom of the text, below 0 if it is below the baseline
+    float               _depth;                         // the room for the text below the baseline, with its leading
 
     // The text is measured in parts. The current part begins where the line had this width.
     CPRange             _measuringRange;
@@ -334,18 +333,7 @@ var _CPTypesetterDecimalSeparator = function()
         return;
     }
 
-    var height = [_line height],
-        minimumLineHeight = [_currentParagraph minimumLineHeight],
-        maximumLineHeight = [_currentParagraph maximumLineHeight];
-
-    if (minimumLineHeight && minimumLineHeight > height)
-        height = minimumLineHeight;
-
-    if (maximumLineHeight && maximumLineHeight < height)
-        height = maximumLineHeight;
-
-    _lineOrigin.y += height;
-    _lineOrigin.y += [_currentParagraph lineSpacing] || 0.0;
+    _lineOrigin.y += [self _lineHeight];
 
     _isFirstLineOfParagraph = NO;
     _numberOfLineFragments++;
@@ -370,7 +358,7 @@ var _CPTypesetterDecimalSeparator = function()
 - (void)_layOutExtraLineFragment
 {
     var containerWidth = [_currentTextContainer _layoutSize].width,
-        rect = CGRectMake(0.0, _lineOrigin.y - _descent, containerWidth, _fontLineHeight),
+        rect = CGRectMake(0.0, _lineOrigin.y - _descent, containerWidth, _ascent + _depth),
         usedRect = CGRectCreateCopy(rect);
 
     usedRect.size.width = MIN(2.0 * [_currentTextContainer lineFragmentPadding], containerWidth);
@@ -417,6 +405,10 @@ var _CPTypesetterDecimalSeparator = function()
 /* @ignore
     Reads the attributes of a glyph, and calculates the margin and the metrics that follow from them. They stay the
     same for all glyphs in _attributesRange.
+
+    2026-12-28: Problem: the lines of a text were a fifth higher than those of the same text in a cell. Cause: the
+    typesetter added a fifth to the height of the font as leading. The line height of the font, which a cell uses,
+    already contains the leading.
 */
 - (void)_readAttributesAtGlyphIndex:(unsigned)glyphIndex
 {
@@ -429,14 +421,11 @@ var _CPTypesetterDecimalSeparator = function()
     _rightMargin = tailIndent > 0.0 ? tailIndent : _containerWidth + tailIndent;
 
     var placement = [_CPTextRun fontAndBaselineOffsetForAttributes:_currentAttributes textStorage:_textStorage],
-        spacing = [CPPlatformString _spacingForAttributes:_currentAttributes],
-        fontAscent = [placement.font ascender] || 0.0,
-        fontDescent = [placement.font descender] || 0.0;
+        spacing = [CPPlatformString _spacingForAttributes:_currentAttributes];
 
-    _ascent = fontAscent + placement.baselineOffset;
-    _descent = fontDescent + placement.baselineOffset;
-    _leading = (fontAscent - fontDescent) * 0.2; // FAKE leading
-    _fontLineHeight = _ascent - _descent + _leading;
+    _ascent = ([placement.font ascender] || 0.0) + placement.baselineOffset;
+    _descent = ([placement.font descender] || 0.0) + placement.baselineOffset;
+    _depth = ([placement.font defaultLineHeightForFont] || 0.0) - _ascent;
 
     if (_font !== placement.font || _spacing !== spacing)
     {
@@ -504,6 +493,7 @@ var _CPTypesetterDecimalSeparator = function()
         isTab = charCode === 9,
         isFirstOnLine = ![_line range].length,
         wrapsLine = [self _wrapsLine],
+        ascent = _ascent,
         width;
 
     if (glyphIndex >= [_line characterEnd])
@@ -525,11 +515,20 @@ var _CPTypesetterDecimalSeparator = function()
         // A space with a separate accent is one character, and the line does not break inside it.
         isSpace = charCode === 32 && isEndOfCharacter;
 
-    [_line makeRoomForHeight:_fontLineHeight baseline:_ascent];
+    // If the attachment moves to the next line, this line needs no room for its font.
+    if (isAttachment && !isFirstOnLine)
+        [_line rememberBreak];
+
+    [_line makeRoomAboveBaseline:_ascent belowBaseline:_depth];
     _measuringRange.length++;
 
     if (isAttachment)
-        width = [self _placeAttachment];
+    {
+        var size = [self _placeAttachment];
+
+        ascent = size.height;
+        width = [_line width] + size.width;
+    }
     else if (isTab)
         width = [self _widthOfLineWithTabAtIndex:glyphIndex];
     else
@@ -541,7 +540,7 @@ var _CPTypesetterDecimalSeparator = function()
     if (isEndOfCharacter && !wrapsLine)
         width = [self _limitWidth:width ofLineWithGlyphAtIndex:glyphIndex];
 
-    [_line addGlyphUpToWidth:width ascent:_ascent descent:_descent];
+    [_line addGlyphUpToWidth:width ascent:ascent descent:_descent];
 
     if (isSpace || (isAttachment && isFirstOnLine))
         [_line rememberBreak];
@@ -577,7 +576,7 @@ var _CPTypesetterDecimalSeparator = function()
 */
 - (void)_breakLineAtCharacter:(int)aCharCode
 {
-    // An attachment is placed in the same way in both wrapping modes, see -_placeAttachment.
+    // In both wrapping modes, a line can break before and after an attachment, see -_placeAttachment.
     var breaksAtCharacter = _lineBreakMode === CPLineBreakByCharWrapping && aCharCode !== CPAttachmentCharacter;
 
     [_line setWordWrapped:YES];
@@ -781,8 +780,8 @@ var _CPTypesetterDecimalSeparator = function()
 // MARK: Attachments
 
 /* @ignore
-    Fits the attachment with the current attributes to the line, makes the line high enough for it, and returns the
-    width of the line with it.
+    Fits the attachment with the current attributes to the line, makes the line high enough for it, and returns its
+    size.
 
     2026-12-23: A line can break before an attachment and after it (Unicode Standard Annex #14, class CB). A break
     before an attachment that is first on its line leaves that line empty, and the next line starts in the same way.
@@ -794,8 +793,11 @@ var _CPTypesetterDecimalSeparator = function()
     2026-12-25: Problem: centered or right-aligned text stood too far to the left if the attachment after it went to
     the next line. Cause: the width of the attachment still counted on the line that it had left. The line now breaks
     as it is before the attachment.
+
+    2026-12-28: Problem: a small attachment that moved to the next line could stand too high there. Cause: its height
+    replaced the ascent of its font, which was not read again for that line.
 */
-- (float)_placeAttachment
+- (CGSize)_placeAttachment
 {
     var attachment = [_currentAttributes objectForKey:CPAttachmentAttributeName],
         isFirstOnLine = ![_line range].length;
@@ -818,21 +820,13 @@ var _CPTypesetterDecimalSeparator = function()
         [attachment _setMaximumWidth:MAX(1.0, _rightMargin - attachmentStart)];
     }
 
-    if (!isFirstOnLine)
-        [_line rememberBreak];
-
     var view = [_currentAttributes objectForKey:_CPAttachmentView],
-        viewSize = view ? view._frame.size : CGSizeMake(0, 0);
+        size = view ? [view frameSize] : CGSizeMakeZero();
 
-    [_line makeRoomForHeight:0.0 baseline:viewSize.height];
+    // An attachment stands on the baseline. The line already has room for the font of the attachment.
+    [_line makeRoomAboveBaseline:size.height belowBaseline:0.0];
 
-    if (viewSize.height > [_line height])
-        [_line setHeight:viewSize.height - _descent + _leading];
-
-    // An attachment stands on the baseline.
-    _ascent = viewSize.height;
-
-    return [_line width] + viewSize.width;
+    return size;
 }
 
 // MARK: -
@@ -885,6 +879,35 @@ var _CPTypesetterDecimalSeparator = function()
     [self _truncateLineFragment:fragment];
 
     return [_layoutManager _keepOldLineFragmentsBelowLastLine];
+}
+
+/* @ignore
+    Returns the height of the current line. It includes the line spacing, see the comment on
+    getLineFragmentRect:usedRect:remainingRect:… in Apple's NSTypesetter.h.
+*/
+- (float)_lineHeight
+{
+    return [self _lineHeightWithoutSpacing] + ([_currentParagraph lineSpacing] || 0.0);
+}
+
+/* @ignore
+    Returns the height that the text and the attachments give the current line, within the minimum and the maximum line
+    height of the paragraph. Text that is higher than the maximum reaches into the neighboring lines, see
+    maximumLineHeight in Apple's NSParagraphStyle.h.
+*/
+- (float)_lineHeightWithoutSpacing
+{
+    var height = [_line height],
+        minimumLineHeight = [_currentParagraph minimumLineHeight],
+        maximumLineHeight = [_currentParagraph maximumLineHeight];
+
+    if (minimumLineHeight && minimumLineHeight > height)
+        height = minimumLineHeight;
+
+    if (maximumLineHeight && maximumLineHeight < height)
+        height = maximumLineHeight;
+
+    return height;
 }
 
 /* @ignore
@@ -956,6 +979,12 @@ var _CPTypesetterDecimalSeparator = function()
     as wide as the text, wherever the alignment had moved it. The padding does not change the rectangle of the
     line, and the space beside aligned text is in this rectangle, but not in the used one, see "Line Fragment
     Generation" in Apple's Text Layout Programming Guide.
+
+    2026-12-28: Problem: in a paragraph with line spacing or a minimum line height, the highlight of selected text had
+    gaps between the lines. Cause: the line spacing and the limits of the line height moved only the next line, and did
+    not change the rectangles of the line itself. The line spacing is now below the text. The height that a minimum
+    adds is above the text, and a maximum takes height away there, as in Cocoa, see
+    https://developer.apple.com/forums/thread/119626.
     @param aStart where the text begins. Like every position on a line in this class, it does not include the
     padding.
     @param aWidth the width of the text
@@ -965,7 +994,8 @@ var _CPTypesetterDecimalSeparator = function()
 {
     var padding = [_currentTextContainer lineFragmentPadding],
         lineWidth = [_currentTextContainer _layoutSize].width,
-        lineHeight = [_line height],
+        lineHeight = [self _lineHeight],
+        baseline = [_line baseline] + ([self _lineHeightWithoutSpacing] - [_line height]),
         // Text can be wider than its line, but the used rectangle is a part of the line.
         usedStart = MIN(MAX(0.0, aStart), lineWidth),
         usedEnd = MIN(MAX(usedStart, aStart + aWidth + 2.0 * padding), lineWidth);
@@ -973,7 +1003,7 @@ var _CPTypesetterDecimalSeparator = function()
     [_layoutManager setLineFragmentRect:CGRectMake(0.0, aTop, lineWidth, lineHeight)
                           forGlyphRange:aGlyphRange
                                usedRect:CGRectMake(usedStart, aTop, usedEnd - usedStart, lineHeight)];
-    [_layoutManager setLocation:CGPointMake(padding + aStart, [_line baseline]) forStartOfGlyphRange:aGlyphRange];
+    [_layoutManager setLocation:CGPointMake(padding + aStart, baseline) forStartOfGlyphRange:aGlyphRange];
 }
 
 // MARK: -
