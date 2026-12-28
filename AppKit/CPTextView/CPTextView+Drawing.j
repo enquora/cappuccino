@@ -4,6 +4,12 @@
  *
  *  Created by David Richardson on 2026-12-26.
  *  Copyright David Richardson 2026.
+ *  Based on original work by
+ *  Daniel Boehringer on 27/12/2013.
+ *  Copyright Daniel Boehringer 2013.
+ *  Extensive code formatting and review by Andrew Hankinson
+ *  Emmanuel Maillard on 27/02/2010.
+ *  Copyright Emmanuel Maillard 2010.
  *
  * This library is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
