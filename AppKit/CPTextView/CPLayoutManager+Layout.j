@@ -29,7 +29,8 @@
 /*
     When the text is laid out, and which lines are kept.
 
-    A change makes its line invalid, the line above it, and all lines below. The next layout begins with the first
+    A change makes its line invalid, the line above it, and all lines below. If the change reverses the writing
+    direction of its paragraph, all lines of the paragraph become invalid. The next layout begins with the first
     invalid line. It ends with the text, or as soon as the rest of the text looks as it did before. The old lines of
     that rest are moved to their new place and kept.
 
@@ -181,13 +182,26 @@
 /* @ignore
     Marks the line with the character at aLocation as invalid, the line above it, because a word can move up there, and
     all lines below. If the character has no line, only the last line becomes invalid.
+
+    If the paragraph is now written in the other direction, the lines from its first one on become invalid.
     @return the range of these lines, or \c nil if there are no lines
 */
 - (CPRange)_invalidateLineFragmentsFromLocation:(unsigned)aLocation
 {
+    // Without lines, there may be no text storage either.
+    if (!_lineFragments.length)
+        return nil;
+
     var index = [_lineFragments _indexOfObjectWithGlyphAtIndex:aLocation],
         firstIndex = index === CPNotFound ? _lineFragments.length - 1 : index - 1,
-        invalidLineFragments = _lineFragments.slice(MAX(0, firstIndex));
+        // The text before aLocation has not changed, so the paragraph still begins with the same line.
+        paragraphIndex = [_lineFragments _indexOfObjectWithGlyphAtIndex:[_textStorage _paragraphRangeForIndex:aLocation].location];
+
+    if (paragraphIndex !== CPNotFound &&
+        [_lineFragments[paragraphIndex] writingDirection] !== [_textStorage _writingDirectionOfParagraphAtIndex:aLocation])
+        firstIndex = MIN(firstIndex, paragraphIndex);
+
+    var invalidLineFragments = _lineFragments.slice(MAX(0, firstIndex));
 
     [invalidLineFragments makeObjectsPerformSelector:@selector(invalidate)];
 

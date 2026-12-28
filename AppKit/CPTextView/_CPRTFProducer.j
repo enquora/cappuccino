@@ -356,8 +356,9 @@ var _CPRTFLevelNumberFormats = {
             headerString += @"\\qj";
             break;
 
-        default:
-            headerString += @"\\ql";
+        // RTF has no control word for natural alignment. _CPRTFParser gives a paragraph the default alignment, which is
+        // natural, if it finds no control word for another one.
+        case CPNaturalTextAlignment:
             break;
     }
 

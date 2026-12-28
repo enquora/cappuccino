@@ -139,6 +139,10 @@ var _CPSetShadowOfText = function(aGraphicsPort, aShadow)
     BOOL            _isClipped          @accessors(getter=isClipped, setter=setClipped:);   // at the margin
     CPMutableArray  _runs;
 
+    // The direction in which the paragraph of the line was written when the line was laid out. It is natural until the
+    // typesetter sets it to one of the other two.
+    CPWritingDirection  _writingDirection   @accessors(property=writingDirection);
+
     // These have an entry for each glyph, once the typesetter has placed the glyphs.
     CPArray         _glyphsFrames       @accessors(readonly, property=glyphFrames);
     CPArray         _glyphsOffsets;     // from the top of the used rectangle down to the top of the glyph
@@ -159,6 +163,7 @@ var _CPSetShadowOfText = function(aGraphicsPort, aShadow)
         _textContainer = aContainer;
         _isInvalid = NO;
         _isClipped = NO;
+        _writingDirection = CPWritingDirectionNatural;
         _runs = [_CPTextRun runsForGlyphRange:_range textStorage:aTextStorage];
         _glyphsFrames = [];
         _glyphsOffsets = [];
@@ -313,11 +318,13 @@ var _CPSetShadowOfText = function(aGraphicsPort, aShadow)
 }
 
 /* @ignore
-    Returns whether the line looks like another one, wherever in the text the two stand.
+    Returns whether the line looks like another one, wherever in the text the two stand. Both also have to be written in
+    the same direction. A line that fills its room looks the same in both directions, but the lines below it do not.
 */
 - (BOOL)isVisuallyIdenticalToFragment:(_CPLineFragment)aLineFragment
 {
-    return _runs.length === aLineFragment._runs.length &&
+    return _writingDirection === [aLineFragment writingDirection] &&
+           _runs.length === aLineFragment._runs.length &&
            _CPRectsMatchHorizontally(_fragmentRect, aLineFragment._fragmentRect) &&
            _CPRectsMatchHorizontally(_usedRect, aLineFragment._usedRect) &&
            _runs.every(function(aRun, anIndex) { return [aRun isVisuallyIdenticalToRun:aLineFragment._runs[anIndex]]; });

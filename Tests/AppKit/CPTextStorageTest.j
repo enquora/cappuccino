@@ -620,6 +620,110 @@ var descriptionOfAttachments = function(aText)
     [self assert:@"one two three" equals:[textStorage string]];
 }
 
+// MARK: - The writing direction of a paragraph
+
+/*
+    U+05D0 is a Hebrew letter and U+0627 an Arabic one. U+1E900 is a letter of the Adlam script, which is also written
+    from right to left, and takes two places in the string. U+1D400 is a mathematical letter A, and takes two places as
+    well.
+*/
+- (void)testTheFirstLetterDecidesTheWritingDirection
+{
+    var cases = [
+            [@"abc \u05D0", CPWritingDirectionLeftToRight],
+            [@"\u05D0 abc", CPWritingDirectionRightToLeft],
+            [@"\u0627 abc", CPWritingDirectionRightToLeft],
+            [@"\uD83A\uDD00 abc", CPWritingDirectionRightToLeft],
+            [@"\uD835\uDC00 \u05D0", CPWritingDirectionLeftToRight],
+            [@"\u4E2D \u05D0", CPWritingDirectionLeftToRight],
+            [@"12. (\u05D0) abc", CPWritingDirectionRightToLeft],
+            [@"\uD83D\uDE00 \u05D0", CPWritingDirectionRightToLeft],
+            [@"12, 3!", CPWritingDirectionLeftToRight],
+            [@"", CPWritingDirectionLeftToRight]
+        ];
+
+    for (var i = 0; i < cases.length; i++)
+    {
+        var text = [[CPAttributedString alloc] initWithString:cases[i][0]];
+
+        [self assert:cases[i][1] equals:[text _writingDirectionOfParagraphAtIndex:0] message:@"case " + i];
+    }
+}
+
+/*
+    U+200E is the left-to-right mark, U+200F the right-to-left mark, and U+061C the Arabic letter mark. They cannot be
+    seen, and count as letters.
+*/
+- (void)testAMarkDecidesTheWritingDirectionLikeALetter
+{
+    var cases = [
+            [@"\u200E\u05D0", CPWritingDirectionLeftToRight],
+            [@"\u200Fabc", CPWritingDirectionRightToLeft],
+            [@"\u061Cabc", CPWritingDirectionRightToLeft]
+        ];
+
+    for (var i = 0; i < cases.length; i++)
+    {
+        var text = [[CPAttributedString alloc] initWithString:cases[i][0]];
+
+        [self assert:cases[i][1] equals:[text _writingDirectionOfParagraphAtIndex:0] message:@"case " + i];
+    }
+}
+
+/*
+    An isolate begins with one of the characters U+2066, U+2067 and U+2068, and ends with U+2069. It can contain other
+    isolates. Without an end, it goes on to the end of the paragraph.
+*/
+- (void)testLettersInAnIsolateDoNotDecideTheWritingDirection
+{
+    var cases = [
+            [@"\u2067\u05D0\u2069 abc", CPWritingDirectionLeftToRight],
+            [@"\u2066abc\u2069 \u05D0", CPWritingDirectionRightToLeft],
+            [@"\u2068a \u2066b\u2069 c\u2069 \u05D0", CPWritingDirectionRightToLeft],
+            [@"\u2067\u05D0 abc", CPWritingDirectionLeftToRight],
+            [@"\u2069\u05D0", CPWritingDirectionRightToLeft]
+        ];
+
+    for (var i = 0; i < cases.length; i++)
+    {
+        var text = [[CPAttributedString alloc] initWithString:cases[i][0]];
+
+        [self assert:cases[i][1] equals:[text _writingDirectionOfParagraphAtIndex:0] message:@"case " + i];
+    }
+}
+
+/*
+    Each index stands for the paragraph that contains it, also that of a line end. An isolate without an end does not
+    reach into the next paragraph. The last paragraph is empty.
+*/
+- (void)testEachParagraphHasAWritingDirectionOfItsOwn
+{
+    var text = [[CPAttributedString alloc] initWithString:@"\u2067a\n\u05D0 b\n12\n"],
+        directions = [];
+
+    for (var i = 0; i <= [text length]; i++)
+        directions.push([text _writingDirectionOfParagraphAtIndex:i]);
+
+    [self assert:[0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0] equals:directions];
+}
+
+- (void)testAWritingDirectionInTheStyleComesBeforeThatOfTheLetters
+{
+    var directions = [CPWritingDirectionLeftToRight, CPWritingDirectionRightToLeft];
+
+    for (var i = 0; i < directions.length; i++)
+    {
+        var text = [[CPAttributedString alloc] initWithString:@"a\n\u05D0"],
+            style = [[CPParagraphStyle defaultParagraphStyle] mutableCopy];
+
+        [style setBaseWritingDirection:directions[i]];
+        [text addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(0, 3)];
+
+        [self assert:directions[i] equals:[text _writingDirectionOfParagraphAtIndex:0]];
+        [self assert:directions[i] equals:[text _writingDirectionOfParagraphAtIndex:2]];
+    }
+}
+
 // MARK: - Attachments, fonts and the time of fixing
 
 /*

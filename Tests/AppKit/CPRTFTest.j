@@ -72,6 +72,24 @@
     [self assert:18.0 equals:[roundTrippedStyle firstLineHeadIndent]];
 }
 
+// MARK: Alignment
+
+- (void)testTheAlignmentOfAParagraphIsWrittenAndRead
+{
+    var alignments = [CPLeftTextAlignment, CPRightTextAlignment, CPCenterTextAlignment, CPJustifiedTextAlignment, CPNaturalTextAlignment];
+
+    for (var i = 0; i < alignments.length; i++)
+    {
+        var style = [[CPParagraphStyle defaultParagraphStyle] mutableCopy];
+
+        [style setAlignment:alignments[i]];
+
+        var text = [self roundTrip:[[CPAttributedString alloc] initWithString:@"text" attributes:@{CPParagraphStyleAttributeName: style}]];
+
+        [self assert:alignments[i] equals:[[text attribute:CPParagraphStyleAttributeName atIndex:0 effectiveRange:nil] alignment]];
+    }
+}
+
 // MARK: Lists
 
 - (void)testListFromTextEdit

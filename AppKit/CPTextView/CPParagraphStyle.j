@@ -145,6 +145,15 @@ var _sharedDefaultParagraphStyle = nil;
     CPArray                 _textLists              @accessors(readonly, property=textLists);
 }
 
+/*!
+    Returns the style of a paragraph for which no other style is set. Its alignment and its writing direction are
+    natural, its lines wrap at words, and it has 12 left tab stops, 28 points apart. The default tab interval is 28
+    points as well. There are no text lists, and all other settings are 0.
+
+    2026-12-28: Problem: a paragraph in Hebrew or Arabic was aligned to the left, unless an application had given it
+    another alignment. Cause: the default alignment was left. In AppKit it is natural, see defaultParagraphStyle in
+    Apple's NSParagraphStyle.h.
+*/
 + (CPParagraphStyle)defaultParagraphStyle
 {
     if (!_sharedDefaultParagraphStyle)
@@ -168,7 +177,7 @@ var _sharedDefaultParagraphStyle = nil;
     {
         _lineSpacing = 0.0;
         _paragraphSpacing = 0.0;
-        _alignment = CPLeftTextAlignment;
+        _alignment = CPNaturalTextAlignment;
         _headIndent = 0.0;
         _tailIndent = 0.0;
         _firstLineHeadIndent = 0.0;

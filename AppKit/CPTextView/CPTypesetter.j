@@ -133,7 +133,12 @@ var _CPTypesetterDecimalSeparator = function()
             -endLineWithGlyphRange:
             -endParagraph
 
-    These are the steps of Apple's NSTypesetter. The positions on a line do not include the line fragment padding.
+    These are the steps of Apple's NSTypesetter.
+
+    While a line is filled, its positions are distances from the leading margin of the paragraph, and do not include the
+    line fragment padding. The leading margin is on the left, or on the right if the paragraph is written from right to
+    left. Indents and tab stops are measured in the same way, see headIndent in Apple's NSParagraphStyle.h. Only
+    -_startOfText:inWidth:, which places the text of a complete line, tells the two directions apart.
 */
 @implementation CPSimpleTypesetter : CPTypesetter
 {
@@ -155,10 +160,13 @@ var _CPTypesetterDecimalSeparator = function()
     unsigned            _maximumNumberOfLineFragments;
     BOOL                _isLayoutFinished;              // if the rest of the text needs no layout, or has no room
 
+    // The current paragraph
+    CPWritingDirection  _writingDirection;              // from left to right or from right to left, never natural
+
     // The current line
     _CPTypesetterLine   _line;
     CGPoint             _lineOrigin;                    // the upper edge of the line, and the indent of its text
-    float               _rightMargin;
+    float               _trailingMargin;                // where the room for the text ends
     CPLineBreakMode     _lineBreakMode;
     BOOL                _isFirstLineOfParagraph;
     BOOL                _isFirstLineInContainer;
@@ -288,11 +296,12 @@ var _CPTypesetterDecimalSeparator = function()
 
 /*!
     Prepares the layout of a paragraph. Its first line has an indent of its own. If only the end of the paragraph is
-    laid out again, the first line is not among these lines.
+    laid out again, the first line is not among these lines. All lines of the paragraph have the same writing direction.
 */
 - (void)beginParagraph
 {
     _isFirstLineOfParagraph = !_nextGlyphIndex || _CPIsLineEndCharacter(_string.charCodeAt(_nextGlyphIndex - 1));
+    _writingDirection = [_textStorage _writingDirectionOfParagraphAtIndex:_nextGlyphIndex];
 }
 
 /*!
@@ -464,10 +473,10 @@ var _CPTypesetterDecimalSeparator = function()
     _currentAttributes = [_textStorage attributesAtIndex:glyphIndex effectiveRange:_attributesRange];
     _currentParagraph = [_currentAttributes objectForKey:CPParagraphStyleAttributeName] || [CPParagraphStyle defaultParagraphStyle];
 
-    // A tail indent above 0 is measured from the left, and one below 0 from the right.
+    // A tail indent above 0 is measured from the leading margin, and one below 0 from the trailing margin.
     var tailIndent = [_currentParagraph tailIndent] || 0.0;
 
-    _rightMargin = tailIndent > 0.0 ? tailIndent : _containerWidth + tailIndent;
+    _trailingMargin = tailIndent > 0.0 ? tailIndent : _containerWidth + tailIndent;
 
     var placement = [_CPTextRun fontAndBaselineOffsetForAttributes:_currentAttributes textStorage:_textStorage],
         spacing = [CPPlatformString _spacingForAttributes:_currentAttributes];
@@ -595,7 +604,7 @@ var _CPTypesetterDecimalSeparator = function()
         [_line rememberBreak];
 
     // Lines wrap at the margin of the paragraph, not at the edge of the text container.
-    if (isEndOfCharacter && wrapsLine && _lineOrigin.x + width > _rightMargin)
+    if (isEndOfCharacter && wrapsLine && _lineOrigin.x + width > _trailingMargin)
     {
         [self _breakLineAtCharacter:charCode];
         return YES;
@@ -658,7 +667,7 @@ var _CPTypesetterDecimalSeparator = function()
 */
 - (float)_limitWidth:(float)aWidth ofLineWithGlyphAtIndex:(unsigned)glyphIndex
 {
-    var isTooLong = _lineOrigin.x + aWidth > _rightMargin;
+    var isTooLong = _lineOrigin.x + aWidth > _trailingMargin;
 
     if (_lineBreakMode === CPLineBreakByClipping)
     {
@@ -667,7 +676,7 @@ var _CPTypesetterDecimalSeparator = function()
 
         [_line setTooLong:YES];
 
-        return MAX(0.0, _rightMargin - _lineOrigin.x);
+        return MAX(0.0, _trailingMargin - _lineOrigin.x);
     }
 
     if (!_CPIsLineEndCharacter(_string.charCodeAt(glyphIndex)))
@@ -787,7 +796,7 @@ var _CPTypesetterDecimalSeparator = function()
 - (float)_widthOfLineWithTabAtIndex:(unsigned)glyphIndex
 {
     var lineWidth = [_line width],
-        tab = [self textTabForWidth:lineWidth + _lineOrigin.x writingDirection:0],
+        tab = [self textTabForWidth:lineWidth + _lineOrigin.x writingDirection:_writingDirection],
         width = [tab location] - [self _widthBeforeTabStop:tab ofTextAtIndex:glyphIndex + 1] - _lineOrigin.x;
 
     return MAX(width, lineWidth + CPTypesetterMinimumTabWidth);
@@ -866,7 +875,7 @@ var _CPTypesetterDecimalSeparator = function()
         if (!isFirstOnLine)
             attachmentStart = MIN(attachmentStart, [_currentParagraph headIndent]);
 
-        [attachment _setMaximumWidth:MAX(1.0, _rightMargin - attachmentStart)];
+        [attachment _setMaximumWidth:MAX(1.0, _trailingMargin - attachmentStart)];
     }
 
     var view = [_currentAttributes objectForKey:_CPAttachmentView],
@@ -895,7 +904,7 @@ var _CPTypesetterDecimalSeparator = function()
     // As in Cocoa, text is aligned between the indents, and whitespace at the end of the line hangs
     // outside the alignment: it does not count in the line's visible width.
     var advancements = [_line advancements],
-        availableWidth = _rightMargin - _lineOrigin.x,
+        availableWidth = _trailingMargin - _lineOrigin.x,
         textWidth = [_line width],
         visibleWidth = textWidth,
         visibleLength = lineRange.length;
@@ -914,13 +923,20 @@ var _CPTypesetterDecimalSeparator = function()
     var fragment = [_layoutManager _appendNewLineFragmentInTextContainer:_currentTextContainer forGlyphRange:lineRange];
 
     [fragment setClipped:[_line isTooLong] && _lineBreakMode === CPLineBreakByClipping];
+    [fragment setWritingDirection:_writingDirection];
 
-    // Only a line that wraps is justified. The last line of a paragraph stays left aligned, as in Cocoa.
+    // Only a line that wraps is justified. The last line of a paragraph has natural alignment, see
+    // NSTextAlignmentJustified in Apple's NSText.h.
     if ([_currentParagraph alignment] === CPJustifiedTextAlignment && [_line isWordWrapped])
-        textWidth += [self _justifyLineFragment:fragment visibleLength:visibleLength spareWidth:availableWidth - visibleWidth];
+    {
+        var addedWidth = [self _justifyLineFragment:fragment visibleLength:visibleLength spareWidth:availableWidth - visibleWidth];
+
+        textWidth += addedWidth;
+        visibleWidth += addedWidth;
+    }
 
     [self _placeTextInGlyphRange:lineRange
-                            from:_lineOrigin.x + [self _offsetOfAlignedText:visibleWidth inWidth:availableWidth]
+                            from:[self _startOfText:visibleWidth inWidth:availableWidth]
                            width:textWidth
                              top:_lineOrigin.y];
     [_layoutManager _setAdvancements:advancements forGlyphRange:lineRange];
@@ -956,22 +972,35 @@ var _CPTypesetterDecimalSeparator = function()
 }
 
 /* @ignore
-    Returns how far the alignment of the paragraph moves text to the right.
+    Returns where the text of the current line begins, measured from the left without the line fragment padding.
+
+    2026-12-28: Problem: text with natural alignment was always aligned to the left, and the indents of a paragraph that
+    is written from right to left were on the wrong side. Cause: the typesetter did not ask in which direction the
+    paragraph is written. Natural alignment is left or right, depending on this direction, see
+    resolvesNaturalAlignmentWithBaseWritingDirection in Apple's NSTextLayoutManager.h.
     @param aWidth the width of the text
     @param availableWidth the room between the indents
 */
-- (float)_offsetOfAlignedText:(float)aWidth inWidth:(float)availableWidth
+- (float)_startOfText:(float)aWidth inWidth:(float)availableWidth
 {
+    var isRightToLeft = _writingDirection === CPWritingDirectionRightToLeft,
+        leftEdge = isRightToLeft ? _containerWidth - _lineOrigin.x - availableWidth : _lineOrigin.x,
+        spareWidth = availableWidth - aWidth;
+
     switch ([_currentParagraph alignment])
     {
+        case CPLeftTextAlignment:
+            return leftEdge;
+
         case CPCenterTextAlignment:
-            return (availableWidth - aWidth) / 2.0;
+            return leftEdge + spareWidth / 2.0;
 
         case CPRightTextAlignment:
-            return availableWidth - aWidth;
+            return leftEdge + spareWidth;
     }
 
-    return 0.0;
+    // Natural and justified
+    return isRightToLeft ? leftEdge + spareWidth : leftEdge;
 }
 
 /* @ignore
@@ -1035,8 +1064,7 @@ var _CPTypesetterDecimalSeparator = function()
     typesetter did not ask the paragraph style for them. The space between two paragraphs is the sum of the space after
     the first and the space before the second, see paragraphSpacing in Apple's NSParagraphStyle.h. It is a part of the
     rectangles of the lines, but not of the used ones, see "Line Fragment Generation" again.
-    @param aStart where the text begins. Like every position on a line in this class, it does not include the
-    padding.
+    @param aStart where the text begins, measured from the left without the padding
     @param aWidth the width of the text
     @param aTop the upper edge of the line
 */
@@ -1088,7 +1116,7 @@ var _CPTypesetterDecimalSeparator = function()
     var lineRange = [aFragment range],
         lineStart = lineRange.location,
         lineEnd = CPMaxRange(lineRange),
-        availableWidth = MAX(0.0, _rightMargin - _lineOrigin.x),
+        availableWidth = MAX(0.0, _trailingMargin - _lineOrigin.x),
         frames = [aFragment glyphFrames];
 
     if (_CPIsLineEndCharacter(_string.charCodeAt(lineEnd - 1)))
@@ -1139,7 +1167,7 @@ var _CPTypesetterDecimalSeparator = function()
 
     [aFragment replaceGlyphsInRange:missingRange withEllipsis:ellipsis.run width:ellipsisWidth];
     [self _placeTextInGlyphRange:lineRange
-                            from:_lineOrigin.x + [self _offsetOfAlignedText:textWidth inWidth:availableWidth]
+                            from:[self _startOfText:textWidth inWidth:availableWidth]
                            width:textWidth
                              top:CGRectGetMinY([aFragment fragmentRect])];
     [aFragment placeGlyphs];

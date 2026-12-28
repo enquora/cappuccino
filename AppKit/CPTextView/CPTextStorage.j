@@ -734,6 +734,48 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
 @end
 
 /*
+    Finds the characters that decide in which direction a paragraph is written. Its four groups are:
+
+    1. the beginning of an isolate, which is a part of the text with a direction of its own
+    2. the end of an isolate
+    3. a letter that is written from right to left, or a mark that stands for one
+    4. a letter that is written from left to right, or the mark that stands for one
+
+    Unicode calls the characters of the last two groups strong. A few digits and symbols are strong as well. They are
+    not found here, because a regular expression cannot ask for the direction of a character. The ranges in the third
+    group are those that Unicode reserves for scripts written from right to left.
+*/
+var _CPWritingDirectionExpression = new RegExp("([\\u2066-\\u2068])|(\\u2069)|" +
+        "([\\u200F\\u061C]|(?=[\\u0590-\\u08FF\\uFB1D-\\uFDFF\\uFE70-\\uFEFF\\u{10800}-\\u{10FFF}\\u{1E800}-\\u{1EFFF}])\\p{L})|" +
+        "(\\u200E|\\p{L})", "gu");
+
+/*
+    Returns the natural direction of a paragraph, which is that of its first strong character outside an isolate. A
+    paragraph without such a character is written from left to right. These are the rules P2 and P3 of the Unicode
+    Bidirectional Algorithm, see https://www.unicode.org/reports/tr9/.
+    @param aString the text of the paragraph
+*/
+var _CPNaturalWritingDirection = function(aString)
+{
+    var depth = 0,
+        match;
+
+    _CPWritingDirectionExpression.lastIndex = 0;
+
+    while (match = _CPWritingDirectionExpression.exec(aString))
+    {
+        if (match[1])
+            depth++;
+        else if (match[2])
+            depth = MAX(0, depth - 1);
+        else if (!depth)
+            return match[3] ? CPWritingDirectionRightToLeft : CPWritingDirectionLeftToRight;
+    }
+
+    return CPWritingDirectionLeftToRight;
+};
+
+/*
     The paragraphs and line ends of a text with attributes. The string says where its paragraphs begin and end, see
     -paragraphRangeForRange: in CPString.j. That method raises an exception if a range reaches outside the text. The
     methods here limit the range to the text, and there is no line end outside it.
@@ -780,6 +822,24 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
     while (location < end);
 
     return paragraphRanges;
+}
+
+/* @ignore
+    Returns the direction in which the paragraph at an index is written, from left to right or from right to left. If
+    its style says that the direction is natural, or if it has no style, its text decides.
+*/
+- (CPWritingDirection)_writingDirectionOfParagraphAtIndex:(unsigned)anIndex
+{
+    var range = [self _paragraphRangeForIndex:anIndex];
+
+    // The empty paragraph at the end of the text has no attributes.
+    if (!range.length)
+        return CPWritingDirectionLeftToRight;
+
+    var style = [self attribute:CPParagraphStyleAttributeName atIndex:range.location effectiveRange:nil] || [CPParagraphStyle defaultParagraphStyle],
+        direction = [style baseWritingDirection];
+
+    return direction === CPWritingDirectionNatural ? _CPNaturalWritingDirection([[self string] substringWithRange:range]) : direction;
 }
 
 /* @ignore

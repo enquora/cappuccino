@@ -78,6 +78,31 @@ var CPTypesetterTestMaximumLineCount = 20;
 @end
 
 /*
+    Notes the writing direction for which it is asked to find each tab stop.
+*/
+@implementation _CPTypesetterTestTabTypesetter : CPSimpleTypesetter
+{
+    CPArray _directions @accessors(readonly, property=directions);
+}
+
+- (id)init
+{
+    if (self = [super init])
+        _directions = [];
+
+    return self;
+}
+
+- (CPTextTab)textTabForWidth:(double)aWidth writingDirection:(CPWritingDirection)direction
+{
+    _directions.push(direction);
+
+    return [super textTabForWidth:aWidth writingDirection:direction];
+}
+
+@end
+
+/*
     The container is 300 points wide and its line fragment padding is 5 points, so a line has 290
     points of room, and an unindented line starts at 5. Without a browser, text has no size: letters
     are 0 points wide, and the minimum line height gives the lines their height. A test that needs
@@ -2392,6 +2417,232 @@ var CPTypesetterTestMaximumLineCount = 20;
 
         [self assert:placesInLayout() equals:placesAfterChange message:@"change " + i];
     }
+}
+
+// MARK: The writing direction
+
+/*
+    Returns a word in Hebrew, which is written from right to left.
+*/
+- (CPString)hebrewWordWithLength:(int)aLength
+{
+    return new Array(aLength + 1).join("\u05D0");
+}
+
+/*
+    Returns digits, which have no writing direction of their own.
+*/
+- (CPString)digitsWithCount:(int)aCount
+{
+    return new Array(aCount + 1).join("1");
+}
+
+/*
+    The third text is in Arabic. Each text is 30 points wide, and the padding at its two ends 10. At the right, its used
+    rectangle begins 260 points from the left.
+*/
+- (void)testNaturalAlignmentFollowsTheWritingDirection
+{
+    var hebrew = [self hebrewWordWithLength:3],
+        cases = [
+            [@"abc", CPWritingDirectionNatural, 0.0],
+            [hebrew, CPWritingDirectionNatural, 260.0],
+            [@"\u0627\u0628\u062A", CPWritingDirectionNatural, 260.0],
+            [@"123", CPWritingDirectionNatural, 0.0],
+            [@"abc", CPWritingDirectionRightToLeft, 260.0],
+            [hebrew, CPWritingDirectionLeftToRight, 0.0]
+        ];
+
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < cases.length; i++)
+    {
+        var style = [self styleWithAlignment:CPNaturalTextAlignment];
+
+        [style setBaseWritingDirection:cases[i][1]];
+        [self layOutString:cases[i][0] attachments:[] style:style];
+
+        [self assert:[cases[i][2], 40.0] equals:[self usedExtentOfLineAtIndex:0] message:@"case " + i];
+    }
+}
+
+/*
+    Text without a paragraph style has the default one.
+*/
+- (void)testTextWithoutAParagraphStyleHasNaturalAlignment
+{
+    [self makeLettersTenPointsWide];
+    [textStorage replaceCharactersInRange:CPMakeRange(0, 0) withString:@"abc\n" + [self hebrewWordWithLength:3]];
+
+    [self assert:[0.0, 40.0] equals:[self usedExtentOfLineAtIndex:0]];
+    [self assert:[260.0, 40.0] equals:[self usedExtentOfLineAtIndex:4]];
+}
+
+/*
+    The lines have room for 290 points. The indent of the first line is 40 points. The tail indent ends the line 20
+    points before the other margin, or 150 points after the margin at which the line begins.
+*/
+- (void)testTheIndentsAreMeasuredFromTheMarginWhereTheParagraphBegins
+{
+    var alignments = [CPLeftTextAlignment, CPCenterTextAlignment, CPRightTextAlignment, CPNaturalTextAlignment, CPJustifiedTextAlignment],
+        cases = [
+            [@"abc", -20.0, [40.0, 140.0, 240.0, 40.0, 40.0]],
+            [@"abc", 150.0, [40.0, 80.0, 120.0, 40.0, 40.0]],
+            [[self hebrewWordWithLength:3], -20.0, [20.0, 120.0, 220.0, 220.0, 220.0]],
+            [[self hebrewWordWithLength:3], 150.0, [140.0, 180.0, 220.0, 220.0, 220.0]]
+        ];
+
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < cases.length; i++)
+    {
+        for (var j = 0; j < alignments.length; j++)
+        {
+            var style = [self styleWithFirstLineHeadIndent:40.0 headIndent:0.0 tailIndent:cases[i][1]];
+
+            [style setAlignment:alignments[j]];
+            [self layOutString:cases[i][0] attachments:[] style:style];
+
+            [self assert:[cases[i][2][j], 40.0] equals:[self usedExtentOfLineAtIndex:0] message:@"case " + i + @", alignment " + alignments[j]];
+        }
+    }
+}
+
+/*
+    The first line has 27 letters beside its indent of 20 points, and the second one 28 beside its indent of 10.
+*/
+- (void)testWrappedLinesHaveTheHeadIndentAtTheRight
+{
+    var style = [self styleWithFirstLineHeadIndent:20.0 headIndent:10.0 tailIndent:0.0];
+
+    [self makeLettersTenPointsWide];
+    [self layOutString:[self hebrewWordWithLength:58] attachments:[] style:style];
+
+    [self assert:[@"{0, 27}", @"{27, 28}", @"{55, 3}"] equals:[self rangesOfLineFragments]];
+    [self assert:[0.0, 280.0] equals:[self usedExtentOfLineAtIndex:0]];
+    [self assert:[0.0, 290.0] equals:[self usedExtentOfLineAtIndex:27]];
+    [self assert:[250.0, 40.0] equals:[self usedExtentOfLineAtIndex:55]];
+}
+
+/*
+    The first text has three words of 10 letters, and the last of them is on the second line. The first line of the
+    second text has one word of 3 letters, so it has no space that can become wider.
+*/
+- (void)testAJustifiedLineThatIsNotFilledStandsAtTheRight
+{
+    var style = [self styleWithAlignment:CPJustifiedTextAlignment],
+        word = [self hebrewWordWithLength:10];
+
+    [self makeLettersTenPointsWide];
+
+    [self layOutString:word + @" " + word + @" " + word attachments:[] style:style];
+    [self assert:[0.0, 300.0] equals:[self usedExtentOfLineAtIndex:0]];
+    [self assert:[190.0, 110.0] equals:[self usedExtentOfLineAtIndex:22]];
+
+    [self layOutString:[self hebrewWordWithLength:3] + @" " + [self lettersWithCount:28] attachments:[] style:style];
+    [self assert:[@"{0, 4}", @"{4, 28}"] equals:[self rangesOfLineFragments]];
+    [self assert:[260.0, 40.0] equals:[self usedExtentOfLineAtIndex:0]];
+}
+
+/*
+    The line has room for 29 letters and a half, so 5 points are left beside the text.
+*/
+- (void)testALineWithAnEllipsisStandsAtTheRight
+{
+    var style = [self styleWithAlignment:CPNaturalTextAlignment];
+
+    [style setLineBreakMode:CPLineBreakByTruncatingTail];
+    [container setSize:CGSizeMake(305.0, 1e7)];
+    [self makeLettersTenPointsWide];
+    [self layOutString:[self hebrewWordWithLength:35] attachments:[] style:style];
+
+    [self assert:@"{28, 7}" equals:[self missingRangeAtIndex:0]];
+    [self assert:[5.0, 300.0] equals:[self usedExtentOfLineAtIndex:0]];
+}
+
+/*
+    The tab ends at the tab stop, 56 points from the margin. The line is therefore 66 points wide.
+*/
+- (void)testATabStopIsMeasuredFromTheMarginWhereTheParagraphBegins
+{
+    var typesetter = [[_CPTypesetterTestTabTypesetter alloc] init],
+        style = [self styleWithAlignment:CPNaturalTextAlignment];
+
+    [style setTabStops:[[[CPTextTab alloc] initWithType:CPLeftTabStopType location:56.0]]];
+    [layoutManager setTypesetter:typesetter];
+    [self makeLettersTenPointsWide];
+    [self layOutString:@"a\tb\n\u05D0\t\u05D1" attachments:[] style:style];
+
+    [self assert:[CPWritingDirectionLeftToRight, CPWritingDirectionRightToLeft] equals:[typesetter directions]];
+    [self assert:[0.0, 76.0] equals:[self usedExtentOfLineAtIndex:0]];
+    [self assert:[224.0, 76.0] equals:[self usedExtentOfLineAtIndex:4]];
+}
+
+/*
+    After a change, only some of the lines are laid out again. A complete layout of the same text shows what they should
+    be. The second paragraph has three lines, and its only letter is on the last one.
+
+    Without indents, the first two lines of this paragraph fill their room, so they look the same in both directions.
+    With indents, each of its lines has another place in the other direction.
+*/
+- (void)testAChangeOfTheTextCanReverseAParagraph
+{
+    var text = @"a\n" + [self digitsWithCount:70] + @" a\n" + [self hebrewWordWithLength:3] + @"\n1",
+        styles = [
+            [self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0],
+            [self styleWithFirstLineHeadIndent:20.0 headIndent:10.0 tailIndent:0.0]
+        ],
+        // The characters that are replaced, and the text that takes their place.
+        changes = [
+            [CPMakeRange(73, 1), @"\u05D0"],
+            [CPMakeRange(73, 1), @""],
+            [CPMakeRange(73, 2), @""],
+            [CPMakeRange(74, 1), @""],
+            [CPMakeRange(72, 0), @"\n"],
+            [CPMakeRange(50, 0), @"\u05D0"],
+            [CPMakeRange(2, 1), @"\u05D0"],
+            [CPMakeRange(2, 0), @"\u05D0"],
+            [CPMakeRange(1, 1), @" "],
+            [CPMakeRange(75, 0), @"a"],
+            [CPMakeRange(75, 3), @""],
+            [CPMakeRange(78, 1), @""]
+        ];
+
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < styles.length; i++)
+    {
+        for (var j = 0; j < changes.length; j++)
+        {
+            [self layOutString:text attachments:[] style:styles[i]];
+            [textStorage replaceCharactersInRange:changes[j][0] withString:changes[j][1]];
+
+            var description = [self descriptionOfLayout];
+
+            // Lays out the whole text.
+            [layoutManager textContainerChangedGeometry:container];
+
+            [self assert:[self descriptionOfLayout] equals:description message:@"style " + i + @", change " + j];
+        }
+    }
+}
+
+/*
+    The paragraph has three lines of digits. The letter that is added at its end and removed again is the only one.
+*/
+- (void)testALetterOnTheLastLineMovesTheFirstLine
+{
+    var style = [self styleWithFirstLineHeadIndent:20.0 headIndent:10.0 tailIndent:0.0];
+
+    [self makeLettersTenPointsWide];
+    [self layOutString:[self digitsWithCount:60] attachments:[] style:style];
+    [self assert:[20.0, 280.0] equals:[self usedExtentOfLineAtIndex:0]];
+
+    [textStorage replaceCharactersInRange:CPMakeRange(60, 0) withString:@"\u05D0"];
+    [self assert:[0.0, 280.0] equals:[self usedExtentOfLineAtIndex:0]];
+
+    [textStorage replaceCharactersInRange:CPMakeRange(60, 1) withString:@""];
+    [self assert:[20.0, 280.0] equals:[self usedExtentOfLineAtIndex:0]];
 }
 
 @end

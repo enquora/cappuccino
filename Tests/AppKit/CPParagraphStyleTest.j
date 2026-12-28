@@ -115,6 +115,14 @@
     [self assertTrue:[[CPKeyedUnarchiver unarchiveObjectWithData:[CPKeyedArchiver archivedDataWithRootObject:style]] isEqual:style]];
 }
 
+// MARK: The default style
+
+- (void)testTheAlignmentAndTheWritingDirectionAreNaturalByDefault
+{
+    [self assert:CPNaturalTextAlignment equals:[[CPParagraphStyle defaultParagraphStyle] alignment]];
+    [self assert:CPWritingDirectionNatural equals:[[CPParagraphStyle defaultParagraphStyle] baseWritingDirection]];
+}
+
 // MARK: Neighboring paragraphs
 
 /*
