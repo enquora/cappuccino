@@ -9,7 +9,7 @@ const utilsFile = ObjectiveJ.utils.file;
 
 $BUILD_PATH = path.join($BUILD_DIR, $CONFIGURATION, 'AppKit');
 
-AppKitFiles = new FileList("**/*.j").exclude('CoreGraphics/CGContextCanvas.j', 'CoreGraphics/CGContextVML.j', 'Themes/**/*', 'Tools/**/*');
+AppKitFiles = new FileList("**/*.j", "**/*.js").exclude('CoreGraphics/CGContextCanvas.j', 'CoreGraphics/CGContextVML.j', 'Themes/**/*', 'Tools/**/*');
 
 appKitTask = framework ("AppKit", function(appKitTask)
 {

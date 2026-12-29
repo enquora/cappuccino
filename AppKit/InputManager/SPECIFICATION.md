@@ -6,9 +6,10 @@ Copyright David Richardson 2026.
 ## 1. Core decision
 
 The input manager is a **Harel statechart**, executed in **run-to-completion** steps by a
-**kernel** that knows nothing about text, responders or browsers. The statechart is data
-given to the kernel. A **browser adapter** supplies the events, and the **client
-boundary** receives the messages.
+**kernel** that contains nothing about text, responders or browsers. The statechart is data
+given to the kernel. The **browser adapter** translates the events of the browser and acts
+on the browser. The **AppKit boundary** exchanges events and messages with the text view
+and the application.
 
 There is one statechart for the application. Its concerns are orthogonal regions of a
 single configuration, not machines of their own. Every region receives every event, and
@@ -30,43 +31,69 @@ one of the input manager's own effects.
 
 ## 2. Layers
 
-| Layer | Depends on |
-|---|---|
-| 1. Kernel | Nothing |
-| 2. Statechart | Kernel |
-| 3. Client boundary | Events and effects of the statechart |
-| 4. Browser adapter | Events and effects of the statechart |
+| Layer | Language | Depends on |
+|---|---|---|
+| 1. Kernel | JavaScript | Nothing |
+| 2. Statechart | JavaScript | Kernel |
+| 3. AppKit boundary | Objective-J | Events and effects of the statechart |
+| 4. Browser adapter | JavaScript | Events and effects of the statechart |
+
+Objective-J is used only where the input manager exchanges messages with AppKit objects.
+Everything else consists of values and functions, in `.js` files that the Objective-J
+compiler does not process.
+
+**The text view** is `CPTextView`, or any other view that adopts the protocol
+`CPTextInputClient`.
 
 ## 3. Kernel
 
-A **configuration** consists of one active state for each region, with its data. A
-**transition** is a function without side effects. It belongs to one region. It takes the
-configuration as it was when the event was taken, and the event. It returns the new state
-of its own region and a list of effects. Every event is offered to all regions.
+### Definitions
 
-A transition can raise internal events, which all regions receive within the same step, in
-the order in which they were raised. A **step** applies transitions, including those for
-internal events, until the configuration is stable. The effects are performed after that,
-in the order in which the transitions returned them. If several regions respond to the
-same event, their effects follow the order in which the statechart lists the regions.
+1. A **configuration** contains one state for each region. A state has a name and can have
+   data.
+2. A **response** is what one region does with an event in a configuration. It is one of
+   the following:
+   - A **transition** gives a new state of the region, a list of internal events and a list
+     of effects. Each of the three can be absent. A transition is a function without side
+     effects: its result depends only on the configuration and the event.
+   - **Ignore:** the region does nothing.
+   - **Impossible:** the event is an error.
+3. A **step** takes a configuration and an event. All regions respond to the event in this
+   configuration, and their new states form the next one. The internal events that they
+   have raised are then taken in the same way, in the order in which they were raised. The
+   step gives the last configuration and all effects. The effects for one event follow the
+   order in which the statechart lists the regions. A step that contains an error gives
+   nothing.
+4. To **handle** an event, the kernel takes the step, keeps the new configuration and then
+   performs the effects. The result of an effect is an event and is handled next.
 
-An effect is a **host effect** or a **target message**. A host effect carries values,
-asks for nothing, and has a result only if it fails. A target message always has one
-result.
+The first three are values and functions. Only the fourth changes anything.
+
+An event comes from outside, is internal, or is the result of an effect. An effect is a
+**browser effect** or a **message**. A browser effect carries values, asks for nothing, and
+has a result only if it fails. A message is sent to AppKit or, in the case of `Replay` in
+section 4.1, to the statechart itself. It always has one result.
 
 ### Laws
 
-1. **Completeness.** Every event has a defined result in every configuration: a
-   transition, "ignore", "refuse" or "impossible". Guards are tried in their order, and
-   the first that holds decides. Every set of guarded transitions ends with an unguarded
-   one. A statechart is ambiguous if it contains two sets for the same region, state and
-   event. The kernel rejects an incomplete or ambiguous statechart when it is created.
-   Reaching "impossible" is an error.
-2. **Single source of state.** State exists only in the configuration.
-3. **Configuration before effects.** No effect is performed until the configuration is
-   stable. An event raised during an effect is processed at once, in complete steps.
-4. **One message for each step.** A step performs its host effects first and ends with
-   at most one target message. A second message in the same step is an error.
+1. **Completeness.** Every region has exactly one response to every event in every state.
+   Each result of a message, and the failure of each browser effect, is an event of its
+   own, so this law applies to each of them. If a response depends on guards, they are
+   tried in their order, and the first that holds decides. Every set of guarded responses
+   ends with an unguarded one and contains no other. A statechart is ambiguous if it
+   contains two sets for the same region, state and event. An incomplete or ambiguous
+   statechart cannot be created.
+2. **Single source of state.** State exists only in the configuration, and only a step
+   replaces the configuration. States, events and effects are plain JavaScript objects with
+   a name. Any other value in their place is an error. The kernel copies the arrays and
+   plain objects that they contain, including frozen ones, and the copies cannot be
+   changed. Their data can contain instances of a class, which are not copied and are
+   compared by identity.
+3. **Configuration before effects.** No effect is performed until the step has ended and
+   the kernel has kept its configuration. An event raised during an effect is handled at
+   once, in complete steps.
+4. **One message for each step.** A step performs its browser effects first and ends with
+   at most one message. A second message in the same step is an error.
 5. **One result for each message:** `Completed`, with any value returned, `Rejected` or
    `Failed`. The result is an event and names its message. The statechart defines when a
    message is valid. The kernel checks this immediately before sending. An invalid
@@ -74,19 +101,48 @@ result.
 6. **Synchronous completion.** All steps are finished before the call that delivered the
    event returns.
 7. **Failures.** An exception in any effect gives the result `Failed`, and the remaining
-   effects of that step are not performed. `Failed` names the effect, the host effects
+   effects of that step are not performed. `Failed` names the effect, the browser effects
    that were not performed and, if there is one, the message that was not sent because of
    it. The first exception propagates when all steps are finished. Any others are
    reported.
 8. **No clock.** The kernel has no concept of time.
+9. **Termination of a step.** The statechart lists the internal events in an order. A
+   transition can raise only internal events that come later in it than the event that it
+   takes. Events from outside and results come before all internal events. Every step
+   therefore ends.
+10. **Errors in a step.** Reaching "impossible", a second message, a violation of law 2 or 9
+    and an exception in a transition are errors. They are found before any effect of the
+    step is performed. The step is discarded: the configuration does not change, and none
+    of its effects is performed. The error propagates in the same way as an exception in an
+    effect.
+11. **No unnecessary work.** A region does no work for an event that it ignores in its
+    state. A copy is not copied again.
 
-### Exploration
+### Correctness
 
-One procedure explores every reachable configuration of a statechart, with its data
+1. **Invariants hold between all steps.** An invariant that holds in the initial
+   configuration and is preserved by every step holds in every configuration, whatever the
+   order of the events. Nothing but a step changes the configuration, and two steps never
+   overlap: a transition cannot deliver an event, and the kernel keeps the configuration of
+   a step before it performs the effects.
+2. **Every step ends.** By law 9, an internal event raises only events that come later in a
+   finite list, and each response raises a finite number of them.
+3. **Every chain of steps ends.** The result of an effect begins another step, so this does
+   not follow from the laws of the kernel. The statechart must provide a quantity that each
+   step of a chain decreases and that cannot decrease without end. An event raised during an
+   effect begins a chain of its own. The number of such events depends on the browser and
+   the application.
+
+### Tests of every reachable configuration
+
+One test procedure visits every reachable configuration of a statechart, with its data
 bounded. For each effect it is given the results that the effect can have and the events
-that can arise during it, and it tries all of them. It reports violated invariants, steps
-that do not terminate, second messages in a step, and every "impossible" result that is
-reached.
+that can arise during it, and it tries all of them. It reports violated invariants, errors
+in a step, data that this specification does not list for a state, event or effect, and
+calls that do not return within a given number of steps. It stops such a call through a
+region of its own, which it adds to the statechart and which causes an error at the limit.
+The number of calls is also limited. If this limit is reached, the test is incomplete and
+fails.
 
 ## 4. Statechart
 
@@ -94,7 +150,7 @@ The statechart has nine orthogonal regions, in this order: `ClipboardAccess`,
 `Preparation`, `Keyboard`, `InputContext`, `KeyClaim`, `Composition`, `KeyBinding`,
 `Paste` and `PasteContents`.
 
-An event from the browser adapter or the client boundary is taken by `ClipboardAccess`,
+An event from the browser adapter or the AppKit boundary is taken by `ClipboardAccess`,
 which passes it on to `Preparation`, which passes it on to the other seven regions. A
 region passes an event on by raising it as an internal event in the same step. Results of
 effects are not passed on in this way: all regions receive them directly.
@@ -128,7 +184,7 @@ When `Preparation` passes on an unmarked `PasteRequested` while `PasteContents` 
 - **No starvation:** new input is held only behind the rest, and the region returns from
   `Draining` to `Waiting` only during a `Replay`. A held event has already been removed from
   `held` when its `Replay` begins, so the held input has then advanced by one event. During
-  the `Replay` of `PasteAnswered`, access is needed again only if the client requests a
+  the `Replay` of `PasteAnswered`, access is needed again only if the text view requests a
   paste while it carries out `unmarkText`, because a request during the paste itself is
   carried out at once. Each such request delays the held input by one answer.
 
@@ -152,7 +208,7 @@ When `Preparation` passes on an unmarked `PasteRequested` while `PasteContents` 
 session)` before the held input. `ClipboardRefused` is reported, and nothing is pasted. A
 `Failed` for `ReadClipboard` has the same effect as `ClipboardRefused`.
 
-`Replay` is a target message to the statechart itself, without a session. It delivers a
+`Replay` is a message to the statechart itself, without a session. It delivers a
 held event again, with its mark and with the decision taken on its arrival, and the region
 passes it on at once. By laws 3 and 6, all steps that the event causes, including the
 cleanup, are finished when `Replay` returns. Its result is therefore the event that allows
@@ -198,19 +254,19 @@ A marked event needs no preparation. For any other, the first row that applies d
 | A composition exists | `Text`, `Command` and `Recompose` from the window of the context; `ContextChanged` to another context; `Paste` and `PasteAnswered`, unless they will be refused; `PasteRequested` while `PasteContents` is `Unavailable`; `ChordBegan`; `Claim`, if it causes `insertText:` | `Composition` becomes `None`, with `EndComposition` and `unmarkText` |
 
 `PasteRequested`, `Paste`, `Copy` and `Cut` need no activation, because their messages go to
-the application and not to a text client.
+the application and not to the text view.
 
 The messages of a preparation, including those of its cleanup, are marked as such. The
 preparation ends with the first result that the cleanup in section 4.3 does not follow with
-another of these messages. This includes the failure of a host effect, such as `TakeFocus`,
-because of which the comparison is not sent.
+another of these messages. This includes the failure of a browser effect, such as
+`TakeFocus`, because of which the comparison is not sent.
 
 ### 4.3 The other regions
 
 | Region | States | Meaning |
 |---|---|---|
 | **Keyboard** | `Absent` ↔ `Present(window)` | The browser window that has the keyboard. `KeyboardRegained(window)` changes the state to `Present` with that window. `KeyboardLost(window)` changes it to `Absent`, unless another window has the keyboard |
-| **InputContext** | `NoContext`, `ContextNative(session)`, `ContextSuspended(session)`, `ContextActivating(session)`, `ContextActive(session)` | Follows the current input context: that of the first responder in the key window, if it is an editable text client or a native field. Each session, including that of `ContextNative`, is a new object, compared by identity. It names its client and its window, and ends only when the context changes |
+| **InputContext** | `NoContext`, `ContextNative(session)`, `ContextSuspended(session)`, `ContextActivating(session)`, `ContextActive(session)` | Follows the current input context: that of the first responder in the key window, if it is an editable text view or a native field. The AppKit boundary creates a session for each new context, including that of a native field, because a transition cannot create an object with an identity. The session names its view and its window, is compared by identity, and ends only when the context changes |
 | **KeyClaim** | `Unclaimed`, `Offered(key, session)`, `Claimed(key, session)`, `Declined(key)` | `Offered`: a key press has been sent to the application, and the message has not returned. `Claimed`: a context has claimed the key as text, and the browser is about to deliver that text. `Declined`: the application did not claim a key whose text the browser may still deliver, or the key is marked as refused; text delivered for it is refused and reported |
 | **Composition** | `None`, `Announced(range)`, `Composing(text, selection, replacementRange)` | `Composing`: the browser is composing text. On a Mac this includes dead keys. Clauses are data, if a browser reports them. `Announced`: the browser is about to compose the text in this range again |
 | **KeyBinding** | `Direct` ↔ `ChordPending(prefix)` | `ChordPending`: a key binding of several strokes has begun |
@@ -234,13 +290,13 @@ element acts on that of the session's window. `EndComposition` for a refused
 | Event | State | Result |
 |---|---|---|
 | `ContextChanged` to the same context | Any | Ignored |
-| `ContextChanged` to no context | Any | `NoContext`. `ReleaseFocus`, if the previous context was that of a text client |
-| `ContextChanged` to a native field | Any | `ContextNative` with a new session |
-| `ContextChanged` to a text client | Any | A new session. If its window has the keyboard, the context is activated. Otherwise it is suspended |
+| `ContextChanged` to no context | Any | `NoContext`. `ReleaseFocus`, if the previous context was that of a text view |
+| `ContextChanged` to a native field | Any | `ContextNative` with the session of the event |
+| `ContextChanged` to a text view | Any | The session is that of the event. If its window has the keyboard, the context is activated. Otherwise it is suspended |
 | `KeyboardRegained(window)` | `ContextSuspended` | If the window is that of the session, the context is activated |
 | `KeyboardRegained(window)` | `ContextActivating`, `ContextActive` | If the window is not that of the session, the context is suspended |
 | `KeyboardLost(window)` | `ContextActivating`, `ContextActive` | If the window is that of the session, the context is suspended |
-| `ClientChanged` | `ContextActive` | The comparison |
+| `TextViewChanged` | `ContextActive` | The comparison |
 | `ElementLostFocus` | `ContextActive` | `TakeFocus`, if the element is that of the session |
 | `ElementChanged` | `ContextActive`, without a composition | `ReportRefusal` and the comparison, if the element is that of the session |
 
@@ -252,10 +308,10 @@ These events are ignored in all other states.
 - **Suspension:** the state becomes `ContextSuspended`, and the internal event
   `ContextSuspended` is raised. A composition then ends with `unmarkText`, and a chord
   ends.
-- No host effect on the hidden element is attempted while the context is suspended, except
-  `EndComposition` for a refused `CompositionStart`. Effects that do not act on the element
-  are still issued. Messages to the client are not affected; they are valid until the
-  session ends.
+- No browser effect on the hidden element is attempted while the context is suspended,
+  except `EndComposition` for a refused `CompositionStart`. Effects that do not act on the
+  element are still issued. Messages to the text view are not affected; they are valid until
+  the session ends.
 - After a failure, the next key press, press of the pointer, or change of focus or context
   activates the context. Each such event causes one attempt at most.
 
@@ -277,7 +333,7 @@ own.
 | When `Claim(event, context)` arrives | Result |
 |---|---|
 | The claim comes from the current context, and the key is `Offered` with the current session. The context is active or native, and the decision on the arrival of the key was not `PreventDefault` | `Claimed` |
-| The claim comes from the current context, which is that of a text client, and the event has characters | The browser will not deliver the text of this event. `insertText:` is sent with its characters |
+| The claim comes from the current context, which is that of a text view, and the event has characters | The browser will not deliver the text of this event. `insertText:` is sent with its characters |
 | Any other | Refused and reported |
 
 `ChordBegan(prefix)` changes `KeyBinding` to `ChordPending`, if a key is `Offered` and the
@@ -338,7 +394,7 @@ of `PasteAnswered` until its result.
 | Result of the message | For `Paste` and `PasteAnswered` | For `Copy` and `Cut` |
 |---|---|---|
 | `Completed` with `handled` `YES` | `PreventDefault` | `PreventDefault` |
-| `Completed` with `handled` `NO` | `AllowDefault` for a `Paste` that was not held, if the context is native; the browser then pastes into the field. Otherwise refused and reported | `AllowDefault`, if the context is not that of a text client. Otherwise `PreventDefault` |
+| `Completed` with `handled` `NO` | `AllowDefault` for a `Paste` that was not held, if the context is native; the browser then pastes into the field. Otherwise refused and reported | `AllowDefault`, if the context is not that of a text view. Otherwise `PreventDefault` |
 | `Failed`, `Rejected` | Refused and reported | `PreventDefault` |
 
 `PasteAnswered` has no default action, so no decision is issued for it.
@@ -348,7 +404,7 @@ taken for its own: it sends the key, or it is refused and reported if the sessio
 
 #### Cleanup
 
-| Event | Configuration | Host effects | Message |
+| Event | Configuration | Browser effects | Message |
 |---|---|---|---|
 | `Completed` for `insertText:` or `setMarkedText:` | Unchanged | None | The comparison |
 | `Failed` for any message except `unmarkText`, the comparison, the query and `Replay` | `Composition` becomes `None` | `EndComposition`, if there was a composition | `unmarkText`, if there was a composition. Otherwise the comparison |
@@ -358,20 +414,20 @@ taken for its own: it sends the key, or it is refused and reported if the sessio
 | Any result of `unmarkText` | Unchanged | None | The query |
 | `Completed` for the query | Unchanged | `RestoreElement`, if there is no composition. `PositionElement` | None |
 | `Failed` for the query | The context is suspended | None | `unmarkText`, if there was a composition |
-| `Failed` for a host effect on the element | The context is suspended, if it was active or being activated | Of the effects that were not performed, those that do not act on the element. The others are discarded | `unmarkText`, if there was a composition. Otherwise the message that was not sent, unless it is the comparison or the query |
+| `Failed` for a browser effect on the element | The context is suspended, if it was active or being activated | Of the effects that were not performed, those that do not act on the element. The others are discarded | `unmarkText`, if there was a composition. Otherwise the message that was not sent, unless it is the comparison or the query |
 | `Failed` for `WriteClipboard` | Unchanged | None | None |
 | `Rejected` for `insertText:`, `setMarkedText:` or `doCommandBySelector:` | Unchanged | `ReportRefusal` | None |
 
-The query asks for the client's text and selection. The comparison is a query that also
-asks for the client's marked text. They agree if the client's marked text is the text of
-the composition, or if both are empty. The query that follows `unmarkText` is not compared
+The query asks for the text and the selection of the text view. The comparison is a query
+that also asks for its marked text. They agree if the marked text is the text of the
+composition, or if both are empty. The query that follows `unmarkText` is not compared
 again.
 
 Activation sends the comparison while the state is `ContextActivating`. In every other case
 the comparison and the query are sent only in `ContextActive`; in any other state the step
-ends without a message where the table names one of them. `ClientChanged` and
+ends without a message where the table names one of them. `TextViewChanged` and
 `ElementChanged` are ignored in `ContextActivating`, because the activation itself gives the
-element the client's current text and selection.
+element the current text and selection of the text view.
 
 If the session has ended, the cleanup stops, because the element then belongs to the next
 context. The cleanup always ends: the comparison leads at most to `unmarkText`,
@@ -381,7 +437,7 @@ follows `unmarkText`.
 
 ### 4.4 Trace
 
-Every event that the browser adapter or the client boundary can raise, in every state of
+Every event that the browser adapter or the AppKit boundary can raise, in every state of
 `InputContext`, while `ClipboardAccess` is `Handling`. `ContextActivating` exists only until
 the result of the comparison that activates the context. In that state `KeyboardLost` and
 `KeyboardRegained` have the same result as in `ContextActive`, and every other event has
@@ -411,7 +467,7 @@ results.
 | `KeyboardLost` | Noted | Noted | Suspension | Suspension with `unmarkText` | Noted |
 | `KeyboardRegained` | Noted | Noted | Suspension, if it is another window | Suspension with `unmarkText`, if it is another window | Activation, if it is the session's window |
 | `ContextChanged` | New state | New state | New state | Composition ended, then new state | New state |
-| `ClientChanged` | Ignored | Ignored | The comparison | The comparison | Ignored |
+| `TextViewChanged` | Ignored | Ignored | The comparison | The comparison | Ignored |
 | `CompositionDiscarded` | Ignored | Ignored | Ignored | `EndComposition`; the comparison | Ignored |
 | `Claim` | Reported | Claimed, if offered; otherwise reported | Claimed, if offered; otherwise `insertText:` | Claimed, if offered; otherwise composition ended, then `insertText:` | `insertText:` |
 | `ChordBegan` | Ignored | Chord, if a key is offered | Chord, if a key is offered | Composition ended, then as active | Ignored |
@@ -422,7 +478,7 @@ results.
 
 ### 4.5 Invariants
 
-1. Text delivered by the browser is sent to the client exactly once, or it is refused and
+1. Text delivered by the browser is sent to the text view exactly once, or it is refused and
    reported. It never disappears silently.
 2. The text of a claimed key, or the paste of a Command-V, reaches only the session in
    which the key was processed.
@@ -443,8 +499,8 @@ results.
 11. When all steps are finished, `Preparation` is `Ready`, no key is `Offered`, no context
     is being activated, and `PasteContents` is `Unavailable`. If, at the end of the pass of
     the run loop, the context is active without a composition, the hidden element holds the
-    client's text and selection.
-12. No client keeps marked text without a composition, unless it has failed to carry out
+    text and the selection of the text view.
+12. No text view keeps marked text without a composition, unless it has failed to carry out
     `unmarkText` or has changed the context during a query.
 
 ### 4.6 Timers
@@ -458,15 +514,15 @@ No timer changes a state.
 - **Prohibited:** grace periods after `blur` or `compositionend`, and any delay of a
   change to the text or the marked range.
 
-## 5. Client boundary
+## 5. AppKit boundary
 
 ### Events
 
 | Event | Raised when |
 |---|---|
-| `ContextChanged(context)` | The first responder of the key window, the key window, or whether the client can be edited has changed. The event names the kind of the context and its window |
-| `ClientChanged` | The client's text, selection or layout has changed. It is raised once, at the end of the pass of the run loop, and never during a message |
-| `CompositionDiscarded` | The client has called `discardMarkedText`, after giving up its marked text |
+| `ContextChanged(context, session)` | The first responder of the key window, the key window, or whether the text view can be edited has changed. The event names the kind of the context and its window. Its session is a new one, unless the context is still the same |
+| `TextViewChanged` | The text, the selection or the layout of the text view has changed. It is raised once, at the end of the pass of the run loop, and never during a message |
+| `CompositionDiscarded` | The text view has called `discardMarkedText`, after giving up its marked text |
 | `Claim(event, context)` | `interpretKeyEvents:` finds no command for a key press that stands for text, or a native field leaves a key press to the browser |
 | `ChordBegan(prefix)` | `interpretKeyEvents:` finds that a key press begins or continues a key binding of several strokes |
 | `PasteRequested(action, session)` | The application is about to send `paste:`, `pasteAsPlainText:` or `pasteAsRichText:`, and the action has a target |
@@ -480,15 +536,15 @@ No timer changes a state.
 | `setMarkedText:selectedRange:replacementRange:` | `CompositionText`, `CompositionSelection` |
 | `unmarkText` | A composition that is ended by another event, and the cleanup |
 | `doCommandBySelector:` | `Command` |
-| The comparison | Activation, `ClientChanged`, `ElementChanged`, `CompositionDiscarded`, refused text of a composition, and the cleanup |
+| The comparison | Activation, `TextViewChanged`, `ElementChanged`, `CompositionDiscarded`, refused text of a composition, and the cleanup |
 | The query | A result of `unmarkText` |
 | An event to the application | `KeyPress`, `KeyTaken` without a context, `KeyRelease`, `ModifierChanged`, `PointerPress`, `PointerDrag`, `PointerRelease`, and `Paste` with a recorded press |
 | An action to the application | `Paste` without a recorded press, `PasteAnswered`, `PasteRequested`, `Copy`, `Cut` |
 
-- **To a text client:** each message requires a session and cannot be created without one.
+- **To the text view:** each message requires a session and cannot be created without one.
 - **To the application:** the session is optional. An action is sent with
-  `sendAction:to:from:` and no target, and is never converted into a message to a text
-  client.
+  `sendAction:to:from:` and no target, and is never converted into a message to the text
+  view.
 - **Validity:** a message with a session is valid until that session ends. A message
   without a session is always valid.
 - **`handled`:** `Completed` for an action carries the result of `sendAction:to:from:`.
@@ -500,10 +556,10 @@ No timer changes a state.
   before the message of the paste is sent.
 - **Undo:** each insertion is one edit. Changes to marked text register no undo, and a
   finished composition is one undo step.
-- **Veto:** an edit that the client refuses is `Completed`, because the message was
+- **Veto:** an edit that the text view refuses is `Completed`, because the message was
   carried out. The comparison shows its consequences. `Rejected` means only that a
   message was not sent.
-- **Queries:** the comparison and the query change neither the client nor the context.
+- **Queries:** the comparison and the query change neither the text view nor the context.
 - **Resignation:** the change of context is reported before the view gives up any of its
   state.
 - **Character boundaries:** no layer splits a surrogate pair. Grapheme clusters are the
@@ -569,16 +625,16 @@ pointer are reported. Everything else belongs to the browser.
 | `insertTranspose`, `insertFromYank` | `transpose:`, `yank:` |
 | `historyUndo`, `historyRedo` | `undo:`, `redo:` |
 
-### Host effects
+### Browser effects
 
 | Effect | Purpose | Performed for |
 |---|---|---|
 | `AllowDefault`, `PreventDefault` | Leaves the default action to the browser, or prevents it | Each event whose default action can be prevented |
-| `RestoreElement` | Gives the hidden element the client's text, from the beginning of the paragraph to the end of the selection, and the selection | A comparison that agrees and a completed query, without a composition |
+| `RestoreElement` | Gives the hidden element the text of the text view, from the beginning of the paragraph to the end of the selection, and the selection. Only the part of the text that differs from that of the element is written | A comparison that agrees and a completed query, without a composition |
 | `PositionElement` | Places the element at the insertion point | The same, also during a composition |
 | `EndComposition` | Ends a composition in the browser | A composition that is ended by another event, and a refused `CompositionStart` |
 | `TakeFocus` | Gives the element the browser's keyboard focus | Activation, `ElementLostFocus` |
-| `ReleaseFocus` | Takes it away | A change from a text client to no context |
+| `ReleaseFocus` | Takes it away | A change from a text view to no context |
 | `ReadClipboard` | Asks the browser for the contents of the clipboard | `PasteRequested` |
 | `WriteClipboard` | Gives the browser's clipboard the contents of the general pasteboard. During a `copy` or `cut` event it fills that event. Otherwise it uses `document.execCommand("copy")` | `PasteboardChanged` |
 | `ReportRefusal` | Reports the type of a refused event or message, never its text | Each refusal |
@@ -592,7 +648,8 @@ during a composition.
 
 ### Assumptions about the browser
 
-The exploration uses these assumptions. They are checked in each browser.
+The tests of every reachable configuration use these assumptions. They are checked in each
+browser.
 
 - The text of a key press arrives before the next key press. A `paste` event can arrive
   after later keys.
@@ -615,14 +672,19 @@ The exploration uses these assumptions. They are checked in each browser.
 
 ## 7. Verification
 
-1. **Kernel:** its laws, with small statecharts made for the tests, including incomplete,
-   ambiguous and non-terminating ones.
-2. **Statechart:** its invariants, in every reachable configuration. This includes a host
-   effect that fails during the cleanup. Every cell of the trace in section 4.4 is a test.
-3. **Client boundary and adapter:** their conversions, with plain values and a client
-   made for the tests.
-4. **Browsers:** whether each browser sends the events that the statechart assumes.
+1. **Kernel:** its laws, with small statecharts made for the tests, including incomplete
+   and ambiguous ones and those that cause an error in a step. The procedure that visits
+   every reachable configuration is tested with statecharts that contain a known fault.
+2. **Statechart:** its invariants, in every reachable configuration, and the quantity that
+   each step of a chain decreases. This includes a browser effect that fails during the
+   cleanup. Every cell of the trace in section 4.4 is a test.
+3. **AppKit boundary and browser adapter:** their conversions, with plain values and a text
+   view made for the tests.
+4. **Integration:** whether each browser sends the events that the statechart assumes, and
+   whether the input manager works with `CPTextView`. These tests are decisive. If one of
+   them contradicts this specification, the specification is wrong and is corrected first.
 
 ## 8. Open questions
 
+- The quantity that each step of a chain in section 4 decreases.
 - How dead keys arrive in each browser on Windows and Linux.
