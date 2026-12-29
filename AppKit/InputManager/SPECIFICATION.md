@@ -500,6 +500,52 @@ No timer changes a state.
 - **Prohibited:** grace periods after `blur` or `compositionend`, and deferred changes to
   the text or the marked range.
 
+### 4.7 Termination
+
+Every chain of steps terminates if finitely many events are raised during its effects.
+Unbounded recursion in the application is outside the scope of the input manager.
+
+The variant is the following tuple in lexicographic order, evaluated after each step. Every
+step of a chain after the first decreases it.
+
+| Component | Value |
+|---|---|
+| **Events** | The number of events yet to be raised, directly or indirectly, during the effects of the chain, excluding events redelivered by `Replay` |
+| **Preparation** | 1 if `Preparation` is `Holding`, otherwise 0 |
+| **Queue** | The length of `held`, plus 1 if the step sends `Replay` |
+| **Context** | 1 in `ContextActivating` and `ContextActive`, otherwise 0 |
+| **Message** | 4 for `insertText:`, `setMarkedText:`, `doCommandBySelector:`, or a message to the application; 3 for the comparison; 2 for `unmarkText`; 1 for the query; 0 for `Replay` or no message |
+| **Effects** | The number of browser effects of the step that can fail |
+
+If an event was raised during the effects of the preceding step, **Events** decreases.
+Otherwise, only an event redelivered by `Replay` can have changed the configuration since
+the preceding step, and the first matching row applies:
+
+| Result | Decreases | Reason |
+|---|---|---|
+| Any that ends the preparation | **Preparation** | The region returns to `Ready` |
+| Any result of `Replay` | **Queue** | The next `Replay` removes its event from `held`, or no `Replay` is sent |
+| `Failed` for the comparison, the query, or, in `ContextActivating` and `ContextActive`, a browser effect on the element | **Context** | The context is suspended |
+| Any other result of a message | **Message** | The step sends a message of lower rank or none |
+| Any other `Failed` for a browser effect | **Effects** | Only effects that were not performed are performed again. The message is the unsent one or none |
+
+No component that precedes the decreasing one increases:
+
+- **Preparation:** the region enters `Holding` only for a forwarded external event, never
+  for a result.
+- **Queue:** without an external event, `held` grows only if the end of a preparation
+  forwards a `PasteRequested` to `ClipboardAccess` in `Waiting`, which decreases
+  **Preparation**. `Replay` is sent only for a result of `Replay` or on resolution of
+  access. If `ReadClipboard` fails without an intervening event, `held` is empty or
+  `replaying` is `YES`, and no `Replay` is sent.
+- **Context:** a context is activated only for an external event, including one forwarded
+  at the end of a preparation.
+
+No `Replay` is sent while another is pending. The chain of a redelivered event therefore
+contains no `Replay` and terminates by the same variant. It ends with `Preparation` in
+`Ready` and does not extend `held`: no composition exists in `Waiting` or `Draining`, so a
+redelivered `PasteRequested` requires no preparation and enters `Waiting` directly.
+
 ## 5. AppKit boundary
 
 ### Events
@@ -661,8 +707,8 @@ browser.
    erroneous ones. The exploration procedure is tested against statecharts with known
    faults.
 2. **Statechart:** its invariants under bounded reachability exploration, including browser
-   effect failures during cleanup, and the variant that every step of a chain decreases.
-   Every cell of the trace in section 4.4 is a test.
+   effect failures during cleanup, and the variant in section 4.7 for every step without an
+   intervening event. Every cell of the trace in section 4.4 is a test.
 3. **AppKit boundary and browser adapter:** their conversions, using plain values and a mock
    text view.
 4. **Integration:** whether each browser dispatches the events that the statechart assumes,
@@ -671,5 +717,4 @@ browser.
 
 ## 8. Open questions
 
-- The variant for chains of steps in section 4.
 - The events produced by dead keys in each browser on Windows and Linux.
