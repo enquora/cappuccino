@@ -192,6 +192,124 @@
     [self assert:3 equals:result.configurations.length];
 }
 
+/*
+    Each Push consumes one of two coins. historyAtRest restores the coins, so
+    that every call reaches a visited (configuration, history) pair.
+*/
+- (void)testTheHistoryIsReplacedAtRest
+{
+    result = _CPStatechartReachableConfigurations({
+        description: _CPStatechartDescriptionForTest([self descriptionOfCounterWithLimit:1]),
+        properties: [self propertiesOfCounter],
+        initialHistory: { coins: 2 },
+        historyAtRest: function(aHistory) { return { coins: 2 }; },
+        actions: function(aHistory)
+        {
+            return [{ event: { name: @"Push" }, history: { coins: aHistory.coins - 1 } }];
+        },
+        invariants: [],
+        maximumCalls: 50,
+        maximumSteps: 20
+    });
+
+    [self assertFaults:[]];
+    [self assert:2 equals:result.configurations.length];
+    [self assert:2 equals:result.numberOfCalls];
+}
+
+// MARK: - Variant
+
+/*
+    Push emits Ask with count 3. Each result decrements count and emits Ask again
+    until count reaches 0. At aRepeatedCount, Ask is emitted twice, and
+    eventsDuringAsk are delivered during the first.
+*/
+- (void)visitCountdownThatRepeatsAt:(int)aRepeatedCount
+                    eventsDuringAsk:(CPArray)eventsDuringAsk
+                  redeliveredEvents:(CPArray)redeliveredEvents
+{
+    var ask = function(aCount) { return { state: { name: @"Asking", count: aCount }, effects: [{ name: @"Ask" }] }; },
+        hasRepeated = NO,
+        numberOfEvents = 0;
+
+    result = _CPStatechartReachableConfigurations({
+        description: _CPStatechartDescriptionForTest({
+            events: [@"Push", @"Ring"],
+            messages: [@"Ask"],
+            regions: [
+                {
+                    name: @"Counter",
+                    states: [@"Asking"],
+                    initialState: { name: @"Asking", count: 0 },
+                    responses: [
+                        [@"Asking", @"Push", function() { return ask(3); }],
+                        [@"Asking", _CPStatechartCompleted(@"Ask"), function(aConfiguration)
+                        {
+                            var count = aConfiguration.Counter.count;
+
+                            if (count === aRepeatedCount && !hasRepeated)
+                            {
+                                hasRepeated = YES;
+
+                                return ask(count);
+                            }
+
+                            return count > 1 ? ask(count - 1) : { state: { name: @"Asking", count: 0 } };
+                        }]
+                    ]
+                }
+            ]
+        }),
+        properties: { states: { Asking: [@"count"] }, events: {}, effects: {} },
+        initialHistory: {},
+        variant: function(aConfiguration, browserEffects, aMessage)
+        {
+            return [aConfiguration.Counter.count, aMessage ? 1 : 0];
+        },
+        redeliveredEvents: redeliveredEvents,
+        actions: function(aHistory, aConfiguration, anEffect)
+        {
+            if (!anEffect)
+                return [{ event: { name: @"Push" } }];
+
+            if (numberOfEvents < eventsDuringAsk.length && aConfiguration.Counter.count === aRepeatedCount)
+                return [{ event: { name: eventsDuringAsk[numberOfEvents++] } }];
+
+            return [{}];
+        },
+        invariants: [],
+        maximumCalls: 50,
+        maximumSteps: 20
+    });
+}
+
+- (void)testAVariantThatDecreasesIsNoFault
+{
+    [self visitCountdownThatRepeatsAt:0 eventsDuringAsk:[] redeliveredEvents:[]];
+
+    [self assertFaults:[]];
+}
+
+- (void)testAVariantThatDoesNotDecreaseIsReported
+{
+    [self visitCountdownThatRepeatsAt:2 eventsDuringAsk:[] redeliveredEvents:[]];
+
+    [self assertFaults:[@"the variant does not decrease: Completed Ask, [2, 1], [2, 1]"]];
+}
+
+/*
+    An event delivered during Ask exempts the next step, unless it is listed as
+    redelivered.
+*/
+- (void)testAnEventDuringAnEffectExemptsTheNextStep
+{
+    [self visitCountdownThatRepeatsAt:2 eventsDuringAsk:[@"Ring"] redeliveredEvents:[]];
+    [self assertFaults:[]];
+
+    [self visitCountdownThatRepeatsAt:2 eventsDuringAsk:[@"Ring"] redeliveredEvents:[@"Ring"]];
+    [self assertFaults:[@"the variant does not decrease: Completed Ask, [2, 1], [2, 1]"]];
+}
+
 // MARK: - Faults
 
 - (void)testAViolatedInvariantIsReportedWithThePathToIt

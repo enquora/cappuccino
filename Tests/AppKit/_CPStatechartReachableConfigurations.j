@@ -117,6 +117,17 @@ var stepCounterRegion = function(aDescription, eventProperties, maximumSteps)
         initialHistory      Test-defined data recorded along a path (e.g., the
                             number of delivered events); passed to actions and
                             invariants.
+        historyAtRest       Optional function(history) -> history; replaces the
+                            history when a top-level call returns (e.g., to
+                            restore a limit that applies to each call).
+        variant             Optional function(configuration, browserEffects,
+                            message) -> array of numbers, evaluated after each
+                            step. Must decrease lexicographically with every
+                            step caused by a result, unless an event was
+                            delivered since the step that emitted the effect.
+        redeliveredEvents   Optional array of external event names; steps that
+                            follow these events remain subject to the variant
+                            check.
         actions             function(history, configuration, effect) -> array
                             of permitted actions. effect is the effect being
                             performed, or null between top-level calls.
@@ -147,12 +158,14 @@ var stepCounterRegion = function(aDescription, eventProperties, maximumSteps)
                             describes the fault, the remaining lines list the
                             events and effects leading to it.
 
-    Faults are invariant violations, errors, property mismatches, and exceeded
-    limits. Only the first fault of each top-level call is recorded, and the
-    configuration in which that call ends is not visited.
+    Faults are invariant violations, errors, property mismatches, variants that
+    do not decrease, and exceeded limits. Only the first fault of each top-level
+    call is recorded, and the configuration in which that call ends is not
+    visited.
 
     Configurations and histories are compared as JSON strings and must contain
-    only null, booleans, finite numbers, strings, arrays, and plain objects.
+    only null, booleans, finite numbers, strings, arrays, plain objects, and
+    class instances with distinct JSON strings.
 */
 function _CPStatechartReachableConfigurations(aTest)
 {
@@ -232,6 +245,53 @@ function _CPStatechartReachableConfigurations(aTest)
             return description.isValidMessage(aConfiguration, aMessage);
         }
     });
+
+    /*
+        Statechart passed to the kernel. Its step function also checks the
+        variant. variantsOfEffects maps each emitted effect to the variant of
+        its step and the number of events delivered up to that step.
+    */
+    var redeliveredEvents = aTest.redeliveredEvents || [],
+        variantsOfEffects = new WeakMap(),
+        numberOfDeliveredEvents = 0;
+
+    var isLess = function(aVariant, otherVariant)
+    {
+        var index = 0;
+
+        while (index < aVariant.length && aVariant[index] === otherVariant[index])
+            index++;
+
+        return index < aVariant.length && aVariant[index] < otherVariant[index];
+    };
+
+    var stepWithVariantCheck = function(aConfiguration, anEvent)
+    {
+        var isExternal = statechart.isEventFromOutside(anEvent),
+            step = statechart.step(aConfiguration, anEvent),
+            variant = aTest.variant(step.configuration, step.browserEffects, step.message);
+
+        if (isExternal && redeliveredEvents.indexOf(anEvent.name) === -1)
+            numberOfDeliveredEvents++;
+
+        if (!isExternal)
+        {
+            var previous = variantsOfEffects.get(anEvent.effect);
+
+            if (previous.numberOfDeliveredEvents === numberOfDeliveredEvents && !isLess(variant, previous.variant))
+                addFault("the variant does not decrease: " + anEvent.name + ", [" + previous.variant.join(", ") +
+                         "], [" + variant.join(", ") + "]");
+        }
+
+        step.browserEffects.concat(step.message || []).forEach(function(anEffect)
+        {
+            variantsOfEffects.set(anEffect, { variant: variant, numberOfDeliveredEvents: numberOfDeliveredEvents });
+        });
+
+        return step;
+    };
+
+    var checkedStatechart = Object.assign({}, statechart, aTest.variant ? { step: stepWithVariantCheck } : {});
 
     var deliverEvent = function(anAction)
     {
@@ -343,6 +403,9 @@ function _CPStatechartReachableConfigurations(aTest)
     {
         checkConfiguration(aConfiguration, true);
 
+        if (aTest.historyAtRest)
+            history = aTest.historyAtRest(history);
+
         var configuration = Object.assign({}, aConfiguration);
 
         delete configuration[StepCounter];
@@ -383,7 +446,7 @@ function _CPStatechartReachableConfigurations(aTest)
             }
 
             numberOfCalls++;
-            kernel = _CPStatechartKernelMake(statechart, states, functions);
+            kernel = _CPStatechartKernelMake(checkedStatechart, states, functions);
 
             deliverEvent(anAction);
             addVisit(kernel.configuration());

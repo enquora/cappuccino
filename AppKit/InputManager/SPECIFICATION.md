@@ -233,6 +233,10 @@ messages belong to separate steps. `Preparation` holds the event between them.
 | `Ready` | Forwards an event that requires no preparation. For any other event, starts the preparation and enters `Holding(event)` |
 | `Holding(event)` | The preparation is in progress. Events raised during it are forwarded; none requires preparation, and one that did would be impossible. When the preparation ends, successfully or not, the region forwards the held event and returns to `Ready` |
 
+A `ContextChanged` raised while the region holds another `ContextChanged` replaces it and is
+not forwarded separately. Otherwise, the held event would restore a context that has already
+been left.
+
 Marked events require no preparation. For all others, the first matching row applies:
 
 | Condition | Events | Preparation |
@@ -343,7 +347,7 @@ always with `PreventDefault`. The first matching row applies:
 | Condition | Result |
 |---|---|
 | The event is marked, or the state is `Declined` | Refused |
-| The state is `Claimed`, and the session of the claim has ended or is that of a native field | Refused |
+| The state is `Claimed`, and the session of the claim has ended, is that of a native field, or belongs to another window than the event | Refused |
 | The state is `Claimed` | Sent with the session of the claim |
 | The context is active, and the event originates from its window | Sent with the current session |
 | Any other | Refused |
@@ -358,7 +362,12 @@ always with `PreventDefault`. The first matching row applies:
 | `CompositionEnd(text)` | `None`, and `insertText:` with the final text, which can be empty | As for `CompositionText` |
 | `CompositionDiscarded` | `None`, with `EndComposition` and the comparison | Ignored |
 
-`Announced` ends with the next forwarded event, except `CompositionSelection`.
+While composing, `CompositionText`, `CompositionSelection`, `CompositionEnd`, and
+`Recompose` from another window are treated as in the last column and leave the composition
+unchanged.
+
+`Announced` ends with the next forwarded event, except `CompositionSelection`, and with the
+suspension of the context.
 
 #### Paste and copy
 
@@ -386,7 +395,8 @@ of `PasteAnswered` until its result.
 | `Completed` with `handled` `NO` | `AllowDefault` for a `Paste` that was not held, if the context is native; the browser then pastes into the field. Otherwise refused | `AllowDefault`, if the context is not that of a text view. Otherwise `PreventDefault` |
 | `Failed`, `Rejected` | Refused | `PreventDefault` |
 
-`PasteAnswered` has no default action and receives no decision.
+`PasteAnswered` and `PasteRequested` have no default action and receive no decision.
+`Rejected` for the action of a `PasteRequested` is refused; its other results are ignored.
 
 A press whose `paste` event never arrives remains recorded. The next `paste` event is then
 attributed to it: it sends the recorded key, or is refused if the session has ended.
@@ -417,6 +427,9 @@ and the query are sent only in `ContextActive`; in any other state, a step for w
 table names one of them ends without a message. `TextViewChanged` and `ElementChanged` are
 ignored in `ContextActivating`, because activation itself synchronizes the element with the
 current text and selection of the text view.
+
+The element is that of the session's window. The failure of `EndComposition` for the element
+of another window neither suspends the context nor ends its composition.
 
 If the session has ended, cleanup stops, because the element then belongs to the next
 context. Cleanup always terminates: the comparison leads at most to `unmarkText`,
@@ -488,6 +501,9 @@ activation. Marked events arise only from `Replay` and are specified in section 
     selection of the text view.
 12. No text view retains marked text without a composition, unless it failed to execute
     `unmarkText` or changed the context during a query.
+13. When all steps have completed, the context is that of the last `ContextChanged`.
+14. A composition exists only while the context is active and `ClipboardAccess` is
+    `Handling`.
 
 ### 4.6 Timers
 
@@ -545,6 +561,105 @@ No `Replay` is sent while another is pending. The chain of a redelivered event t
 contains no `Replay` and terminates by the same variant. It ends with `Preparation` in
 `Ready` and does not extend `held`: no composition exists in `Waiting` or `Draining`, so a
 redelivered `PasteRequested` requires no preparation and enters `Waiting` directly.
+
+### 4.8 Vocabulary
+
+States, events, and effects carry exactly the listed properties, in addition to `name`.
+Those not listed carry none. An absent value is `null`.
+
+| Property | Value |
+|---|---|
+| `browserEvent` | The browser event; opaque and compared by identity. Only an event with a cancelable default action, a `Claim`, and a decision carry it |
+| `window` | The window from which an event originates, or whose element an effect targets |
+| `session` | The session of a context. Carries its own `window` |
+| `code` | The physical key. Associates a `KeyRelease` with its key press |
+| `kind` | `text`: a text-producing key. `copyOrCut`: Command-C, Command-X, or their equivalents. `shortcut`: any other key with Command or Control, or a function key. `other`: any other key |
+| `isMarked` | `YES` if the event is refused as input for a previous context |
+| `decision` | The arrival decision: `AllowDefault`, `PreventDefault`, or `null` if the event was not held or has no default action |
+| `isPreparation` | `YES` if the message belongs to a preparation |
+| `cause` | The `Paste`, `PasteAnswered`, `PasteRequested`, `Copy`, or `Cut` that a message executes; otherwise `null` |
+
+| State | Properties |
+|---|---|
+| `Waiting` | `action`, `session`, `held`, `replaying` |
+| `Draining` | `held` |
+| `Holding` | `event`, `isMarked`, `decision` |
+| `Present` | `window` |
+| `ContextNative`, `ContextSuspended`, `ContextActivating`, `ContextActive` | `session` |
+| `Offered` | `key`, `session`, `decision` |
+| `Claimed` | `key`, `session` |
+| `Declined` | `key` |
+| `Announced` | `range` |
+| `Composing` | `text`, `selection`, `replacementRange` |
+| `ChordPending` | `prefix` |
+| `PasteAwaited` | `presses` |
+| `Available` | `contents` |
+
+An element of `held` consists of `event`, `isMarked`, and `decision`; an element of
+`presses`, of `event`, `session`, and `isMarked`. `key` is the event of the key press.
+
+| External event | Properties |
+|---|---|
+| `KeyPress`, `KeyTaken` | `browserEvent`, `window`, `code`, `kind` |
+| `PasteKey`, `KeyRelease` | `browserEvent`, `window`, `code` |
+| `ModifierChanged`, `PointerPress`, `PointerDrag`, `PointerRelease`, `Copy`, `Cut` | `browserEvent`, `window` |
+| `Text` | `browserEvent`, `window`, `text`, `range` |
+| `Command` | `browserEvent`, `window`, `selector` |
+| `Recompose` | `browserEvent`, `window`, `range` |
+| `Paste` | `browserEvent`, `window`, `contents` |
+| `Unknown` | `browserEvent`, `window`, `type` |
+| `CompositionStart`, `ElementChanged`, `ElementLostFocus`, `KeyboardRegained`, `KeyboardLost` | `window` |
+| `CompositionText` | `window`, `text`, `selection` |
+| `CompositionSelection` | `window`, `selection` |
+| `CompositionEnd` | `window`, `text` |
+| `ContextChanged` | `context` (`None`, `Native`, or `TextView`), `session` |
+| `Claim` | `browserEvent`, `characters`, `session` |
+| `ChordBegan` | `prefix` |
+| `PasteRequested` | `action`, `session` |
+| `ClipboardRead` | `contents` |
+| `Replayed` | `event`, `isMarked`, `decision` |
+
+`Replayed` is the event by which `Replay` redelivers a held event. It is impossible in any
+state except `Draining`.
+
+| Internal event, in order | Properties | Raised by |
+|---|---|---|
+| `Admitted <event>` | `event`, `isMarked`, `decision` | `ClipboardAccess`, which forwards the event to `Preparation` |
+| `ActivationRequired` | | `Preparation`; `InputContext` activates the context |
+| `CompositionEndRequired` | | `Preparation`; `Composition` ends the composition |
+| `Forwarded <event>` | `event`, `isMarked`, `decision` | `Preparation`, which forwards the event to the other regions |
+| `ContextSuspended` | | `InputContext` |
+
+`<event>` is the name of an external event other than `ClipboardRead`, `ClipboardRefused`,
+and `Replayed`, or `PasteAnswered`, which is only ever held and carries `contents`,
+`action`, and `session`.
+
+| Effect | Properties |
+|---|---|
+| `AllowDefault`, `PreventDefault` | `browserEvent` |
+| `RestoreElement` | `window`, `text`, `selection` |
+| `PositionElement` | `window`, `rect` |
+| `EndComposition`, `TakeFocus`, `ReleaseFocus` | `window` |
+| `ReportRefusal` | `type`: the name of the refused event or message, or the type of an `Unknown` |
+| `InsertText` | `session`, `text`, `replacementRange` |
+| `SetMarkedText` | `session`, `text`, `selection`, `replacementRange` |
+| `DoCommand` | `session`, `selector` |
+| `UnmarkText`, `Comparison`, `Query` | `session`, `isPreparation` |
+| `SendEvent` | `session`, `event`, `prefix`, `cause`, `decision` |
+| `SendAction` | `session`, `action`, `cause`, `decision` |
+| `Replay` | `event`, `isMarked`, `decision` |
+
+`InsertText`, `SetMarkedText`, `DoCommand`, `SendEvent`, and `SendAction` denote
+`insertText:`, `setMarkedText:`, `doCommandBySelector:`, an event, and an action to the
+application. `SendEvent` and `SendAction` carry a session only for a recorded press, a
+`PasteAnswered`, or a `PasteRequested`.
+
+| Message | Value |
+|---|---|
+| `Comparison` | `text`, `selection`, `rect`, `markedText` |
+| `Query` | `text`, `selection`, `rect` |
+| `SendEvent`, `SendAction` | `handled` |
+| Any other | Not used |
 
 ## 5. AppKit boundary
 
