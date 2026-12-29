@@ -1,5 +1,6 @@
 @import <AppKit/CPApplication.j>
 @import <AppKit/CPClipView.j>
+@import <AppKit/CPKeyBinding.j>
 @import <AppKit/CPScrollView.j>
 @import <AppKit/CPTextView.j>
 @import <OJMoq/OJMoq.j>
@@ -37,12 +38,16 @@
     [textView setDelegate:self];
 
     [[theWindow contentView] addSubview:textView];
-    
+
     delegateSpy = spy(self);
+
+    /* Control key bindings exist only on macOS. */
+    [CPKeyBinding _replaceKeyBindingsWithJSObject:_CPKeyboardForOperatingSystem(CPMacOperatingSystem).keyBindings];
 }
 
 - (void)tearDown
 {
+    [CPKeyBinding _replaceKeyBindingsWithJSObject:CPStandardKeyBindings];
     [delegateSpy reset];
     [[CPPasteboard generalPasteboard] declareTypes:[] owner:nil];
 

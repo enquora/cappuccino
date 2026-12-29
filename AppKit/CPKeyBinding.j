@@ -25,139 +25,13 @@
 
 @import "CPEvent_Constants.j"
 @import "CPText.j"
-
-// TODO: These are the macOS standard key bindings and are applied on every
-// platform. "@" is always Command, and the Emacs-style Control bindings
-// (^a, ^e, ^k, ^v, ^y, ...) and arrow/Home/End behaviour conflict with
-// Windows and Linux conventions. Provide per-platform tables keyed off
-// CPBrowserIsOperatingSystem, mapping the primary modifier through
-// CPPlatformActionKeyMask.
-CPStandardKeyBindings = {
-    @"@.": @"cancelOperation:",
-
-    @"@a": @"selectAll:",
-    @"@~$v": @"pasteAsPlainText:",
-    @"^a": @"moveToBeginningOfParagraph:",
-    @"^$a": @"moveToBeginningOfParagraphAndModifySelection:",
-    @"^b": @"moveBackward:",
-    @"^$b": @"moveBackwardAndModifySelection:",
-    @"^~b": @"moveWordBackward:",
-    @"^~$b": @"moveWordBackwardAndModifySelection:",
-    @"^d": @"deleteForward:",
-    @"^e": @"moveToEndOfParagraph:",
-    @"^$e": @"moveToEndOfParagraphAndModifySelection:",
-    @"^f": @"moveForward:",
-    @"^$f": @"moveForwardAndModifySelection:",
-    @"^~f": @"moveWordForward:",
-    @"^~$f": @"moveWordForwardAndModifySelection:",
-    @"^h": @"deleteBackward:",
-    @"^k": @"deleteToEndOfParagraph:",
-    @"^l": @"centerSelectionInVisibleArea:",
-    @"^n": @"moveDown:",
-    @"^$n": @"moveDownAndModifySelection:",
-    @"^o": [@"insertNewlineIgnoringFieldEditor:", @"moveBackward:"],
-    @"^p": @"moveUp:",
-    @"^$p": @"moveUpAndModifySelection:",
-    @"^t": @"transpose:",
-    @"^v": @"pageDown:",
-    @"^$v": @"pageDownAndModifySelection:",
-    @"^y": @"yank:"
-};
-
-CPStandardKeyBindings[CPNewlineCharacter] = @"insertNewline:";
-CPStandardKeyBindings[CPCarriageReturnCharacter] = @"insertNewline:";
-CPStandardKeyBindings[CPEnterCharacter] = @"insertNewline:";
-CPStandardKeyBindings[@"~" + CPNewlineCharacter] = @"insertNewlineIgnoringFieldEditor:";
-CPStandardKeyBindings[@"~" + CPCarriageReturnCharacter] = @"insertNewlineIgnoringFieldEditor:";
-CPStandardKeyBindings[@"~" + CPEnterCharacter] = @"insertNewlineIgnoringFieldEditor:";
-CPStandardKeyBindings[@"^" + CPNewlineCharacter] = @"insertLineBreak:";
-CPStandardKeyBindings[@"^" + CPCarriageReturnCharacter] = @"insertLineBreak:";
-CPStandardKeyBindings[@"^" + CPEnterCharacter] = @"insertLineBreak:";
+@import "_CPKeyboard.j"
 
 /*
-    2026-12-23: Problem: Shift-Return and Shift-Backspace put a control character in a text view.
-    Cause: they had no command, and a key without a command counted as text. With Shift, both keys
-    do what they do without it.
+    Key bindings for the host operating system of the browser. _CPKeyboard.j
+    defines the key bindings of each operating system.
 */
-CPStandardKeyBindings[@"$" + CPNewlineCharacter] = @"insertNewline:";
-CPStandardKeyBindings[@"$" + CPCarriageReturnCharacter] = @"insertNewline:";
-CPStandardKeyBindings[@"$" + CPEnterCharacter] = @"insertNewline:";
-CPStandardKeyBindings[@"$" + CPBackspaceCharacter] = @"deleteBackward:";
-CPStandardKeyBindings[@"$" + CPDeleteCharacter] = @"deleteBackward:";
-
-CPStandardKeyBindings[CPBackspaceCharacter] = @"deleteBackward:";
-CPStandardKeyBindings[@"~" + CPBackspaceCharacter] = @"deleteWordBackward:";
-CPStandardKeyBindings[CPDeleteCharacter] = @"deleteBackward:";
-CPStandardKeyBindings[@"@" + CPDeleteCharacter] = @"deleteToBeginningOfLine:";
-CPStandardKeyBindings[@"~" + CPDeleteCharacter] = @"deleteWordBackward:";
-CPStandardKeyBindings[@"^" + CPDeleteCharacter] = @"deleteBackwardByDecomposingPreviousCharacter:";
-CPStandardKeyBindings[@"^~" + CPDeleteCharacter] = @"deleteWordBackward:";
-
-CPStandardKeyBindings[CPDeleteFunctionKey] = @"deleteForward:";
-CPStandardKeyBindings[@"~" + CPDeleteFunctionKey] = @"deleteWordForward:";
-
-CPStandardKeyBindings[CPTabCharacter] = @"insertTab:";
-CPStandardKeyBindings[@"~" + CPTabCharacter] = @"insertTabIgnoringFieldEditor:";
-CPStandardKeyBindings[@"^" + CPTabCharacter] = @"selectNextKeyView:";
-CPStandardKeyBindings[@"$" + CPTabCharacter] = @"insertBacktab:";
-CPStandardKeyBindings[CPBackTabCharacter] = @"insertBacktab:";
-CPStandardKeyBindings[@"^" + CPBackTabCharacter] = @"selectPreviousKeyView:";
-
-CPStandardKeyBindings[CPEscapeFunctionKey] = @"cancelOperation:";
-CPStandardKeyBindings[@"~" + CPEscapeFunctionKey] = @"complete:";
-CPStandardKeyBindings[CPF5FunctionKey] = @"complete:";
-
-CPStandardKeyBindings[CPLeftArrowFunctionKey] = @"moveLeft:";
-CPStandardKeyBindings[@"~" + CPLeftArrowFunctionKey] = @"moveWordLeft:";
-CPStandardKeyBindings[@"^" + CPLeftArrowFunctionKey] = @"moveToLeftEndOfLine:";
-CPStandardKeyBindings[@"@" + CPLeftArrowFunctionKey] = @"moveToLeftEndOfLine:";
-CPStandardKeyBindings[@"$" + CPLeftArrowFunctionKey] = @"moveLeftAndModifySelection:";
-CPStandardKeyBindings[@"$~" + CPLeftArrowFunctionKey] = @"moveWordLeftAndModifySelection:";
-CPStandardKeyBindings[@"$^" + CPLeftArrowFunctionKey] = @"moveToLeftEndOfLineAndModifySelection:";
-CPStandardKeyBindings[@"$@" + CPLeftArrowFunctionKey] = @"moveToLeftEndOfLineAndModifySelection:";
-CPStandardKeyBindings[@"@^" + CPLeftArrowFunctionKey] = @"makeBaseWritingDirectionRightToLeft:";
-CPStandardKeyBindings[@"@^~" + CPLeftArrowFunctionKey] = @"makeTextWritingDirectionRightToLeft:";
-
-CPStandardKeyBindings[CPRightArrowFunctionKey] = @"moveRight:";
-CPStandardKeyBindings[@"~" + CPRightArrowFunctionKey] = @"moveWordRight:";
-CPStandardKeyBindings[@"^" + CPRightArrowFunctionKey] = @"moveToRightEndOfLine:";
-CPStandardKeyBindings[@"@" + CPRightArrowFunctionKey] = @"moveToRightEndOfLine:";
-CPStandardKeyBindings[@"$" + CPRightArrowFunctionKey] = @"moveRightAndModifySelection:";
-CPStandardKeyBindings[@"$~" + CPRightArrowFunctionKey] = @"moveWordRightAndModifySelection:";
-CPStandardKeyBindings[@"$^" + CPRightArrowFunctionKey] = @"moveToRightEndOfLineAndModifySelection:";
-CPStandardKeyBindings[@"$@" + CPRightArrowFunctionKey] = @"moveToRightEndOfLineAndModifySelection:";
-CPStandardKeyBindings[@"@^" + CPRightArrowFunctionKey] = @"makeBaseWritingDirectionLeftToRight:";
-CPStandardKeyBindings[@"@^~" + CPRightArrowFunctionKey] = @"makeTextWritingDirectionLeftToRight:";
-
-CPStandardKeyBindings[CPUpArrowFunctionKey] = @"moveUp:";
-CPStandardKeyBindings[@"~" + CPUpArrowFunctionKey] = [@"moveBackward:", @"moveToBeginningOfParagraph:"];
-CPStandardKeyBindings[@"^" + CPUpArrowFunctionKey] = @"scrollPageUp:";
-CPStandardKeyBindings[@"@" + CPUpArrowFunctionKey] = @"moveToBeginningOfDocument:";
-CPStandardKeyBindings[@"$" + CPUpArrowFunctionKey] = @"moveUpAndModifySelection:";
-CPStandardKeyBindings[@"$~" + CPUpArrowFunctionKey] = @"moveParagraphBackwardAndModifySelection:";
-CPStandardKeyBindings[@"$@" + CPUpArrowFunctionKey] = @"moveToBeginningOfDocumentAndModifySelection:";
-
-CPStandardKeyBindings[CPDownArrowFunctionKey] = @"moveDown:";
-CPStandardKeyBindings[@"~" + CPDownArrowFunctionKey] = [@"moveForward:", @"moveToEndOfParagraph:"];
-CPStandardKeyBindings[@"^" + CPDownArrowFunctionKey] = @"scrollPageDown:";
-CPStandardKeyBindings[@"@" + CPDownArrowFunctionKey] = @"moveToEndOfDocument:";
-CPStandardKeyBindings[@"$" + CPDownArrowFunctionKey] = @"moveDownAndModifySelection:";
-CPStandardKeyBindings[@"$~" + CPDownArrowFunctionKey] = @"moveParagraphForwardAndModifySelection:";
-CPStandardKeyBindings[@"$@" + CPDownArrowFunctionKey] = @"moveToEndOfDocumentAndModifySelection:";
-CPStandardKeyBindings[@"@^" + CPDownArrowFunctionKey] = @"makeBaseWritingDirectionNatural:";
-CPStandardKeyBindings[@"@^~" + CPDownArrowFunctionKey] = @"makeTextWritingDirectionNatural:";
-
-CPStandardKeyBindings[CPHomeFunctionKey] = @"scrollToBeginningOfDocument:";
-CPStandardKeyBindings[@"$" + CPHomeFunctionKey] = @"moveToBeginningOfDocumentAndModifySelection:";
-CPStandardKeyBindings[CPEndFunctionKey] = @"scrollToEndOfDocument:";
-CPStandardKeyBindings[@"$" + CPEndFunctionKey] = @"moveToEndOfDocumentAndModifySelection:";
-
-CPStandardKeyBindings[CPPageUpFunctionKey] = @"scrollPageUp:";
-CPStandardKeyBindings[@"~" + CPPageUpFunctionKey] = @"pageUp:";
-CPStandardKeyBindings[@"$" + CPPageUpFunctionKey] = @"pageUpAndModifySelection:";
-CPStandardKeyBindings[CPPageDownFunctionKey] = @"scrollPageDown:";
-CPStandardKeyBindings[@"~" + CPPageDownFunctionKey] = @"pageDown:";
-CPStandardKeyBindings[@"$" + CPPageDownFunctionKey] = @"pageDownAndModifySelection:";
+CPStandardKeyBindings = _CPCurrentKeyboard().keyBindings;
 
 var CPKeyBindingCache = {};
 
@@ -184,6 +58,16 @@ var CPKeyBindingCache = {};
     var binding;
     for (binding in anObject)
         [self cacheKeyBinding:[[CPKeyBinding alloc] initWithPhysicalKeyString:binding selectors:anObject[binding]]];
+}
+
+/* @ignore
+    Replaces all key bindings with those defined in anObject. Tests use this
+    method to select the key bindings of an operating system.
+*/
++ (void)_replaceKeyBindingsWithJSObject:(JSObject)anObject
+{
+    CPKeyBindingCache = {};
+    [self createKeyBindingsFromJSObject:anObject];
 }
 
 + (void)cacheKeyBinding:(CPKeyBinding)aBinding

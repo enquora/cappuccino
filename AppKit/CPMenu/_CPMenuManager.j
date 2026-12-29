@@ -568,7 +568,17 @@ var STICKY_TIME_INTERVAL            = 0.4,
     [menuWindow orderFront:self];
 }
 
-/// handle keyboard navigation
+/*
+    Handles a key press while a menu is open. A key with a key binding performs
+    the bound selectors. A key that produces text extends the search text and
+    highlights the first visible, enabled item whose title begins with it.
+
+    2026-12-28: Problem: after a function key, the search text matched no item; a
+    media key with no preceding text highlighted the first item. Cause: the
+    characters of every key without a key binding were appended to the search
+    text. No title contains function-key characters, and media keys have no
+    characters.
+*/
 - (void)interpretKeyEvent:(CPEvent)anEvent forMenu:(CPMenu)menu
 {
     var modifierFlags = [anEvent modifierFlags],
@@ -588,7 +598,7 @@ var STICKY_TIME_INTERVAL            = 0.4,
                 [self performSelector:aSelector withObject:menu];
         }
     }
-    else if (!(modifierFlags & (CPCommandKeyMask | CPControlKeyMask)))
+    else if ([anEvent _hasText])
     {
         if (([anEvent timestamp] - _startTime) > STICKY_TIME_INTERVAL)
             _keyBuffer = nil;
@@ -596,13 +606,13 @@ var STICKY_TIME_INTERVAL            = 0.4,
         if (!_keyBuffer)
         {
             _startTime = [anEvent timestamp];
-            _keyBuffer = character;
+            _keyBuffer = [anEvent characters];
 
             [CPEvent stopPeriodicEvents];
             [CPEvent startPeriodicEventsAfterDelay:0.1 withPeriod:0.1];
         }
         else
-            _keyBuffer += character;
+            _keyBuffer += [anEvent characters];
 
         [self selectNextItemBeginningWith:_keyBuffer inMenu:menu];
         _lastGlobalLocation = nil;

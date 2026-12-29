@@ -95,4 +95,56 @@
     [self assert:@"É" equals:[self charactersOfKeyNamed:@"É"]];
 }
 
+/*
+    2026-12-28: Problem: the Caps Lock state was wrong if the key was pressed
+    while another application was active. Cause: the platform window derived the
+    state from the release of the key instead of reading it from each event.
+*/
+- (void)testTheStateOfCapsLockComesFromEachEvent
+{
+    var platformWindow = [[CPPlatformWindow alloc] _init],
+        capsLockIsOn = YES,
+        browserEvent = {
+            type: "keydown",
+            key: @"A",
+            keyCode: 65,
+            getModifierState: function(aName) { return aName === "CapsLock" && capsLockIsOn; },
+            preventDefault: function() {},
+            stopPropagation: function() {}
+        };
+
+    [platformWindow keyEvent:browserEvent];
+    [self assert:CPAlphaShiftKeyMask equals:[[CPApp currentEvent] modifierFlags]];
+
+    capsLockIsOn = NO;
+    [platformWindow keyEvent:browserEvent];
+    [self assert:0 equals:[[CPApp currentEvent] modifierFlags]];
+}
+
+- (void)testAKeyThatIsHeldDownRepeatsUntilItIsReleased
+{
+    var platformWindow = [[CPPlatformWindow alloc] _init],
+        browserEvent = {
+            type: "keydown",
+            key: @"a",
+            keyCode: 65,
+            preventDefault: function() {},
+            stopPropagation: function() {}
+        };
+
+    [platformWindow keyEvent:browserEvent];
+    [self assertFalse:[[CPApp currentEvent] isARepeat]];
+
+    [platformWindow keyEvent:browserEvent];
+    [self assertTrue:[[CPApp currentEvent] isARepeat]];
+
+    browserEvent.type = "keyup";
+    [platformWindow keyEvent:browserEvent];
+    [self assert:CPKeyUp equals:[[CPApp currentEvent] type]];
+
+    browserEvent.type = "keydown";
+    [platformWindow keyEvent:browserEvent];
+    [self assertFalse:[[CPApp currentEvent] isARepeat]];
+}
+
 @end

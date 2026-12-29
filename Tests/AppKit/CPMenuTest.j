@@ -294,6 +294,153 @@
     }
 }
 
+/*
+    The browser's plain-text paste shortcut acts on the element of a text field.
+    Text fields do not implement pasteAsPlainText:, so a menu item with the same
+    key equivalent is disabled.
+*/
+- (void)testTheKeyOfDisabledPasteAndMatchStyleReachesTheBrowserOnlyInAFieldsElement
+{
+    var action = @selector(pasteAsPlainText:);
+
+    [self assertFalse:[self _browserIsStoppedByTheKeyOfADisabledItemWithAction:action inElementNamed:@"INPUT"]];
+    [self assertFalse:[self _browserIsStoppedByTheKeyOfADisabledItemWithAction:action inElementNamed:@"TEXTAREA"]];
+    [self assertTrue:[self _browserIsStoppedByTheKeyOfADisabledItemWithAction:action inElementNamed:@"DIV"]];
+}
+
+/*
+    Performs the key equivalent of an enabled item with aKey and modifierFlags.
+    typedCharacters contains the characters that the key produces with these
+    modifiers. Returns YES if the browser event was stopped.
+*/
+- (BOOL)_browserIsStoppedByTheKeyEquivalent:(CPString)aKey modifierFlags:(unsigned)modifierFlags typedCharacters:(CPString)typedCharacters
+{
+    var commands = [[CPMenu alloc] initWithTitle:@"Commands"],
+        item = [commands addItemWithTitle:@"Command" action:@selector(openDocument:) keyEquivalent:aKey],
+        press = [CPEvent keyEventWithType:CPKeyDown location:CGPointMakeZero() modifierFlags:modifierFlags
+            timestamp:0 windowNumber:0 context:nil
+            characters:typedCharacters charactersIgnoringModifiers:aKey isARepeat:NO keyCode:0 isActionKey:NO],
+        savedDOMAvailable = CPDOMAvailable,
+        savedEventStop = global._CPDOMEventStop,
+        stoppedEvent = nil;
+
+    [commands setAutoenablesItems:NO];
+    [item setKeyEquivalentModifierMask:modifierFlags];
+    [item setTarget:self];
+
+    press._DOMEvent = { target: { nodeName: @"DIV" } };
+    openDocumentWasCalled = NO;
+
+    CPDOMAvailable = YES;
+    global._CPDOMEventStop = function(aDOMEvent)
+    {
+        stoppedEvent = aDOMEvent;
+    };
+
+    try
+    {
+        [commands performKeyEquivalent:press];
+    }
+    finally
+    {
+        CPDOMAvailable = savedDOMAvailable;
+        global._CPDOMEventStop = savedEventStop;
+    }
+
+    [self assertTrue:openDocumentWasCalled message:@"the item sends its action"];
+
+    return stoppedEvent === press._DOMEvent;
+}
+
+/*
+    The browser must receive its Cut, Copy, and Paste shortcuts, because only
+    clipboard events grant access to the system clipboard. With Option or
+    Control, the same letters are application shortcuts (e.g., Copy Style).
+*/
+- (void)testOnlyTheShortcutsForCutCopyAndPasteReachTheBrowser
+{
+    var letters = [@"c", @"x", @"v"],
+        option = CPCommandKeyMask | CPAlternateKeyMask,
+        control = CPCommandKeyMask | CPControlKeyMask;
+
+    for (var i = 0; i < letters.length; i++)
+    {
+        [self assertFalse:[self _browserIsStoppedByTheKeyEquivalent:letters[i] modifierFlags:CPCommandKeyMask typedCharacters:letters[i]] message:letters[i]];
+        [self assertTrue:[self _browserIsStoppedByTheKeyEquivalent:letters[i] modifierFlags:option typedCharacters:@"√"] message:letters[i] + @" with Option"];
+        [self assertTrue:[self _browserIsStoppedByTheKeyEquivalent:letters[i] modifierFlags:control typedCharacters:letters[i]] message:letters[i] + @" with Control"];
+    }
+
+    [self assertTrue:[self _browserIsStoppedByTheKeyEquivalent:@"o" modifierFlags:CPCommandKeyMask typedCharacters:@"o"]];
+}
+
+// MARK: - Type selection in an open menu
+
+/*
+    Sends a key press for the main menu to the menu manager. Returns the title of
+    the highlighted item.
+*/
+- (CPString)_highlightedTitleAfterKeyWithCharacters:(CPString)someCharacters ignoringModifiers:(CPString)otherCharacters modifierFlags:(unsigned)someFlags
+{
+    var press = [CPEvent keyEventWithType:CPKeyDown location:CGPointMakeZero() modifierFlags:someFlags
+        timestamp:0 windowNumber:0 context:nil
+        characters:someCharacters charactersIgnoringModifiers:otherCharacters isARepeat:NO keyCode:0 isActionKey:NO];
+
+    [[_CPMenuManager sharedMenuManager] interpretKeyEvent:press forMenu:menu];
+
+    return [[menu highlightedItem] title];
+}
+
+/*
+    Sets the search text of the shared menu manager and clears the highlight.
+    aString must not be empty: on the first character, the menu manager starts
+    periodic events, which require a browser window.
+*/
+- (void)_beginTypingInMenuWithBuffer:(CPString)aString
+{
+    var manager = [_CPMenuManager sharedMenuManager];
+
+    manager._keyBuffer = aString;
+    manager._startTime = 0;
+
+    [menu setAutoenablesItems:NO];
+    [menu _highlightItemAtIndex:CPNotFound];
+}
+
+- (void)testAKeyThatTypesNoTextDoesNotChangeTheTextTypedInAMenu
+{
+    var keys = [
+        [@"", @"", 0],
+        [CPF6FunctionKey, CPF6FunctionKey, 0],
+        [@"", @"e", CPAlternateKeyMask],
+        [@"n", @"n", CPCommandKeyMask],
+        [@"n", @"n", CPControlKeyMask | CPAlternateKeyMask]
+    ];
+
+    for (var i = 0; i < keys.length; i++)
+    {
+        [self _beginTypingInMenuWithBuffer:@"o"];
+
+        [self assertNull:[self _highlightedTitleAfterKeyWithCharacters:keys[i][0] ignoringModifiers:keys[i][1] modifierFlags:keys[i][2]]
+                 message:@"key " + i];
+        [self assert:@"o" equals:[_CPMenuManager sharedMenuManager]._keyBuffer message:@"key " + i];
+    }
+
+    [_CPMenuManager sharedMenuManager]._keyBuffer = nil;
+}
+
+- (void)testTheTextTypedInAMenuContainsTheTypedCharacters
+{
+    [menu insertItemWithTitle:@"Øvre" action:nil keyEquivalent:@"" atIndex:0];
+    [menu insertItemWithTitle:@"Open Øst" action:nil keyEquivalent:@"" atIndex:0];
+
+    [self _beginTypingInMenuWithBuffer:@"open "];
+
+    [self assert:@"Open Øst" equals:[self _highlightedTitleAfterKeyWithCharacters:@"ø" ignoringModifiers:@"o" modifierFlags:CPAlternateKeyMask]];
+    [self assert:@"open ø" equals:[_CPMenuManager sharedMenuManager]._keyBuffer];
+
+    [_CPMenuManager sharedMenuManager]._keyBuffer = nil;
+}
+
 - (void)escape:(id)sender
 {
     escapeWasCalled = YES;

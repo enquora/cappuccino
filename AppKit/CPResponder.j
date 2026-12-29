@@ -134,7 +134,7 @@ CPDeleteForwardKeyCode  = 46;
             of a text view, and cleared Redo. Cause: every key without a command was sent as text.
             These keys had no characters, so an empty string replaced the selection.
         */
-        else if ([event _hasText] && !(modifierFlags & (CPCommandKeyMask | CPControlKeyMask)) && [self respondsToSelector:@selector(insertText:)])
+        else if ([event _hasText] && [self respondsToSelector:@selector(insertText:)])
             [self insertText:[event characters]];
     }
 }

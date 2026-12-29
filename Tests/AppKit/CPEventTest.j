@@ -83,4 +83,62 @@
     [self assertFalse:[[self keyEventWithCharacters:@"é" modifierFlags:0] _isActionOrCommandEvent]];
 }
 
+/*
+    Returns a key press with distinct values for characters and
+    charactersIgnoringModifiers.
+*/
+- (CPEvent)keyEventWithCharacters:(CPString)someCharacters ignoringModifiers:(CPString)otherCharacters modifierFlags:(unsigned)someFlags
+{
+    return [CPEvent keyEventWithType:CPKeyDown location:CGPointMakeZero() modifierFlags:someFlags timestamp:0 windowNumber:0 context:nil characters:someCharacters charactersIgnoringModifiers:otherCharacters isARepeat:NO keyCode:0 isActionKey:NO];
+}
+
+/*
+    On macOS, Option changes the character that a key produces, or makes it a
+    dead key. A key equivalent specifies the character of the key without Option.
+*/
+- (void)testAKeyEquivalentWithOptionIsComparedWithTheCharacterOfTheKey
+{
+    var modifierFlags = CPAlternateKeyMask | CPCommandKeyMask,
+        styleKey = [self keyEventWithCharacters:@"ç" ignoringModifiers:@"c" modifierFlags:modifierFlags],
+        deadKey = [self keyEventWithCharacters:@"" ignoringModifiers:@"e" modifierFlags:modifierFlags];
+
+    [self assertTrue:[styleKey _couldBeKeyEquivalent]];
+    [self assertTrue:[styleKey _triggersKeyEquivalent:@"c" withModifierMask:modifierFlags]];
+    [self assertFalse:[styleKey _triggersKeyEquivalent:@"c" withModifierMask:CPCommandKeyMask]];
+
+    [self assertTrue:[deadKey _couldBeKeyEquivalent]];
+    [self assertTrue:[deadKey _triggersKeyEquivalent:@"e" withModifierMask:modifierFlags]];
+}
+
+- (void)testAKeyWithoutAnyCharacterIsNoKeyEquivalent
+{
+    [self assertFalse:[[self keyEventWithCharacters:@"" modifierFlags:0] _couldBeKeyEquivalent]];
+    [self assertFalse:[[self keyEventWithCharacters:@"" modifierFlags:CPCommandKeyMask] _couldBeKeyEquivalent]];
+}
+
+/*
+    Key translation maps Control and Command to distinct physical keys on all
+    operating systems; the two modifiers are never interchangeable.
+*/
+- (void)testAKeyEquivalentWithCommandDoesNotRespondToControl
+{
+    var commandKey = [self keyEventWithCharacters:@"k" modifierFlags:CPCommandKeyMask],
+        controlKey = [self keyEventWithCharacters:@"k" modifierFlags:CPControlKeyMask];
+
+    [self assertTrue:[commandKey _triggersKeyEquivalent:@"k" withModifierMask:CPCommandKeyMask]];
+    [self assertFalse:[controlKey _triggersKeyEquivalent:@"k" withModifierMask:CPCommandKeyMask]];
+    [self assertTrue:[controlKey _triggersKeyEquivalent:@"k" withModifierMask:CPControlKeyMask]];
+}
+
+- (void)testAKeyWithControlOrCommandTypesNoText
+{
+    [self assertTrue:[[self keyEventWithCharacters:@"a" modifierFlags:0] _hasText]];
+    [self assertTrue:[[self keyEventWithCharacters:@"A" modifierFlags:CPShiftKeyMask | CPAlphaShiftKeyMask] _hasText]];
+    [self assertTrue:[[self keyEventWithCharacters:@"å" modifierFlags:CPAlternateKeyMask] _hasText]];
+
+    [self assertFalse:[[self keyEventWithCharacters:@"a" modifierFlags:CPControlKeyMask] _hasText]];
+    [self assertFalse:[[self keyEventWithCharacters:@"a" modifierFlags:CPCommandKeyMask] _hasText]];
+    [self assertFalse:[[self keyEventWithCharacters:@"a" modifierFlags:CPCommandKeyMask | CPAlternateKeyMask] _hasText]];
+}
+
 @end

@@ -366,30 +366,22 @@ function _CPBrowserOperatingSystem()
 OPERATING_SYSTEM = CPOtherOperatingSystem;
 
 if (USER_AGENT.indexOf("Mac") !== -1)
-{
     OPERATING_SYSTEM = CPMacOperatingSystem;
+else if (USER_AGENT.indexOf("Windows") !== -1)
+    OPERATING_SYSTEM = CPWindowsOperatingSystem;
 
-    CPPlatformActionKeyMask = CPCommandKeyMask;
+/*
+    Application shortcuts use the Command modifier on all operating systems.
+    _CPKeyboard.j maps it to a physical key: Command on macOS, Control on
+    Windows and Linux.
+*/
+CPPlatformActionKeyMask = CPCommandKeyMask;
 
-    CPUndoKeyEquivalent = @"z";
-    CPRedoKeyEquivalent = @"Z";
+CPUndoKeyEquivalent = @"z";
+CPRedoKeyEquivalent = CPBrowserIsOperatingSystem(CPMacOperatingSystem) ? @"Z" : @"y";
 
-    CPUndoKeyEquivalentModifierMask = CPCommandKeyMask;
-    CPRedoKeyEquivalentModifierMask = CPCommandKeyMask;
-}
-else
-{
-    if (USER_AGENT.indexOf("Windows") !== -1)
-        OPERATING_SYSTEM = CPWindowsOperatingSystem;
-
-    CPPlatformActionKeyMask = CPControlKeyMask;
-
-    CPUndoKeyEquivalent = @"z";
-    CPRedoKeyEquivalent = @"y";
-
-    CPUndoKeyEquivalentModifierMask = CPControlKeyMask;
-    CPRedoKeyEquivalentModifierMask = CPControlKeyMask;
-}
+CPUndoKeyEquivalentModifierMask = CPCommandKeyMask;
+CPRedoKeyEquivalentModifierMask = CPCommandKeyMask;
 
 /*!
     Sets a feature with the given value.

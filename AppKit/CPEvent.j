@@ -546,21 +546,21 @@ var _CPEventPeriodicEventPeriod         = 0,
     if (_CPEventUpperCaseRegex.test(aKeyEquivalent))
         aKeyEquivalentModifierMask |= CPShiftKeyMask;
 
-    // Windows and Linux don't have command keys, so just switch it to ctrl.
-    if (!CPBrowserIsOperatingSystem(CPMacOperatingSystem) && (aKeyEquivalentModifierMask & CPCommandKeyMask))
-    {
-        aKeyEquivalentModifierMask |= CPControlKeyMask;
-        aKeyEquivalentModifierMask &= ~CPCommandKeyMask;
-    }
-
     if ((_modifierFlags & (CPShiftKeyMask | CPAlternateKeyMask | CPCommandKeyMask | CPControlKeyMask)) !== aKeyEquivalentModifierMask)
         return NO;
 
+    /*
+        A key equivalent specifies the character of the key without Option. On
+        macOS, Option changes the character that a key produces, or suppresses
+        it for a dead key.
+    */
+    var character = _charactersIgnoringModifiers;
+
     // Treat \r and \n as the same key equivalent. See issue #710.
-    if (_characters === CPNewlineCharacter || _characters === CPCarriageReturnCharacter)
+    if (character === CPNewlineCharacter || character === CPCarriageReturnCharacter)
         return CPNewlineCharacter === aKeyEquivalent || CPCarriageReturnCharacter === aKeyEquivalent;
 
-    return [_characters caseInsensitiveCompare:aKeyEquivalent] === CPOrderedSame;
+    return [character caseInsensitiveCompare:aKeyEquivalent] === CPOrderedSame;
 }
 
 - (BOOL)_couldBeKeyEquivalent
@@ -568,13 +568,13 @@ var _CPEventPeriodicEventPeriod         = 0,
     if (_type !== CPKeyDown)
         return NO;
 
+    if (_modifierFlags & (CPCommandKeyMask | CPControlKeyMask))
+        return [_charactersIgnoringModifiers length] > 0;
+
     var characterCount = _characters.length;
 
     if (!characterCount)
         return NO;
-
-    if (_modifierFlags & (CPCommandKeyMask | CPControlKeyMask))
-        return YES;
 
     /*
         Cocoa allows almost any key as a key equivalent unless the first responder is text.
@@ -611,15 +611,20 @@ var _CPEventPeriodicEventPeriod         = 0,
 }
 
 /*
-    Returns YES if the key stands for text. A dead key or a media key has no characters, and the
-    character of a function key or a control character names a key. The constants of the function
-    keys end at U+F747; the Apple logo, U+F8FF, is text.
+    Returns YES if the key press produces text. The following produce none:
+
+    1. A key pressed with Command or Control, which is a command.
+    2. An action key: a named key, such as an arrow key, or a key pressed with a
+       modifier that suppresses text input on the host operating system.
+    3. A key without characters, such as a dead key or a media key.
+    4. A key whose character is a control or function-key character. The
+       function-key constants end at U+F747; the Apple logo, U+F8FF, is text.
 */
 - (BOOL)_hasText
 {
     var count = [_characters length];
 
-    if (!count)
+    if (!count || _isActionKey || (_modifierFlags & (CPCommandKeyMask | CPControlKeyMask)))
         return NO;
 
     for (var i = 0; i < count; i++)
@@ -633,21 +638,15 @@ var _CPEventPeriodicEventPeriod         = 0,
     return YES;
 }
 
+/*
+    Returns YES if the key press is a command or an action and therefore
+    produces no text.
+*/
 - (BOOL)_isActionOrCommandEvent
 {
-    // This method is now platform-agnostic. It checks for abstract properties
-    // of the event, including the _isActionKey flag that was set at creation time.
-    return (
-            // Is it a command shortcut?
-            (_modifierFlags & (CPCommandKeyMask | CPControlKeyMask)) ||
-
-            // Is it a key that doesn't stand for text?
-            ![self _hasText] ||
-
-            // Was it identified as an action key by the platform-specific layer?
-            _isActionKey
-            );
+    return ![self _hasText];
 }
+
 /*!
     Return YES if this event is a part of processing a browser controlled cut or paste event
     where the browser will go ahead and do the work of cutting or pasting within the input

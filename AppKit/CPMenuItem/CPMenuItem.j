@@ -27,6 +27,7 @@
 @import "CPImage.j"
 @import "CPText.j"
 @import "CPView.j"
+@import "_CPKeyboard.j"
 @import "_CPMenuItemView.j"
 
 @class CPMenu
@@ -628,43 +629,29 @@ CPControlKeyMask
 
 - (CPString)keyEquivalentStringRepresentation
 {
+    return [self _keyEquivalentStringForKeyboard:_CPCurrentKeyboard()];
+}
+
+/* @ignore
+    Returns the display string of the key equivalent, using the modifier labels
+    of aKeyboard, a keyboard table defined in _CPKeyboard.j.
+*/
+- (CPString)_keyEquivalentStringForKeyboard:(JSObject)aKeyboard
+{
     if (![_keyEquivalent length])
         return @"";
 
-    var string = _keyEquivalent.toUpperCase(),
-        needsShift = _keyEquivalentModifierMask & CPShiftKeyMask ||
-                    (string === _keyEquivalent && _keyEquivalent.toLowerCase() !== _keyEquivalent.toUpperCase());
+    var key = _keyEquivalent.toUpperCase(),
+        isUpperCaseLetter = key === _keyEquivalent && _keyEquivalent.toLowerCase() !== key,
+        modifierMask = _keyEquivalentModifierMask | (isUpperCaseLetter ? CPShiftKeyMask : 0),
+        modifierLabels = aKeyboard.modifierLabels,
+        string = @"";
 
-    if ([CPMenuItemStringRepresentationDictionary objectForKey:string])
-        string = [CPMenuItemStringRepresentationDictionary objectForKey:string];
+    for (var i = 0; i < modifierLabels.length; i++)
+        if (modifierMask & modifierLabels[i].modifierMask)
+            string += modifierLabels[i].label;
 
-    if (CPBrowserIsOperatingSystem(CPMacOperatingSystem))
-    {
-        if (_keyEquivalentModifierMask & CPCommandKeyMask)
-            string = "\u2318" + string;
-
-        if (needsShift)
-            string = "\u21E7" + string;
-
-        if (_keyEquivalentModifierMask & CPAlternateKeyMask)
-            string = "\u2325" + string;
-
-        if (_keyEquivalentModifierMask & CPControlKeyMask)
-            string = "\u2303" + string;
-    }
-    else
-    {
-        if (needsShift)
-            string = "Shift-" + string;
-
-        if (_keyEquivalentModifierMask & CPAlternateKeyMask)
-            string = "Alt-" + string;
-
-        if (_keyEquivalentModifierMask & CPControlKeyMask || _keyEquivalentModifierMask & CPCommandKeyMask)
-            string = "Ctrl-" + string;
-    }
-
-    return string;
+    return string + ([CPMenuItemStringRepresentationDictionary objectForKey:key] || key);
 }
 
 // Managing Mnemonics

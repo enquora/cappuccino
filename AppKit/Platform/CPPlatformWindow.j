@@ -70,7 +70,6 @@ var PrimaryPlatformWindow   = NULL;
     Object                  _charCodes;
     unsigned                _keyCode;
     unsigned                _lastKey;
-    BOOL                    _capsLockActive;
 
     BOOL                    _DOMEventMode;
 

@@ -126,6 +126,8 @@
 @import "CPPlatformWindow.j"
 @import "CPText.j"
 @import "CPWindow_Constants.j"
+@import "_CPKeyboard.j"
+@import "_CPPlatformKeyTranslation.j"
 
 @class CPApplication
 @class CPColor
@@ -191,12 +193,7 @@ var CPDOMEventGetClickCount,
 
 var KeyCodesToPrevent = {},
     CharacterKeysToPrevent = {},
-    KeyCodesToAllow = {},
-    MozKeyCodeToKeyCodeMap = {
-        61: 187,  // =, equals
-        59: 186   // ;, semicolon
-    },
-    KeyCodesToUnicodeMap = {};
+    KeyCodesToAllow = {};
 
 KeyCodesToPrevent[CPKeyCodes.A] = YES;
 
@@ -213,86 +210,7 @@ KeyCodesToAllow[CPKeyCodes.F10] = YES;
 KeyCodesToAllow[CPKeyCodes.F11] = YES;
 KeyCodesToAllow[CPKeyCodes.F12] = YES;
 
-KeyCodesToUnicodeMap[CPKeyCodes.BACKSPACE]              = CPDeleteCharacter;
-KeyCodesToUnicodeMap[CPKeyCodes.DELETE]                 = CPDeleteFunctionKey;
-KeyCodesToUnicodeMap[CPKeyCodes.TAB]                    = CPTabCharacter;
-KeyCodesToUnicodeMap[CPKeyCodes.ENTER]                  = CPCarriageReturnCharacter;
-KeyCodesToUnicodeMap[CPKeyCodes.ESC]                    = CPEscapeFunctionKey;
-KeyCodesToUnicodeMap[CPKeyCodes.PAGE_UP]                = CPPageUpFunctionKey;
-KeyCodesToUnicodeMap[CPKeyCodes.PAGE_DOWN]              = CPPageDownFunctionKey;
-KeyCodesToUnicodeMap[CPKeyCodes.LEFT]                   = CPLeftArrowFunctionKey;
-KeyCodesToUnicodeMap[CPKeyCodes.UP]                     = CPUpArrowFunctionKey;
-KeyCodesToUnicodeMap[CPKeyCodes.RIGHT]                  = CPRightArrowFunctionKey;
-KeyCodesToUnicodeMap[CPKeyCodes.DOWN]                   = CPDownArrowFunctionKey;
-KeyCodesToUnicodeMap[CPKeyCodes.HOME]                   = CPHomeFunctionKey;
-KeyCodesToUnicodeMap[CPKeyCodes.END]                    = CPEndFunctionKey;
-KeyCodesToUnicodeMap[CPKeyCodes.SEMICOLON]              = ";";
-KeyCodesToUnicodeMap[CPKeyCodes.DASH]                   = "-";
-KeyCodesToUnicodeMap[CPKeyCodes.EQUALS]                 = "=";
-KeyCodesToUnicodeMap[CPKeyCodes.COMMA]                  = ",";
-KeyCodesToUnicodeMap[CPKeyCodes.PERIOD]                 = ".";
-KeyCodesToUnicodeMap[CPKeyCodes.SLASH]                  = "/";
-KeyCodesToUnicodeMap[CPKeyCodes.APOSTROPHE]             = "`";
-KeyCodesToUnicodeMap[CPKeyCodes.SINGLE_QUOTE]           = "'";
-KeyCodesToUnicodeMap[CPKeyCodes.OPEN_SQUARE_BRACKET]    = "[";
-KeyCodesToUnicodeMap[CPKeyCodes.BACKSLASH]              = "\\";
-KeyCodesToUnicodeMap[CPKeyCodes.CLOSE_SQUARE_BRACKET]   = "]";
-
-var KeyNameToUnicodeMap = {};
-KeyNameToUnicodeMap["Backspace"]                = CPDeleteCharacter;
-KeyNameToUnicodeMap["Delete"]                   = CPDeleteFunctionKey;
-KeyNameToUnicodeMap["Tab"]                      = CPTabCharacter;
-KeyNameToUnicodeMap["Enter"]                    = CPCarriageReturnCharacter;
-KeyNameToUnicodeMap["Escape"]                   = CPEscapeFunctionKey;
-KeyNameToUnicodeMap["PageUp"]                   = CPPageUpFunctionKey;
-KeyNameToUnicodeMap["PageDown"]                 = CPPageDownFunctionKey;
-KeyNameToUnicodeMap["ArrowLeft"]                = CPLeftArrowFunctionKey;
-KeyNameToUnicodeMap["ArrowUp"]                  = CPUpArrowFunctionKey;
-KeyNameToUnicodeMap["ArrowRight"]               = CPRightArrowFunctionKey;
-KeyNameToUnicodeMap["ArrowDown"]                = CPDownArrowFunctionKey;
-KeyNameToUnicodeMap["Home"]                     = CPHomeFunctionKey;
-KeyNameToUnicodeMap["End"]                      = CPEndFunctionKey;
-KeyNameToUnicodeMap["Insert"]                   = CPInsertFunctionKey;
-KeyNameToUnicodeMap["Help"]                     = CPHelpFunctionKey;
-KeyNameToUnicodeMap["Clear"]                    = CPClearLineFunctionKey;
-KeyNameToUnicodeMap["PrintScreen"]              = CPPrintScreenFunctionKey;
-KeyNameToUnicodeMap["ScrollLock"]               = CPScrollLockFunctionKey;
-KeyNameToUnicodeMap["Pause"]                    = CPPauseFunctionKey;
-KeyNameToUnicodeMap["ContextMenu"]              = CPMenuFunctionKey;
-
-/*
-    The characters of F1 to F35 follow one another.
-
-    2026-12-23: These keys and the seven above had no characters, so nothing told F6 from F7 or
-    from a dead key, and F5 did not send the command that the key bindings give it.
-*/
-for (var functionKeyNumber = 1; functionKeyNumber <= 35; functionKeyNumber++)
-    KeyNameToUnicodeMap["F" + functionKeyNumber] = String.fromCharCode(CPF1FunctionKey.charCodeAt(0) + functionKeyNumber - 1);
-
-// Add safeguards for punctuation
-KeyNameToUnicodeMap[";"]                        = ";";
-KeyNameToUnicodeMap["-"]                        = "-";
-KeyNameToUnicodeMap["="]                        = "=";
-KeyNameToUnicodeMap[","]                        = ",";
-KeyNameToUnicodeMap["."]                        = ".";
-KeyNameToUnicodeMap["/"]                        = "/";
-KeyNameToUnicodeMap["`"]                        = "`";
-KeyNameToUnicodeMap["'"]                        = "'";
-KeyNameToUnicodeMap["["]                        = "[";
-KeyNameToUnicodeMap["\\"]                       = "\\";
-KeyNameToUnicodeMap["]"]                        = "]";
-
-var ModifierKeyCodes = [
-        CPKeyCodes.META,
-        CPKeyCodes.WEBKIT_RIGHT_META,
-        CPKeyCodes.MAC_FF_META,
-        CPKeyCodes.CTRL,
-        CPKeyCodes.ALT,
-        CPKeyCodes.SHIFT,
-        CPKeyCodes.CAPS_LOCK
-    ],
-
-    supportsNativeDragAndDrop = [CPPlatform supportsDragAndDrop];
+var supportsNativeDragAndDrop = [CPPlatform supportsDragAndDrop];
 
 var resizeTimer = nil;
 var PreventScroll = true;
@@ -836,168 +754,37 @@ var SCROLLWHEEL_LINE_PIXELS = 6.0;
 
 - (void)keyEvent:(DOMEvent)aDOMEvent
 {
-    var event,
-        location = _lastMouseEventLocation || CGPointMakeZero(),
-        timestamp = [CPEvent currentTimestamp],
-        sourceElement = aDOMEvent.target || aDOMEvent.srcElement,
-        windowNumber = [[CPApp keyWindow] windowNumber],
-        modifierFlags = (aDOMEvent.shiftKey ? CPShiftKeyMask : 0) |
-                        (aDOMEvent.ctrlKey ? CPControlKeyMask : 0) |
-                        (aDOMEvent.altKey ? CPAlternateKeyMask : 0) |
-                        (aDOMEvent.metaKey ? CPCommandKeyMask : 0) |
-                        (_capsLockActive ? CPAlphaShiftKeyMask : 0);
+    var keyCode = aDOMEvent.keyCode,
+        isARepeat = !!aDOMEvent.repeat || _charCodes[keyCode] != nil,
+        event = [_CPPlatformKeyTranslation keyEventFromDOMEvent:aDOMEvent
+                                                       keyboard:_CPCurrentKeyboard()
+                                                       location:_lastMouseEventLocation || CGPointMakeZero()
+                                                      timestamp:[CPEvent currentTimestamp]
+                                                   windowNumber:[[CPApp keyWindow] windowNumber]
+                                                      isARepeat:isARepeat && aDOMEvent.type === "keydown"];
+
+    if ([event type] === CPKeyDown)
+        _charCodes[keyCode] = YES;
+    else if ([event type] === CPKeyUp)
+        _charCodes[keyCode] = nil;
 
     // With a few exceptions, all key events are blocked from propagating to
     // the browser. The logic here allows browser shortcuts (Cmd/Ctrl keys)
     // and function keys (F1-F12) to pass through, unless explicitly blacklisted.
 
     StopDOMEventPropagation = YES;
-    var keyCodeForPropagationCheck = aDOMEvent.keyCode || 0;
+    var keyCodeForPropagationCheck = keyCode || 0;
     var charForPropagationCheck = String.fromCharCode(keyCodeForPropagationCheck).toLowerCase();
 
     if (!(CharacterKeysToPrevent[charForPropagationCheck] || KeyCodesToPrevent[keyCodeForPropagationCheck]))
     {
-        if ((modifierFlags & (CPControlKeyMask | CPCommandKeyMask)) || KeyCodesToAllow[keyCodeForPropagationCheck])
+        if (([event modifierFlags] & (CPControlKeyMask | CPCommandKeyMask)) || KeyCodesToAllow[keyCodeForPropagationCheck])
             StopDOMEventPropagation = NO;
     }
 
-    var characters = @"",
-        charactersIgnoringModifiers = @"";
-
-    var keyCode = aDOMEvent.keyCode;
-    if (keyCode in MozKeyCodeToKeyCodeMap)
-        keyCode = MozKeyCodeToKeyCodeMap[keyCode];
-
-    var isActionKey;
-    var key = aDOMEvent.key;
-
-    if (key) {
-        isActionKey =
-            key === 'Enter'      ||
-            key === 'Backspace'  ||
-            key === 'Tab'        ||
-            key === 'Escape'     ||
-            key === 'Delete'     ||
-            key.startsWith('Arrow') ||
-            key === 'Home'       ||
-            key === 'End'        ||
-            key === 'PageUp'     ||
-            key === 'PageDown';
-    }
-    else
-    {
-        isActionKey =
-            (keyCode === 13) || (keyCode === 8) || (keyCode === 9) ||
-            (keyCode === 27) || (keyCode === 46) || (keyCode >= 37 && keyCode <= 40);
-    }
-
-    switch (aDOMEvent.type)
-    {
-        case "keydown":
-            if ([ModifierKeyCodes containsObject:keyCode])
-            {
-                event = [CPEvent keyEventWithType:CPFlagsChanged location:location modifierFlags:modifierFlags
-                            timestamp:timestamp windowNumber:windowNumber context:nil
-                            characters:nil charactersIgnoringModifiers:nil isARepeat:NO keyCode:keyCode isActionKey:YES];
-                break;
-            }
-
-            var isARepeat = !!aDOMEvent.repeat || (_charCodes[keyCode] != nil);
-            _charCodes[keyCode] = YES;
-
-            if (aDOMEvent.key)
-            {
-                if (aDOMEvent.key.length === 1)
-                {
-                    characters = aDOMEvent.key;
-                }
-                // Correctly handle dead keys to prevent inserting "Dead"
-                else if (aDOMEvent.key === "Dead" || aDOMEvent.key === "Process") {
-                    characters = @"";
-                }
-                // For other named keys, map them or fall back to an empty string.
-                else
-                {
-                    characters = KeyNameToUnicodeMap[aDOMEvent.key] || @"";
-                }
-            }
-            else
-            {
-                characters = KeyCodesToUnicodeMap[keyCode];
-
-                if (!characters)
-                {
-                    characters = String.fromCharCode(keyCode);
-                    if (modifierFlags & CPShiftKeyMask || _capsLockActive)
-                        characters = characters.toUpperCase();
-                    else
-                        characters = characters.toLowerCase();
-                }
-            }
-
-            charactersIgnoringModifiers = characters.toLowerCase();
-
-            event = [CPEvent keyEventWithType:CPKeyDown location:location modifierFlags:modifierFlags
-                        timestamp:timestamp windowNumber:windowNumber context:nil
-                        characters:characters charactersIgnoringModifiers:charactersIgnoringModifiers isARepeat:isARepeat keyCode:keyCode isActionKey:isActionKey];
-
-            break;
-
-        case "keyup":
-            _charCodes[keyCode] = nil;
-
-            if (keyCode === CPKeyCodes.CAPS_LOCK)
-            {
-                _capsLockActive = !_capsLockActive;
-                if (_capsLockActive)
-                    modifierFlags |= CPAlphaShiftKeyMask;
-                else
-                    modifierFlags &= ~CPAlphaShiftKeyMask;
-            }
-
-            if ([ModifierKeyCodes containsObject:keyCode])
-            {
-                event = [CPEvent keyEventWithType:CPFlagsChanged location:location modifierFlags:modifierFlags
-                            timestamp:timestamp windowNumber:windowNumber context:nil
-                            characters:nil charactersIgnoringModifiers:nil isARepeat:NO keyCode:keyCode isActionKey:YES];
-                break;
-            }
-
-            if (aDOMEvent.key)
-            {
-                if (aDOMEvent.key.length === 1) {
-                    characters = aDOMEvent.key;
-                }
-                // Ensure keyup events also don't produce "Dead"
-                else if (aDOMEvent.key === "Dead" || aDOMEvent.key === "Process") {
-                    characters = @"";
-                }
-                else
-                {
-                    characters = KeyNameToUnicodeMap[aDOMEvent.key] || @"";
-                }
-            }
-            else
-                characters = KeyCodesToUnicodeMap[keyCode] || String.fromCharCode(keyCode);
-
-            charactersIgnoringModifiers = characters.toLowerCase();
-
-            if (!(modifierFlags & CPShiftKeyMask) && (modifierFlags & CPCommandKeyMask) && !_capsLockActive)
-                characters = charactersIgnoringModifiers;
-
-            event = [CPEvent keyEventWithType:CPKeyUp location:location modifierFlags:modifierFlags
-                        timestamp: timestamp windowNumber:windowNumber context:nil
-                        characters:characters charactersIgnoringModifiers:charactersIgnoringModifiers isARepeat:NO keyCode:keyCode isActionKey:isActionKey];
-
-            break;
-    }
-
-    if (event)
-        event._DOMEvent = aDOMEvent;
-
     [_platformPasteboard windowMaySendKeyEvent:event];
 
-    if (event && ![_platformPasteboard windowShouldSuppressKeyEvent])
+    if (![_platformPasteboard windowShouldSuppressKeyEvent])
     {
         [CPApp sendEvent:event];
         [_platformPasteboard windowDidSendKeyEvent:event];
@@ -1063,10 +850,7 @@ var SCROLLWHEEL_LINE_PIXELS = 6.0;
         deltaY = 0.0,
         windowNumber = 0,
         timestamp = [CPEvent currentTimestamp],
-        modifierFlags = (aDOMEvent.shiftKey ? CPShiftKeyMask : 0) |
-                        (aDOMEvent.ctrlKey ? CPControlKeyMask : 0) |
-                        (aDOMEvent.altKey ? CPAlternateKeyMask : 0) |
-                        (aDOMEvent.metaKey ? CPCommandKeyMask : 0);
+        modifierFlags = [_CPPlatformKeyTranslation modifierFlagsOfDOMEvent:aDOMEvent keyboard:_CPCurrentKeyboard()];
 
     // Show the dom element
     _DOMScrollingElement.style.visibility = "visible";
@@ -1476,10 +1260,8 @@ var SCROLLWHEEL_LINE_PIXELS = 6.0;
         timestamp = [CPEvent currentTimestamp],
         sourceElement = (aDOMEvent.target || aDOMEvent.srcElement),
         windowNumber = 0,
-        modifierFlags = (aDOMEvent.shiftKey ? CPShiftKeyMask : 0) |
-                        (aDOMEvent.ctrlKey ? CPControlKeyMask : 0) |
-                        (aDOMEvent.altKey ? CPAlternateKeyMask : 0) |
-                        (aDOMEvent.metaKey ? CPCommandKeyMask : 0);
+        keyboard = _CPCurrentKeyboard(),
+        modifierFlags = [_CPPlatformKeyTranslation modifierFlagsOfDOMEvent:aDOMEvent keyboard:keyboard];
 
     StopDOMEventPropagation = YES;
 
@@ -1530,7 +1312,7 @@ var SCROLLWHEEL_LINE_PIXELS = 6.0;
 
         var button = aDOMEvent.button;
 
-        _mouseDownIsRightClick = button == 2 || (CPBrowserIsOperatingSystem(CPMacOperatingSystem) && button == 0 && modifierFlags & CPControlKeyMask);
+        _mouseDownIsRightClick = [_CPPlatformKeyTranslation isSecondaryClick:aDOMEvent keyboard:keyboard];
 
         // If mouse is already down, that means that a second mouse button is pushed. This could interfere in mouse events treatment. Just ignore it.
         // BUT we have to track which button will be first released.

@@ -1152,14 +1152,19 @@ var _CPMenuBarVisible               = NO,
                 anEvent._isKeyEquivalent = YES; // prevent the menu keystroke from beeing inserted into textview
                 [self performActionForItemAtIndex:index];
 
-                // we are done with this event in cappuccino space. do not let the browser do something weird additionally (e.g. command-o).
-                // but we must not stop copy/paste events as these can only be handled by the browser at this time even if they are in our menu
-                // (until we move to CPTextView as the fieleditor)
+                /*
+                    The menu has handled the key equivalent. Stop the browser
+                    from executing its own command (e.g., for Command-O), except
+                    for its Cut, Copy, and Paste shortcuts: only the resulting
+                    clipboard events grant access to the system clipboard. With
+                    Option or Control, these letters are application shortcuts
+                    (e.g., Option-Command-C for Copy Style).
+                */
+                var isClipboardShortcut = (characters === "c" || characters === "x" || characters === "v") &&
+                                          !(modifierFlags & (CPAlternateKeyMask | CPControlKeyMask));
 
-                if (CPDOMAvailable && characters != "c" && characters != "x" && characters != "v")
-                {
+                if (CPDOMAvailable && !isClipboardShortcut)
                     _CPDOMEventStop(anEvent._DOMEvent);
-                }
             }
             else if (CPDOMAvailable && anEvent._DOMEvent && ![self _browserHandlesKeyOfDisabledItem:item event:anEvent])
             {
@@ -1190,19 +1195,24 @@ var _CPMenuBarVisible               = NO,
 }
 
 /*
-    Returns YES if the browser is to act on the key of a disabled item.
+    Returns YES if the browser must handle the key equivalent of a disabled item.
 
-    2026-12-23: This applies only to Undo and Redo in the <input> or <textarea>
-    of a text field. The browser keeps the undo history of such an element, and
-    a page cannot read it. The window's undo manager does not know of it either,
-    so the items are disabled while there is typing to undo. This is no longer
-    needed when CPTextView is the field editor and registers the changes itself.
+    Applies to three commands, and only in the <input> or <textarea> of a text
+    field. Obsolete once CPTextView is the field editor.
+
+    2026-12-23: Undo and Redo. The browser maintains the undo history of such an
+    element, which neither the page nor the window's undo manager can access.
+    The items are therefore disabled even if the element has typing to undo.
+
+    2026-12-28: Paste and Match Style. Text fields do not implement
+    pasteAsPlainText:, so the item is disabled during editing. The browser must
+    receive the key equivalent to paste into the element.
 */
 - (BOOL)_browserHandlesKeyOfDisabledItem:(CPMenuItem)anItem event:(CPEvent)anEvent
 {
     var action = [anItem action];
 
-    if (action !== @selector(undo:) && action !== @selector(redo:))
+    if (action !== @selector(undo:) && action !== @selector(redo:) && action !== @selector(pasteAsPlainText:))
         return NO;
 
     var element = anEvent._DOMEvent.target,
