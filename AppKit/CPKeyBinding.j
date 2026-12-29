@@ -42,7 +42,8 @@ var CPKeyBindingCache = {};
 
     CPArray     _selectors;
 
-    CPString    _cacheName;
+    CPString    _cacheName;     // Normalized names of the preceding keystrokes and of the key.
+    CPString    _chordPrefix;   // Normalized names up to and including the key if keystrokes follow; otherwise nil.
 }
 
 + (void)initialize
@@ -53,11 +54,35 @@ var CPKeyBindingCache = {};
     [self createKeyBindingsFromJSObject:CPStandardKeyBindings];
 }
 
+/*!
+    Adds the key bindings defined in a plain object. Each property maps a key to a selector, to an array of
+    selectors, or, for a multi-stroke key binding, to a plain object with the key bindings of the next keystroke:
+    \c {"^x": {"^s": "save:"}}.
+    @param anObject the key bindings
+*/
 + (void)createKeyBindingsFromJSObject:(JSObject)anObject
 {
-    var binding;
-    for (binding in anObject)
-        [self cacheKeyBinding:[[CPKeyBinding alloc] initWithPhysicalKeyString:binding selectors:anObject[binding]]];
+    [self _createKeyBindingsFromJSObject:anObject chordPrefix:@""];
+}
+
++ (void)_createKeyBindingsFromJSObject:(JSObject)anObject chordPrefix:(CPString)aPrefix
+{
+    for (var key in anObject)
+    {
+        var value = anObject[key],
+            hasNextKeystroke = value && typeof value === "object" && !value.isa,
+            binding = [[CPKeyBinding alloc] initWithPhysicalKeyString:key selectors:hasNextKeystroke ? [] : value];
+
+        binding._cacheName = aPrefix + binding._cacheName;
+
+        if (hasNextKeystroke)
+        {
+            binding._chordPrefix = binding._cacheName + @" ";
+            [self _createKeyBindingsFromJSObject:value chordPrefix:binding._chordPrefix];
+        }
+
+        [self cacheKeyBinding:binding];
+    }
 }
 
 /* @ignore
@@ -80,8 +105,18 @@ var CPKeyBindingCache = {};
 
 + (CPKeyBinding)keyBindingForKey:(CPString)aKey modifierFlags:(unsigned)aFlag
 {
-    var tempBinding = [[self alloc] initWithKey:aKey modifierFlags:aFlag selectors:nil];
-    return CPKeyBindingCache[[tempBinding _cacheName]];
+    return [self _keyBindingForKey:aKey modifierFlags:aFlag chordPrefix:nil];
+}
+
+/* @ignore
+    Returns the key binding of a keystroke that continues the chord with the given prefix; otherwise, the key binding
+    of the keystroke by itself, or nil.
+*/
++ (CPKeyBinding)_keyBindingForKey:(CPString)aKey modifierFlags:(unsigned)aFlag chordPrefix:(CPString)aPrefix
+{
+    var cacheName = [[[self alloc] initWithKey:aKey modifierFlags:aFlag selectors:nil] _cacheName];
+
+    return (aPrefix && CPKeyBindingCache[aPrefix + cacheName]) || CPKeyBindingCache[cacheName] || nil;
 }
 
 + (CPArray)selectorsForKey:(CPString)aKey modifierFlags:(unsigned)aFlag
@@ -155,9 +190,14 @@ var CPKeyBindingCache = {};
     return _cacheName;
 }
 
+- (CPString)_chordPrefix
+{
+    return _chordPrefix;
+}
+
 - (BOOL)isEqual:(CPKeyBinding)rhs
 {
-    return _key === [rhs key] && _modifierFlags === [rhs modifierFlags];
+    return _key === [rhs key] && _modifierFlags === [rhs modifierFlags] && _cacheName === [rhs _cacheName];
 }
 
 - (CPString)description

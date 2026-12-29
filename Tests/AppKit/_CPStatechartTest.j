@@ -101,7 +101,7 @@
     [self assertEvent:{ name: @"Push" } causesError:@"Door, Closed, Push: " + aMessage];
 }
 
-// MARK: - Law 1: completeness
+// MARK: - Completeness
 
 - (void)testACompleteStatechartIsAccepted
 {
@@ -349,7 +349,7 @@
              causesError:@"raisedEvents is not an array"];
 }
 
-// MARK: - Law 2: single source of state
+// MARK: - Single source of state
 
 /*
     Class instances are not copied and remain mutable. They are therefore
@@ -460,7 +460,7 @@
     [self assertTrue:_CPStatechartImmutableCopy({ held: copy.held }).held === copy.held];
 }
 
-// MARK: - Law 9: termination of a step
+// MARK: - Termination of a step
 
 - (void)testATransitionRaisesOnlyLaterInternalEvents
 {

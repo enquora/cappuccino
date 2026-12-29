@@ -35,9 +35,9 @@
     Keyboard                    Window with keyboard focus.
     InputContext                Current input context; synchronizes the hidden
                                 element with the text view.
-    KeyClaim                    Whether a context has claimed the last key as
-                                text. Sends key and pointer events, text, and
-                                commands.
+    KeyClaim                    Context for which the text of the last key press
+                                is reserved. Sends key and pointer events, text,
+                                and commands.
     Composition                 Text being composed by the browser.
     KeyBinding                  Multi-stroke key binding in progress.
     Paste                       Command-V presses awaiting their paste event.
@@ -55,9 +55,6 @@
     _CPInputManagerStatechartContext.js         Preparation, Keyboard,
                                                 InputContext
     _CPInputManagerStatechartComposition.js     Composition
-
-    SPECIFICATION.md defines the rules and lists the properties of all states,
-    events, and effects.
 
     Objective-J callers must import _CPInputManagerStatechart.j, which loads
     these files in order.

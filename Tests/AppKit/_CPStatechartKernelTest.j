@@ -26,12 +26,6 @@
 
 @import "_CPStatechartFixture.j"
 
-/*
-    Tests event handling against the kernel laws in section 3 of
-    AppKit/InputManager/SPECIFICATION.md. _CPStatechartTest covers laws 1 and
-    9 and the copying rule of law 11. Law 8 (the kernel has no concept of time)
-    and the remainder of law 11 have no tests.
-*/
 @implementation _CPStatechartKernelTest : OJTestCase
 {
     JSObject    kernel;
@@ -99,7 +93,7 @@
     [self assert:aMessage equals:errors[0].message];
 }
 
-// MARK: - Law 2: single source of state
+// MARK: - Single source of state
 
 /*
     Push increments the count.
@@ -217,7 +211,7 @@
     [self assertTrue:Object.isFrozen(kernel.configuration().Door.visitors)];
 }
 
-// MARK: - Law 3: configuration before effects
+// MARK: - Configuration before effects
 
 /*
     The regions swap values. Both transitions must receive the configuration
@@ -406,7 +400,7 @@
     [self assert:[@"Ring", @"Echo", @"Shine"] equals:log];
 }
 
-// MARK: - Law 4: one message for each step
+// MARK: - One message for each step
 
 - (void)testBrowserEffectsPrecedeTheMessage
 {
@@ -449,7 +443,7 @@
     [self assert:@"Ready" equals:kernel.configuration().First.name];
 }
 
-// MARK: - Law 5: one result for each message
+// MARK: - One result for each message
 
 /*
     Push emits the browser effect Ring and the message Announce. The Door
@@ -533,7 +527,7 @@
     [self assert:@"Rejected Announce" equals:kernel.configuration().Door.result];
 }
 
-// MARK: - Law 6: synchronous completion
+// MARK: - Synchronous completion
 
 - (void)testAllStepsAreFinishedWhenTheEventReturns
 {
@@ -567,7 +561,7 @@
     [self assert:@"Done" equals:kernel.configuration().Door.name];
 }
 
-// MARK: - Law 7: failures
+// MARK: - Failures
 
 /*
     Push emits the browser effects Light, Ring, and Shine and the message
@@ -693,7 +687,7 @@
     [self assert:[] equals:reportedErrors];
 }
 
-// MARK: - Law 10: errors in a step
+// MARK: - Errors in a step
 
 /*
     Push opens the door, raises the internal event Opened, and emits the

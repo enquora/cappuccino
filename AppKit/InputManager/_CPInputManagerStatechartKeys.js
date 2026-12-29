@@ -23,9 +23,9 @@
 /*
     Regions of the input manager's statechart:
 
-    KeyClaim                    Whether a context has claimed the last key as
-                                text. Sends key and pointer events, text, and
-                                commands.
+    KeyClaim                    Context for which the text of the last key press
+                                is reserved. Sends key and pointer events, text,
+                                and commands.
     KeyBinding                  Multi-stroke key binding in progress.
 */
 

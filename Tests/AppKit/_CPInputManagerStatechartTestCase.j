@@ -27,26 +27,18 @@
 
 @import "_CPInputManagerStatechartFixture.j"
 
-/*
-    The input manager's statechart; created once, because it is immutable.
-*/
 var Statechart = nil;
 
-/*
-    Superclass of the tests of the input manager's statechart. The kernel
-    executes the statechart; effects are recorded and return the values of a
-    cooperative text view and application.
-*/
 @implementation _CPInputManagerStatechartTestCase : OJTestCase
 {
     JSObject    kernel;
     CPArray     effects;            // Performed browser effects and sent messages, in execution order.
     JSObject    handlers;           // Effect name -> function(effect) -> value; overrides the default value.
 
-    JSObject    session;            // Text view in window A.
-    JSObject    otherSession;       // Another text view in window A.
-    JSObject    sessionInB;         // Text view in window B.
-    JSObject    nativeSession;      // Native field in window A.
+    JSObject    session;            // Session of a text view in window A.
+    JSObject    otherSession;       // Session of another text view in window A.
+    JSObject    sessionInB;         // Session of a text view in window B.
+    JSObject    nativeSession;      // Session of a native context in window A.
 }
 
 - (void)setUp
@@ -62,7 +54,7 @@ var Statechart = nil;
 // MARK: - Execution
 
 /*
-    Returns the default value of anEffect. Replay delivers its event.
+    Returns the value that a cooperative text view or application would return.
 */
 - (id)defaultValueOfEffect:(JSObject)anEffect
 {

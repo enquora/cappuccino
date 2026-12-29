@@ -257,16 +257,16 @@ prevents the comparison from being sent.
 | Region | States | Meaning |
 |---|---|---|
 | **Keyboard** | `Absent` ↔ `Present(window)` | The browser window with keyboard focus. `KeyboardRegained(window)` sets `Present` with that window. `KeyboardLost(window)` sets `Absent`, unless another window has keyboard focus |
-| **InputContext** | `NoContext`, `ContextNative(session)`, `ContextSuspended(session)`, `ContextActivating(session)`, `ContextActive(session)` | Tracks the current input context: that of the key window's first responder, if it is an editable text view or a native field. The AppKit boundary creates a session for each new context, including that of a native field, because a pure function cannot create an object with an identity. A session identifies its view and window, is compared by identity, and ends only when the context changes |
+| **InputContext** | `NoContext`, `ContextNative(session)`, `ContextSuspended(session)`, `ContextActivating(session)`, `ContextActive(session)` | Tracks the current input context: that of the key window's first responder, if it is an editable text view or leaves text entry to the browser. The AppKit boundary creates a session for each new context, including a native one, because a pure function cannot create an object with an identity. A session identifies its view and window, is compared by identity, and ends only when the context changes |
 | **KeyClaim** | `Unclaimed`, `Offered(key, session)`, `Claimed(key, session)`, `Declined(key)` | `Offered`: a key press has been sent to the application, and the message is pending. `Claimed`: a context has claimed the key as text, and the browser is about to deliver that text. `Declined`: the application did not claim a key whose text the browser may still deliver, or the key is marked; text delivered for it is refused |
 | **Composition** | `None`, `Announced(range)`, `Composing(text, selection, replacementRange)` | `Composing`: the browser is composing text, including dead keys on macOS. Clauses are data, if the browser reports them. `Announced`: the browser is about to recompose the text in this range |
 | **KeyBinding** | `Direct` ↔ `ChordPending(prefix)` | `ChordPending`: a multi-stroke key binding is in progress |
 | **Paste** | `Idle` ↔ `PasteAwaited(presses)` | FIFO queue of Command-V presses whose `paste` event has not arrived, each with its key, session, and mark |
 | **PasteContents** | `Unavailable` ↔ `Available(contents)` | `Available`: the message of a paste is pending. The general pasteboard holds the clipboard contents, and a paste action sent by the application executes immediately |
 
-`ContextNative` is the context of a field that retains a visible `<input>` or `<textarea>`,
-such as a password field. The browser performs the typing, and events that the application
-does not handle are left to it.
+`ContextNative` is the context of a responder that leaves text entry to the browser, as
+secure text entry requires. Events that the application does not handle are left to the
+browser as well. This context and its session are called "native".
 
 The initial state of each region is the first listed in the table; for the first two
 regions, it is `Handling` and `Ready`.
@@ -282,7 +282,7 @@ event they decide and are independent of any window.
 |---|---|---|
 | `ContextChanged` to the same context | Any | Ignored |
 | `ContextChanged` to no context | Any | `NoContext`. `ReleaseFocus`, if the previous context was that of a text view |
-| `ContextChanged` to a native field | Any | `ContextNative` with the session of the event |
+| `ContextChanged` to a native context | Any | `ContextNative` with the session of the event |
 | `ContextChanged` to a text view | Any | Adopts the session of the event. Activates the context if its window has keyboard focus; otherwise suspends it |
 | `KeyboardRegained(window)` | `ContextSuspended` | Activates the context, if the window is that of the session |
 | `KeyboardRegained(window)` | `ContextActivating`, `ContextActive` | Suspends the context, if the window is not that of the session |
@@ -347,7 +347,7 @@ always with `PreventDefault`. The first matching row applies:
 | Condition | Result |
 |---|---|
 | The event is marked, or the state is `Declined` | Refused |
-| The state is `Claimed`, and the session of the claim has ended, is that of a native field, or belongs to another window than the event | Refused |
+| The state is `Claimed`, and the session of the claim has ended, is native, or belongs to another window than the event | Refused |
 | The state is `Claimed` | Sent with the session of the claim |
 | The context is active, and the event originates from its window | Sent with the current session |
 | Any other | Refused |
@@ -392,7 +392,7 @@ of `PasteAnswered` until its result.
 | Result of the message | For `Paste` and `PasteAnswered` | For `Copy` and `Cut` |
 |---|---|---|
 | `Completed` with `handled` `YES` | `PreventDefault` | `PreventDefault` |
-| `Completed` with `handled` `NO` | `AllowDefault` for a `Paste` that was not held, if the context is native; the browser then pastes into the field. Otherwise refused | `AllowDefault`, if the context is not that of a text view. Otherwise `PreventDefault` |
+| `Completed` with `handled` `NO` | `AllowDefault` for a `Paste` that was not held, if the context is native; the browser then pastes into the element. Otherwise refused | `AllowDefault`, if the context is not that of a text view. Otherwise `PreventDefault` |
 | `Failed`, `Rejected` | Refused | `PreventDefault` |
 
 `PasteAnswered` and `PasteRequested` have no default action and receive no decision.
@@ -447,7 +447,7 @@ activation. Marked events arise only from `Replay` and are specified in section 
 
 | Event | `NoContext` | `ContextNative` | `ContextActive` | `ContextActive`, composing | `ContextSuspended` |
 |---|---|---|---|---|---|
-| `KeyPress` | Sent to the application | Sent; if claimed by the field, left to the browser | Sent; if claimed, its text follows | Sent; the composition continues | Activation, then sent |
+| `KeyPress` | Sent to the application | Sent; if claimed, left to the browser | Sent; if claimed, its text follows | Sent; the composition continues | Activation, then sent |
 | `KeyTaken` | Sent to the application | Claimed | Claimed | Claimed | Activation, then as active; refused if the context remains suspended |
 | `PasteKey` | Recorded | Recorded | Recorded | Recorded | Activation, then recorded |
 | `KeyRelease`, `ModifierChanged`, `PointerDrag`, `PointerRelease` | Sent | Sent | Sent | Sent | Sent |
@@ -578,6 +578,11 @@ Those not listed carry none. An absent value is `null`.
 | `decision` | The arrival decision: `AllowDefault`, `PreventDefault`, or `null` if the event was not held or has no default action |
 | `isPreparation` | `YES` if the message belongs to a preparation |
 | `cause` | The `Paste`, `PasteAnswered`, `PasteRequested`, `Copy`, or `Cut` that a message executes; otherwise `null` |
+| `action` | A selector or, in a `PasteRequested` and the message that executes it, the selector, target, and sender given by the application. Opaque to the statechart |
+| `contents` | `strings`: maps `text/plain`, `text/rtf`, and `text/html` to the text that the clipboard holds in that format. `files`: the files on the clipboard |
+| `range`, `replacementRange` | A `CPRange` in the text of the hidden element, or `null` for the selection |
+| `selection` | A `CPRange` in the `text` that accompanies it. In a `CompositionSelection`, in the text of the composition |
+| `rect` | A `CGRect` in the coordinate system of the window |
 
 | State | Properties |
 |---|---|
@@ -663,17 +668,78 @@ application. `SendEvent` and `SendAction` carry a session only for a recorded pr
 
 ## 5. AppKit boundary
 
+### Objects
+
+| Object | Responsibility |
+|---|---|
+| `CPTextInputClient` | The protocol that a text view adopts; corresponds to `NSTextInputClient` |
+| `CPTextInputContext` | The input context of one text view; corresponds to `NSTextInputContext`. Reports key presses and changes of the text view to the input manager |
+| `_CPInputManager` | Owns the kernel, raises the events of the boundary, and sends the messages of the statechart |
+| Browser adapter | Performs browser effects, and creates the `CPEvent` for an event of the statechart. Returns `null` if the application receives none |
+
+The state of the boundary, apart from the configuration, consists of the messages in
+progress, the pending coalesced events, the activated context, and the change count at which
+the general pasteboard was last synchronized with the clipboard.
+
+### Contexts
+
+- **Current context:** that of the key window's first responder. It is `TextView` if the
+  first responder's `inputContext` returns a context, `Native` if the responder leaves text
+  entry to the browser, and otherwise `None`. `inputContext` returns `nil` for a view that
+  does not adopt `CPTextInputClient` and for a text view that is not editable.
+- **Session:** consists of the owner of the context, which is the `CPTextInputContext` or, for
+  a native context, the first responder, and of the platform window. While both are
+  unchanged, the current session is retained. The determination is therefore idempotent.
+- **Resignation:** the boundary raises `ContextChanged` with `None` before the view
+  relinquishes any state. It determines the next context once the first responder of the
+  window has changed.
+- **Activation:** `CPTextInputContext` is activated while the statechart is in
+  `ContextActive` with its session. `currentInputContext` returns the activated context.
+  Each change sends `deactivate` to the previous context, then `activate` to the new one.
+
 ### Events
 
 | Event | Raised when |
 |---|---|
-| `ContextChanged(context, session)` | The key window, its first responder, or the editability of the text view has changed. Identifies the kind of the context and its window. Carries a new session, unless the context is unchanged |
+| `ContextChanged(context, session)` | The key window, its first responder, or the editability of the text view has changed. Carries a new session, unless the context is unchanged |
 | `TextViewChanged` | The text, selection, or layout of the text view has changed. Coalesced: raised once, at the end of the run loop pass, and never during a message |
 | `CompositionDiscarded` | The text view has called `discardMarkedText`, after relinquishing its marked text |
-| `Claim(event, context)` | `interpretKeyEvents:` finds no command for a text-producing key press, or a native field leaves a key press to the browser |
-| `ChordBegan(prefix)` | `interpretKeyEvents:` determines that a key press begins or continues a multi-stroke key binding |
+| `Claim(browserEvent, characters, session)` | `handleEvent:` finds no command for a text-producing key press, or a key press in a native context is left to the browser |
+| `ChordBegan(prefix)` | `handleEvent:` determines that a key press begins or continues a multi-stroke key binding |
 | `PasteRequested(action, session)` | The application is about to send `paste:`, `pasteAsPlainText:`, or `pasteAsRichText:`, and the action has a target |
 | `PasteboardChanged` | The application has changed the general pasteboard. Coalesced: raised once, at the end of the run loop pass. Not raised for contents that originate from the browser's clipboard |
+
+- **Coalescing:** the end of the run loop pass follows layout and display. An event pending
+  during a message remains pending until the end of the next pass. The comparison and the
+  query withdraw a pending `TextViewChanged`, because they have read the changed values. A
+  typed character therefore causes one comparison.
+- **Changes of the text view:** reported by `invalidateCharacterCoordinates`. `handleEvent:`,
+  except for a text-producing key press, and `doCommandBySelector:` imply it, because
+  either can change the text view.
+- **Changes of the general pasteboard:** detected by its change count.
+- **Paste requests:** the sending of an action by the statechart raises no `PasteRequested`.
+  A paste that the application requests during that action does.
+
+### Key presses
+
+`interpretKeyEvents:` passes each key press to `handleEvent:` of the input context. The first
+matching row applies:
+
+| Condition | Result | Value of `handleEvent:` |
+|---|---|---|
+| The key begins or continues a multi-stroke key binding | `ChordBegan` | `YES` |
+| The key has a key binding | `doCommandBySelector:` for each of its selectors | `YES` |
+| The key produces text | `Claim` | `YES` |
+| Any other | None | `NO` |
+
+- **Chord:** the prefix of the message that delivers the key press precedes the key. A key
+  that does not continue the chord is looked up independently.
+- **Claim:** carries the browser event of the message that delivers the key press, or `null`
+  if the application created the `CPEvent`, for example to remap a key. The session is
+  that of the input context, or `null` if it is not the current one.
+- **Native context:** a key press that the view leaves to the browser is claimed after the
+  application has processed it, because the view can revoke its decision until then. The
+  claim carries the session in which the key press was sent.
 
 ### Messages
 
@@ -691,23 +757,41 @@ application. `SendEvent` and `SendAction` carry a session only for a recorded pr
 - **To the text view:** each message requires a session and cannot be constructed without
   one.
 - **To the application:** the session is optional. An action is sent with
-  `sendAction:to:from:` and no target, and is never converted into a message to the text
-  view.
+  `sendAction:to:from:` and is never converted into a message to the text view. The action
+  of a `PasteRequested` retains its target and sender; every other action has neither.
 - **Validity:** a message with a session is valid until that session ends. A message without
   a session is always valid.
-- **`handled`:** for an action, `Completed` carries the result of `sendAction:to:from:`. For
-  a key press, it carries `NO` if no key equivalent matches and the event reaches
-  `noResponderFor:`, and otherwise `YES`. For a pointer event, it carries `NO` if the view
-  leaves the event to the browser, as a native field does, and otherwise `YES`. The return
-  values of `performSelector:` and `doCommandBySelector:` are never used.
+- **`handled`:** `NO` in the following cases, and otherwise `YES`. The return values of
+  `performSelector:` and `doCommandBySelector:` are never used.
+  - `sendAction:to:from:` returns `NO`.
+  - No key equivalent matches a key press, and the event reaches `noResponderFor:`.
+  - The view leaves the event or the action to the browser. This applies to every message in
+    progress: if a key equivalent sends an action that the view leaves to the browser, the
+    key press is left to the browser as well.
+  - The browser adapter returns no `CPEvent`.
+- **Ranges:** the hidden element holds the text from the beginning of the paragraph to the
+  end of the selection. The boundary converts ranges between this text and that of the text
+  view by the location of the paragraph. By invariant 11, the element and the text view
+  agree when the browser raises an event.
+- **The comparison and the query:** `text` and `selection` are those of the hidden element.
+  `rect` is that of the selection, from `firstRectForCharacterRange:actualRange:`. A text
+  view without a selection is treated as if the insertion point were at the beginning of its
+  text.
+- **Reading text:** from `attributedString` if the text view implements it, and otherwise
+  from `attributedSubstringForProposedRange:actualRange:`.
 - **Paste contents:** the clipboard contents are written to the general pasteboard before
-  the paste message is sent.
+  the paste message is sent. The first matching row applies:
+
+  | Contents | General pasteboard |
+  |---|---|
+  | No text and no files | Unchanged. The application may hold types that the clipboard cannot |
+  | No files, the plain text of the general pasteboard, disregarding the kind of line ending, and either no RTF or the same RTF | Unchanged. It retains the types that the clipboard cannot hold |
+  | Any other | Replaced by the text in each format and by item providers for the files |
 - **Undo:** each insertion is one edit. Changes to marked text register no undo; a completed
   composition is one undo step.
 - **Veto:** an edit vetoed by the text view is `Completed`, because the message was
   delivered; the comparison exposes the outcome. `Rejected` denotes only an unsent message.
 - **Queries:** the comparison and the query modify neither the text view nor the context.
-- **Resignation:** the context change is reported before the view relinquishes any state.
 - **Character boundaries:** no layer splits a surrogate pair. Grapheme clusters are the
   responsibility of the text view's commands.
 
@@ -727,6 +811,10 @@ application. `SendEvent` and `SendAction` carry a session only for a recorded pr
 - Each event identifies its originating window.
 - An event that the browser dispatches solely to execute an effect is part of that effect
   (e.g., the `copy` event of `document.execCommand("copy")`).
+- After each browser event, the adapter performs one pass of the run loop before it returns
+  from the browser's event handler. Events coalesced by the AppKit boundary are therefore
+  raised before the next browser event, and `WriteClipboard` can still write into the event
+  during `copy` or `cut`.
 
 | Browser event | Event of the statechart |
 |---|---|
@@ -757,7 +845,7 @@ application. `SendEvent` and `SendAction` carry a session only for a recorded pr
 | Other pointer events, and scrolling | None; outside the scope of the input manager |
 | The answer to `ReadClipboard` | `ClipboardRead(contents)`, `ClipboardRefused` |
 
-For the element of a native field, only keys, `copy`, `cut`, `paste`, and pointer events are
+For the element of a native context, only keys, `copy`, `cut`, `paste`, and pointer events are
 reported. All other events belong to the browser.
 
 | `inputType` | Selector |
@@ -785,7 +873,9 @@ reported. All other events belong to the browser.
 | `WriteClipboard` | Writes the contents of the general pasteboard to the browser's clipboard: into the event during `copy` or `cut`, and otherwise through `document.execCommand("copy")` | `PasteboardChanged` |
 | `ReportRefusal` | Reports the type of a refused event or message, never its text | Each refusal |
 
-`AllowDefault`, `PreventDefault`, and `ReportRefusal` cannot fail.
+`AllowDefault`, `PreventDefault`, and `ReportRefusal` cannot fail. The AppKit boundary passes
+the effects to the adapter unchanged, except that it adds the `contents` of the general
+pasteboard to `WriteClipboard`.
 
 The hidden element is where the browser delivers text and anchors its candidate window. It
 follows `firstRectForCharacterRange:actualRange:` after each layout change. Text found in it
@@ -824,8 +914,8 @@ browser.
 2. **Statechart:** its invariants under bounded reachability exploration, including browser
    effect failures during cleanup, and the variant in section 4.7 for every step without an
    intervening event. Every cell of the trace in section 4.4 is a test.
-3. **AppKit boundary and browser adapter:** their conversions, using plain values and a mock
-   text view.
+3. **AppKit boundary and browser adapter:** their conversions, using plain values and a
+   minimal text view that adopts `CPTextInputClient`.
 4. **Integration:** whether each browser dispatches the events that the statechart assumes,
    and whether the input manager works with `CPTextView`. These tests are decisive: if one
    contradicts this specification, the specification is wrong and is corrected first.
