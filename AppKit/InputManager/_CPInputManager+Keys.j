@@ -32,7 +32,7 @@
 
 /*
     A command takes effect immediately: the Delete key sends deleteBackward: to
-    the text view. The text view need not report the resulting change; this
+    the CPTextInputClient, which need not report the resulting change; this
     method does, even if the command throws.
 
     Text takes effect later: the browser delivers the letter "a" after the key

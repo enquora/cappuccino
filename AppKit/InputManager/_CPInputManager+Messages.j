@@ -48,7 +48,7 @@ var MessageSelectors = {
     copies all text up to the insertion point.
 
     Either method can return text that begins before aRange. The result therefore
-    includes the location of its string in the text view.
+    includes the location of its string in the text of aTextView.
 */
 var TextContainingRange = function(aTextView, aRange)
 {
@@ -66,13 +66,13 @@ var TextContainingRange = function(aTextView, aRange)
 
 /*
     The hidden element holds the current paragraph up to the end of the selection,
-    because input can revise text that precedes the insertion point. A text view
-    that lacks a selection is treated as if the insertion point were at the
+    because input can revise text that precedes the insertion point. If aTextView
+    lacks a selection, it is treated as if the insertion point were at the
     beginning of its text.
 
-    location                    Location of the paragraph in the text view.
+    location                    Location of the paragraph in the text of aTextView.
     selection                   Selected range, relative to the paragraph.
-    selectedRange               Selected range in the text view.
+    selectedRange               Selected range in the text of aTextView.
 */
 var ElementContents = function(aTextView)
 {
@@ -153,7 +153,7 @@ var RangeInTextView = function(aTextView, aRange)
     }];
 }
 
-// MARK: - Text view
+// MARK: - CPTextInputClient
 
 - (id <CPTextInputClient>)_textViewOfMessage:(JSObject)aMessage
 {

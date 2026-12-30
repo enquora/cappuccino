@@ -35,9 +35,9 @@ var Statechart = nil;
     CPArray     effects;            // Performed browser effects and sent messages, in execution order.
     JSObject    handlers;           // Effect name -> function(effect) -> value; overrides the default value.
 
-    JSObject    session;            // Session of a text view in window A.
-    JSObject    otherSession;       // Session of another text view in window A.
-    JSObject    sessionInB;         // Session of a text view in window B.
+    JSObject    session;            // Session of a CPTextInputClient in window A.
+    JSObject    otherSession;       // Session of another CPTextInputClient in window A.
+    JSObject    sessionInB;         // Session of a CPTextInputClient in window B.
     JSObject    nativeSession;      // Session of a native context in window A.
 }
 
@@ -54,7 +54,8 @@ var Statechart = nil;
 // MARK: - Execution
 
 /*
-    Returns the value that a cooperative text view or application would return.
+    Returns the value that a cooperative CPTextInputClient or application would
+    return.
 */
 - (id)defaultValueOfEffect:(JSObject)anEffect
 {

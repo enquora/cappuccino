@@ -27,7 +27,7 @@
                                 the composition is ended.
     Keyboard                    Window with keyboard focus.
     InputContext                Current input context; synchronizes the hidden
-                                element with the text view.
+                                element with the CPTextInputClient.
 */
 
 var {

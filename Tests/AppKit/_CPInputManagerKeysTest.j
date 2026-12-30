@@ -127,9 +127,9 @@
 }
 
 /*
-    The text view can change its text or selection in response to an interpreted
-    event, and the hidden element must then match it. A key that produces text
-    leaves both unchanged until the browser delivers the text.
+    The CPTextInputClient can change its text or selection in response to an
+    interpreted event, and the hidden element must then match it. A key that
+    produces text leaves both unchanged until the browser delivers the text.
 */
 - (void)testEachInterpretedEventExceptTextCountsAsAChange
 {

@@ -29,17 +29,17 @@
 @import "_CPStatechartReachableConfigurations.j"
 
 /*
-    Model of the browser, the text views, and the application, recorded as the
-    history of an exploration:
+    Model of the browser, each CPTextInputClient, and the application, recorded as
+    the history of an exploration:
 
         disturbances        Number of failures, vetoes, and events during an
                             effect still permitted in the current call.
         lastSession         Number of the last session created.
         context             Session number of the last ContextChanged, or 0.
-        marked              Session number -> non-empty marked text of its text
-                            view.
+        marked              Session number -> non-empty marked text of its
+                            CPTextInputClient.
         isElementCurrent    YES if the element holds the text and selection of
-                            the text view.
+                            the CPTextInputClient.
         undecided           Cancelable events awaiting their decision.
         outstanding         Accounted events still to be sent or refused.
         unhandled           Sent event whose message failed or was left
@@ -132,8 +132,8 @@ var contextChanges = function(aHistory, contexts)
 };
 
 /*
-    Returns the events that the browser, the text view, or the application can
-    raise during anEffect.
+    Returns the events that the browser, the CPTextInputClient, or the application
+    can raise during anEffect.
 */
 var eventsDuringEffect = function(aHistory, aConfiguration, anEffect, contexts)
 {
@@ -268,8 +268,8 @@ var historyAfterEvent = function(aHistory, anEvent)
 };
 
 /*
-    Returns the history after the beginning of anEffect. Effects on a text view
-    or the element precede the events that arise during them.
+    Returns the history after the beginning of anEffect. Effects on a
+    CPTextInputClient or the element precede the events that arise during them.
 */
 var historyAfterStart = function(aHistory, aConfiguration, anEffect)
 {
@@ -398,8 +398,8 @@ var disturbancesOfEffect = function(aHistory, aConfiguration, anEffect, anExplor
             return;
 
         /*
-            A context change during a query ends the cleanup. The previous text
-            view can then retain marked text.
+            A context change during a query ends the cleanup. The previous
+            CPTextInputClient can then retain marked text.
         */
         var isExempt = anEvent.name === @"ContextChanged" &&
                        (anEffect.name === @"Comparison" || anEffect.name === @"Query");
@@ -540,7 +540,7 @@ var invariantsAtRest = function()
             return names.sort().join() === aHistory.outstanding.join();
         },
 
-        "only the composing text view has marked text": function(aConfiguration, aHistory)
+        "only the composing CPTextInputClient has marked text": function(aConfiguration, aHistory)
         {
             return Object.keys(aHistory.marked).every(function(aNumber)
             {

@@ -484,7 +484,7 @@ var Nothing = [],
 // MARK: - Cleanup
 
 /*
-    The text view vetoes the marked text.
+    The CPTextInputClient vetoes the marked text.
 */
 - (void)testAVetoedCompositionIsEnded
 {

@@ -22,9 +22,9 @@
 
 /*
     Statechart of the input manager. Converts keyboard, text, composition,
-    clipboard, pointer, and focus events into messages to the text view and the
-    application, and decides whether the browser performs their default actions.
-    All transitions are pure.
+    clipboard, pointer, and focus events into messages to the CPTextInputClient
+    and the application, and decides whether the browser performs their default
+    actions. All transitions are pure.
 
     Regions, in order:
 
@@ -34,7 +34,7 @@
                                 the composition is ended.
     Keyboard                    Window with keyboard focus.
     InputContext                Current input context; synchronizes the hidden
-                                element with the text view.
+                                element with the CPTextInputClient.
     KeyClaim                    Context for which the text of the last key press
                                 is reserved. Sends key and pointer events, text,
                                 and commands.

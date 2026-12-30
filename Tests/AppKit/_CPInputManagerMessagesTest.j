@@ -80,8 +80,8 @@
 
 /*
     The kernel freezes each event, including its ranges. The input manager passes
-    copies to the text view; otherwise, changes that the text view makes to a
-    range in place would be silently ignored.
+    copies to the CPTextInputClient; otherwise, changes that the CPTextInputClient
+    makes to a range in place would be silently ignored.
 */
 - (void)testTheTextViewReceivesMutableRanges
 {
