@@ -850,7 +850,7 @@ var SCROLLWHEEL_LINE_PIXELS = 6.0;
         deltaY = 0.0,
         windowNumber = 0,
         timestamp = [CPEvent currentTimestamp],
-        modifierFlags = [_CPPlatformKeyTranslation modifierFlagsOfDOMEvent:aDOMEvent keyboard:_CPCurrentKeyboard()];
+        modifierFlags = [_CPPlatformKeyTranslation modifierFlagsFromDOMEvent:aDOMEvent keyboard:_CPCurrentKeyboard()];
 
     // Show the dom element
     _DOMScrollingElement.style.visibility = "visible";
@@ -1261,7 +1261,7 @@ var SCROLLWHEEL_LINE_PIXELS = 6.0;
         sourceElement = (aDOMEvent.target || aDOMEvent.srcElement),
         windowNumber = 0,
         keyboard = _CPCurrentKeyboard(),
-        modifierFlags = [_CPPlatformKeyTranslation modifierFlagsOfDOMEvent:aDOMEvent keyboard:keyboard];
+        modifierFlags = [_CPPlatformKeyTranslation modifierFlagsFromDOMEvent:aDOMEvent keyboard:keyboard];
 
     StopDOMEventPropagation = YES;
 

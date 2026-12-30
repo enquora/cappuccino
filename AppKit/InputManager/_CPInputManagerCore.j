@@ -60,18 +60,25 @@ var InputSession = function(aKind, anOwner, aWindow)
     this.window = aWindow;
 };
 
+var logError = function(anError)
+{
+    CPLog.error("_CPInputManager: " + anError);
+};
+
 /*
-    Object-oriented facade for the input manager's statechart, which is
-    implemented as functions and immutable data. The facade raises the events of
-    the statechart, and sends its messages to the text view and the application.
+    The input manager converts input events into messages to the application and
+    to the first responder, if it adopts the CPTextInputClient protocol.
+
+    A statechart, implemented as functions and immutable data, determines these
+    messages. This class is its object-oriented facade.
 
     Files:
 
     _CPInputManagerCore.j           Kernel, current input context, and changes
-                                    of the text view and the general pasteboard.
+                                    of the text and the general pasteboard.
     _CPInputManager+Keys.j          Interpretation of key presses.
-    _CPInputManager+Messages.j      Messages to the text view, and events sent
-                                    to the application.
+    _CPInputManager+Messages.j      Messages to the CPTextInputClient, and events
+                                    sent to the application.
     _CPInputManager+Clipboard.j     Actions sent to the application, and
                                     contents of the clipboard.
 */
@@ -155,7 +162,7 @@ var InputSession = function(aKind, anOwner, aWindow)
         _kernel = _CPStatechartKernelMake(Statechart, Statechart.initialConfiguration, {
             performBrowserEffect: function(anEffect) { [self _performBrowserEffect:anEffect]; },
             sendMessage: function(aMessage) { return [self _sendMessage:aMessage]; },
-            reportError: function(anError) { CPLog.error("_CPInputManager: " + anError); }
+            reportError: logError
         });
     }
 
@@ -180,6 +187,33 @@ var InputSession = function(aKind, anOwner, aWindow)
     }
 }
 
+- (void)handleEvents:(CPArray)events
+{
+    var errors = [];
+
+    /*
+        The browser reports each event only once. An error must therefore not
+        prevent the remaining events: if CompositionStart were skipped, for
+        example, the input manager would refuse the text composed afterwards.
+    */
+    events.forEach(function(anEvent)
+    {
+        try
+        {
+            [self handleEvent:anEvent];
+        }
+        catch (anError)
+        {
+            errors.push(anError);
+        }
+    });
+
+    errors.slice(1).forEach(logError);
+
+    if (errors.length > 0)
+        throw errors[0];
+}
+
 - (JSObject)configuration
 {
     return _kernel.configuration();
@@ -197,9 +231,9 @@ var InputSession = function(aKind, anOwner, aWindow)
 
 /*
     To be sent whenever the key window, its first responder, or the editability of
-    a text view may have changed. The sender need not establish whether it has,
-    because the message is idempotent: if nothing has changed, the input context
-    is retained, and a composition in progress continues.
+    the first responder may have changed. The sender need not establish whether it
+    has, because the message is idempotent: if nothing has changed, the input
+    context is retained, and a composition in progress continues.
 */
 - (void)updateContext
 {
@@ -287,7 +321,7 @@ var InputSession = function(aKind, anOwner, aWindow)
     }
 }
 
-// MARK: - Changes of the text view
+// MARK: - Changes of the text
 
 /*
     Postpones TextViewChanged until the end of the run loop pass, so that any
@@ -327,7 +361,7 @@ var InputSession = function(aKind, anOwner, aWindow)
         _textViewChanged = NO;
         [self handleEvent:{ name: "TextViewChanged" }];
 
-        // Displays the text view if the event has changed its marked text.
+        // Another pass is required to display marked text changed by the event.
         [[CPRunLoop mainRunLoop] _scheduleNextPass];
     }
 }

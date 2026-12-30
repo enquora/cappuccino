@@ -7,9 +7,9 @@ Copyright David Richardson 2026.
 
 The input manager is a **Harel statechart** executed with **run-to-completion** semantics
 by a **kernel** that is agnostic of text, responders, and browsers. The statechart is data
-supplied to the kernel. The **browser adapter** translates browser events and performs
-effects on the browser. The **AppKit boundary** exchanges events and messages with the text
-view and the application.
+supplied to the kernel. The **browser adapter** translates browser events into events of the
+statechart, and browser effects into calls to the browser's API. The **AppKit boundary**
+exchanges events and messages with the text view and the application.
 
 The application has a single statechart. Its concerns are orthogonal regions of one
 configuration, not separate machines. Every region receives every event, and the
@@ -569,7 +569,7 @@ Those not listed carry none. An absent value is `null`.
 
 | Property | Value |
 |---|---|
-| `browserEvent` | The browser event; opaque and compared by identity. Only an event with a cancelable default action, a `Claim`, and a decision carry it |
+| `browserEvent` | The browser event; opaque and compared by identity. Only an event with a cancelable default action, a `Claim`, and a decision carry it. `null` in a `Recompose` raised for `compositionstart`; its decision has no effect |
 | `window` | The window from which an event originates, or whose element an effect targets |
 | `session` | The session of a context. Carries its own `window` |
 | `code` | The physical key. Associates a `KeyRelease` with its key press |
@@ -675,7 +675,8 @@ application. `SendEvent` and `SendAction` carry a session only for a recorded pr
 | `CPTextInputClient` | The protocol that a text view adopts; corresponds to `NSTextInputClient` |
 | `CPTextInputContext` | The input context of one text view; corresponds to `NSTextInputContext`. Reports key presses and changes of the text view to the input manager |
 | `_CPInputManager` | Owns the kernel, raises the events of the boundary, and sends the messages of the statechart |
-| Browser adapter | Performs browser effects, and creates the `CPEvent` for an event of the statechart. Returns `null` if the application receives none |
+| `CPPlatformWindow` | Passes the events of the browser adapter to `_CPInputManager`, performs the run loop pass that follows them, and creates the `CPEvent` for an event of the statechart |
+| Browser adapter | Translates browser events into events of the statechart, and browser effects into calls to the browser's API. Obtains the `CPEvent` for an event of the statechart from the platform window. Returns `null` if the application receives none |
 
 The state of the boundary, apart from the configuration, consists of the messages in
 progress, the pending coalesced events, the activated context, and the change count at which
@@ -709,6 +710,16 @@ the general pasteboard was last synchronized with the clipboard.
 | `PasteRequested(action, session)` | The application is about to send `paste:`, `pasteAsPlainText:`, or `pasteAsRichText:`, and the action has a target |
 | `PasteboardChanged` | The application has changed the general pasteboard. Coalesced: raised once, at the end of the run loop pass. Not raised for contents that originate from the browser's clipboard |
 
+- **Events of the browser adapter:** processed in order. After the last event, the first error
+  is thrown, and all others are passed to `CPLog.error`. An error does not prevent the
+  remaining events, because the browser reports each of them only once. If `CompositionStart`
+  were skipped, for example, the text composed afterwards would be refused.
+- **Run loop:** the platform window performs one pass after the events of each browser event
+  and before the browser's event handler returns. Coalesced events are therefore raised
+  before the next browser event, and `WriteClipboard` can still write into the event during
+  `copy` or `cut`. Events that arise during another browser event, during an effect, or while
+  a window is attached or detached cause no pass of their own, because that operation is not
+  yet complete.
 - **Coalescing:** the end of the run loop pass follows layout and display. An event pending
   during a message remains pending until the end of the next pass. The comparison and the
   query withdraw a pending `TextViewChanged`, because they have read the changed values. A
@@ -799,8 +810,8 @@ matching row applies:
 
 ### Events
 
-- The adapter classifies each event solely by its own values. All decisions that depend on
-  earlier events belong to the statechart.
+- The adapter classifies each event by its own values and by the contents of the hidden
+  element. All decisions that depend on earlier events belong to the statechart.
 - Composed text and other text are distinct kinds of event, distinguished by event type and
   `inputType`.
 - The adapter encapsulates all browser differences, including `isComposing`, `keyCode` 229,
@@ -810,39 +821,42 @@ matching row applies:
 - Automatic key repeat is passed as a value.
 - Each event identifies its originating window.
 - An event that the browser dispatches solely to execute an effect is part of that effect
-  (e.g., the `copy` event of `document.execCommand("copy")`).
-- After each browser event, the adapter performs one pass of the run loop before it returns
-  from the browser's event handler. Events coalesced by the AppKit boundary are therefore
-  raised before the next browser event, and `WriteClipboard` can still write into the event
-  during `copy` or `cut`.
+  (e.g., the `copy` event of `document.execCommand("copy")`, or the `blur` event of the
+  hidden element during `EndComposition`).
+- All events of the statechart that result from one browser event are passed to the platform
+  window in a single call, before the browser's event handler returns. A browser event without
+  meaning for the statechart causes no call.
 
 | Browser event | Event of the statechart |
 |---|---|
 | `keydown` | The first match: `ModifierChanged` for a modifier key; `KeyTaken` for a key consumed by an input method, identified by `keyCode` 229, the key name `Process`, or the key name `Dead` without Command or Control; `PasteKey` for Command-V or its equivalent; otherwise `KeyPress` |
 | `keyup` | `ModifierChanged` for a modifier key; otherwise `KeyRelease` |
 | `keypress` | None; duplicates `keydown` |
-| `beforeinput`: `insertText`, `insertReplacementText` | `Text(text, range)`. The range is the target range of the event, if it differs from the selection set by `RestoreElement` (e.g., an accent chosen from a popup replaces the letter before the insertion point) |
+| `beforeinput`: `insertText`, `insertReplacementText` | `Text(text, range)`, or `Unknown(type)` if the event carries no text. The range is the target range of the event, if it differs from the selection set by `RestoreElement` (e.g., an accent chosen from a popup replaces the letter before the insertion point) |
 | `beforeinput`: a type in the command table | `Command(selector)` |
 | `beforeinput`: `deleteByComposition` | `Recompose(range)` |
 | `beforeinput`: `insertCompositionText`, `insertFromComposition`, `deleteCompositionText` | None; `input` and `compositionend` report the change |
 | `beforeinput`: any other type, such as formatting, lists, links, dropped text, or `insertFromPaste` | `Unknown(type)` |
-| `compositionstart` | `CompositionStart` |
+| `compositionstart` | `CompositionStart`. If the selection of the element differs from that set by `RestoreElement`, the composition replaces the text selected by the browser, and `Recompose(range)` precedes it with that selection and without a browser event (e.g., Firefox composes an accent chosen from a popup) |
 | `compositionupdate` | None; `input` follows it |
 | `input`: `insertCompositionText` | `CompositionText(text, selection)` |
 | `input`: `insertFromComposition`, `deleteCompositionText`, `deleteByComposition` | None; `compositionend` or the next `input` reports the change |
 | `input`: any other type | `ElementChanged`; the browser modified the element although its default action was prevented |
 | `compositionend` | `CompositionEnd(text)` |
-| `selectionchange` | `CompositionSelection(selection)` |
+| `selectionchange` | `CompositionSelection(selection)`, if the selection of the element differs from the last one set or reported. A typed character therefore raises none. Outside a composition, the selection refers to the text of the element |
 | `select` | None |
 | `copy`, `cut`, `paste` | `Copy`, `Cut`, `Paste(contents)` |
 | `beforecopy`, `beforecut`, `beforepaste` | None. The adapter prevents their default action, so that the browser enables its commands without a selection or an editable element |
 | `clipboardchange` | None; the clipboard is read only for a paste |
-| `blur`, `focusout` of the hidden element | `ElementLostFocus`, if no other element receives focus and the document retains it. Otherwise none, because the application follows the focus with a change of its first responder |
+| `blur` of the hidden element | `ElementLostFocus`, if no other element, such as an `<iframe>`, receives focus and the document retains it. Otherwise none, because the application follows the focus with a change of its first responder |
+| `focusout` of the hidden element | None; duplicates `blur` |
 | `focus`, `focusin` of the hidden element | None |
-| `focus`, `blur` of a window | `KeyboardRegained(window)`, `KeyboardLost(window)`. The adapter also raises `KeyboardRegained` on startup, if the document of a window has focus |
+| `focus`, `blur` of a window | `KeyboardRegained(window)`, `KeyboardLost(window)`. The adapter also raises `KeyboardRegained` when a window is attached whose document has focus, and `KeyboardLost` when a window is detached |
 | `visibilitychange`, `pagehide` | `KeyboardLost(window)`, if the page becomes hidden |
-| `pointerdown`; `pointermove` with a pressed button; `pointerup`, `pointercancel` | `PointerPress`; `PointerDrag`; `PointerRelease` |
-| Other pointer events, and scrolling | None; outside the scope of the input manager |
+| `mousedown`; `mousemove` with a pressed button; `mouseup` | `PointerPress`; `PointerDrag`; `PointerRelease` |
+| `touchstart`, `touchmove` with one finger; `touchend` of the last finger, `touchcancel` | `PointerPress`, `PointerDrag`; `PointerRelease` |
+| `pointerdown`, `pointermove`, `pointerup`, `pointercancel` | None; the default action of `mousedown`, not that of `pointerdown`, moves the focus and the selection |
+| Other movements of the mouse, gestures with several fingers, and scrolling | None; outside the scope of the input manager |
 | The answer to `ReadClipboard` | `ClipboardRead(contents)`, `ClipboardRefused` |
 
 For the element of a native context, only keys, `copy`, `cut`, `paste`, and pointer events are
@@ -877,10 +891,41 @@ reported. All other events belong to the browser.
 the effects to the adapter unchanged, except that it adds the `contents` of the general
 pasteboard to `WriteClipboard`.
 
-The hidden element is where the browser delivers text and anchors its candidate window. It
-follows `firstRectForCharacterRange:actualRange:` after each layout change. Text found in it
-is never interpreted as typing. Its text and selection are not modified during a
-composition.
+- **`EndComposition`:** removes the focus from the element and returns it, because no browser
+  offers a method that ends a composition. Has no effect on an element without focus.
+- **`TakeFocus`, `EndComposition`:** fail if the element does not have the focus afterwards.
+- **`WriteClipboard`:** fails if the browser refuses access, for example because the
+  application copied without a key press or a click. If the general pasteboard holds no
+  text, empty text is written. Otherwise, the clipboard would retain earlier text, and the
+  next paste would insert it.
+- **`ReadClipboard`:** calls `navigator.clipboard.read()` in the window with keyboard focus.
+  Fails if the page has no access to the clipboard, as on an insecure connection. Images are
+  returned as files.
+- An effect on a window that is not attached fails.
+
+### Hidden element
+
+The hidden element receives the browser's text input events on behalf of the text view. The
+browser opens its popup for composed characters (e.g., accented letters) at the insertion
+point of this element. Typed text is inserted by the text view; its insertion into the
+element is prevented. The browser changes the element only during a composition, and no
+browser effect modifies its text or selection meanwhile. Text found in the element is never
+interpreted as typing.
+
+- **Type:** a `contenteditable` element, because `getTargetRanges()` returns no range for an
+  `<input>` or a `<textarea>`.
+- **Text:** a single text node that preserves white space. The browser can divide, replace,
+  or remove it during a composition; `RestoreElement` then creates it anew.
+- **Position:** the lower right corner of the element coincides with that of the `rect` of
+  `PositionElement`, because the text of the element ends where the selection of the text
+  view ends. The position therefore requires no measurement of the text, which is laid out
+  from left to right in every script. It follows
+  `firstRectForCharacterRange:actualRange:` after each layout change.
+- **Appearance:** invisible, and not a target of pointer events. The browser's automatic
+  correction, capitalization, spelling, and suggestions are disabled.
+- **Assistive technologies:** outside the scope of this specification, which must not impede
+  their later support. The element therefore remains in the accessibility tree, and changes
+  of its selection are reported outside a composition as well.
 
 ### Browser assumptions
 

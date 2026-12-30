@@ -24,8 +24,8 @@
 
 /*
     Names of the browser effects performed if the comparison finds the expected
-    marked text in the text view. They synchronize the text, selection, and
-    position of the hidden element with the text view.
+    marked text in textView. They synchronize the text, selection, and position
+    of the hidden element with those of textView.
 */
 var Match = [@"RestoreElement", @"PositionElement"];
 
@@ -193,7 +193,7 @@ var Match = [@"RestoreElement", @"PositionElement"];
     [self assertValue:[] equals:log];
 }
 
-// MARK: - Changes of the text view
+// MARK: - Changes of the text
 
 - (void)testChangesAreReportedOnceAtTheEndOfThePass
 {
@@ -224,7 +224,7 @@ var Match = [@"RestoreElement", @"PositionElement"];
 }
 
 /*
-    The text view reports the insertion as a change. The comparison sent after the
+    textView reports the insertion as a change. The comparison sent after the
     insertion already reads that change, so the end of the pass adds no second
     comparison.
 */
@@ -301,6 +301,58 @@ var Match = [@"RestoreElement", @"PositionElement"];
 
     [self assert:@"ContextActive" equals:[self stateOf:@"InputContext"].name];
     [self assert:[@"PreventDefault"].concat(Match) equals:[self effectNames]];
+}
+
+- (void)testAnErrorDoesNotPreventTheRemainingEvents
+{
+    [self startWithFirstResponder:textView];
+    [textView setEditHandler:function() { throw new Error("simulated failure"); }];
+
+    var events = [
+        _CPInputManagerEventForTest(@"Text", { window: platformWindow, text: @"a" }),
+        _CPInputManagerEventForTest(@"KeyboardLost", { window: platformWindow })
+    ];
+
+    [self assertThrows:function() { [inputManager handleEvents:events]; }];
+
+    [self assert:@"ContextSuspended" equals:[self stateOf:@"InputContext"].name];
+}
+
+- (void)testTheFirstErrorIsThrownAndTheOthersAreLogged
+{
+    var failureCount = 0,
+        thrownMessage = nil,
+        loggedMessages = [],
+        logError = CPLog.error;
+
+    [self startWithFirstResponder:textView];
+    [textView setEditHandler:function()
+    {
+        failureCount++;
+        throw new Error("failure " + failureCount);
+    }];
+
+    CPLog.error = function(aMessage) { loggedMessages.push(aMessage); };
+
+    try
+    {
+        [inputManager handleEvents:[
+            _CPInputManagerEventForTest(@"Text", { window: platformWindow, text: @"a" }),
+            _CPInputManagerEventForTest(@"Text", { window: platformWindow, text: @"b" }),
+            _CPInputManagerEventForTest(@"Text", { window: platformWindow, text: @"c" })
+        ]];
+    }
+    catch (anError)
+    {
+        thrownMessage = anError.message;
+    }
+    finally
+    {
+        CPLog.error = logError;
+    }
+
+    [self assert:@"failure 1" equals:thrownMessage];
+    [self assert:[@"_CPInputManager: Error: failure 2", @"_CPInputManager: Error: failure 3"] equals:loggedMessages];
 }
 
 @end

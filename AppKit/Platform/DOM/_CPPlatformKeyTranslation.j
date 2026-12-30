@@ -29,23 +29,16 @@
 @import "CPEvent_Constants.j"
 @import "CPPlatformWindow+DOMKeys.j"
 @import "CPText.j"
+@import "_CPPlatformKeys.js"
 
 /*
-    Firefox-specific key code -> key code used by all other browsers.
-*/
-var KeyCodesOfFirefox = {
+ All browsers except Firefox use Windows virtual key codes (no matter the host OS) as defined in CPKeyCodes.
+ This table maps those outliers to their canonical CPKeyCodes values.
+ */
+var FirefoxKeyCodeVariances = {
         61: CPKeyCodes.EQUALS,
         59: CPKeyCodes.SEMICOLON
     },
-
-    /*
-        Matches the name of a key that produces no text (e.g., "ArrowLeft",
-        "F5"): an uppercase ASCII letter followed by at least one ASCII letter
-        or digit. Any other value of KeyboardEvent.key is the text that the key
-        produces, which can contain multiple characters (e.g., a letter and a
-        combining mark).
-    */
-    KeyNameRegex = /^[A-Z][A-Za-z0-9]+$/,
 
     CharactersOfNamedKeys = {
         "Backspace":    CPDeleteCharacter,
@@ -71,38 +64,31 @@ var KeyCodesOfFirefox = {
     };
 
 /*
-    F1 to F35 have consecutive characters.
-
-    2026-12-23: Problem: F6 was indistinguishable from F7 and from a dead key,
-    and F5 did not perform its key binding. Cause: these keys and the last seven
-    in the table above had no characters.
+    Adds the function keys F1 to F35. AppKit assigns them consecutive Unicode
+    characters, from CPF1FunctionKey to CPF35FunctionKey.
 */
 for (var number = 1; number <= 35; number++)
     CharactersOfNamedKeys["F" + number] = String.fromCharCode(CPF1FunctionKey.charCodeAt(0) + number - 1);
 
 /* @ignore
-    Translates browser keyboard and pointer events into AppKit events and
-    modifier flags. Stateless: each result depends only on the arguments.
-    aKeyboard is a keyboard table defined in _CPKeyboard.j.
+    Translates keyboard events of the browser into CPEvents. For pointer events,
+    determines only the modifier flags and whether a click is a secondary click.
+
+    Stateless: each result depends only on the arguments. aKeyboard is a keyboard
+    table defined in _CPKeyboard.j.
 */
 @implementation _CPPlatformKeyTranslation : CPObject
 {
 }
 
 /*
-    Returns the modifier flags of a keyboard, pointer, or scroll event.
-    Synthesized touch and momentum-scroll events lack getModifierState().
+    Returns the modifier flags (e.g., CPShiftKeyMask) for the modifier keys held
+    down during a browser event, and for Caps Lock if it is on; 0 if there are
+    none.
 */
-+ (unsigned)modifierFlagsOfDOMEvent:(DOMEvent)aDOMEvent keyboard:(JSObject)aKeyboard
++ (unsigned)modifierFlagsFromDOMEvent:(DOMEvent)aDOMEvent keyboard:(JSObject)aKeyboard
 {
-    var modifierMasks = aKeyboard.modifierMasks,
-        capsLockIsOn = !!aDOMEvent.getModifierState && aDOMEvent.getModifierState("CapsLock");
-
-    return (aDOMEvent.shiftKey ? modifierMasks["Shift"] : 0) |
-           (aDOMEvent.ctrlKey ? modifierMasks["Control"] : 0) |
-           (aDOMEvent.altKey ? modifierMasks["Alt"] : 0) |
-           (aDOMEvent.metaKey ? modifierMasks["Meta"] : 0) |
-           (capsLockIsOn ? modifierMasks["CapsLock"] : 0);
+    return _CPPlatformKeys.modifierFlags(aDOMEvent, aKeyboard);
 }
 
 /*
@@ -118,8 +104,9 @@ for (var number = 1; number <= 35; number++)
 }
 
 /*
-    Creates the event for a browser "keydown" or "keyup" event. A modifier key
-    yields an event of type CPFlagsChanged.
+    Translates a keyboard event, received from the browser, into the equivalent CPEvent.
+    Every keyboard event is either "keydown" or "keyup", except for the now obsolete
+    "keypress", which is not supported here.
 */
 + (CPEvent)keyEventFromDOMEvent:(DOMEvent)aDOMEvent
                        keyboard:(JSObject)aKeyboard
@@ -128,29 +115,26 @@ for (var number = 1; number <= 35; number++)
                    windowNumber:(int)aWindowNumber
                       isARepeat:(BOOL)isARepeat
 {
-    /* Browsers can omit the key name (e.g., in events dispatched by form autofill). */
-    var name = aDOMEvent.key || "",
-        keyCode = KeyCodesOfFirefox[aDOMEvent.keyCode] || aDOMEvent.keyCode,
-        modifierFlags = [self modifierFlagsOfDOMEvent:aDOMEvent keyboard:aKeyboard],
+    var name = _CPPlatformKeys.nameOfKey(aDOMEvent),
+        keyCode = FirefoxKeyCodeVariances[aDOMEvent.keyCode] || aDOMEvent.keyCode,
+        modifierFlags = [self modifierFlagsFromDOMEvent:aDOMEvent keyboard:aKeyboard],
         type = aDOMEvent.type === "keyup" ? CPKeyUp : CPKeyDown,
         characters = nil,
         charactersIgnoringModifiers = nil,
         isActionKey = YES;
 
-    if (name in aKeyboard.modifierMasks)
+    if (_CPPlatformKeys.isModifierKey(aDOMEvent, aKeyboard))
     {
         type = CPFlagsChanged;
         isARepeat = NO;
     }
     else
     {
-        var isNamedKey = KeyNameRegex.test(name),
-            characterOfKey = [self _characterOfKeyWithCode:keyCode modifierFlags:modifierFlags],
-            commandMask = (CPControlKeyMask | CPAlternateKeyMask | CPCommandKeyMask) & ~aKeyboard.textModifierMask;
+        var characterOfKey = [self _characterOfKeyWithCode:keyCode modifierFlags:modifierFlags];
 
-        characters = isNamedKey ? CharactersOfNamedKeys[name] || @"" : name;
+        characters = _CPPlatformKeys.isNamedKey(aDOMEvent) ? CharactersOfNamedKeys[name] || @"" : name;
         charactersIgnoringModifiers = characterOfKey || characters.toLowerCase();
-        isActionKey = isNamedKey || !!(modifierFlags & commandMask);
+        isActionKey = _CPPlatformKeys.isActionKey(aDOMEvent, aKeyboard);
     }
 
     var event = [CPEvent keyEventWithType:type

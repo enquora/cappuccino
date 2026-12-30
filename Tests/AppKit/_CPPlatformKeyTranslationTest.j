@@ -94,8 +94,8 @@
         var browserEvent = [self browserEventWithKey:@"a" keyCode:65 modifiers:states[i][0]],
             message = states[i][0].join(@" ");
 
-        [self assert:states[i][1] equals:[_CPPlatformKeyTranslation modifierFlagsOfDOMEvent:browserEvent keyboard:mac] message:message];
-        [self assert:states[i][2] equals:[_CPPlatformKeyTranslation modifierFlagsOfDOMEvent:browserEvent keyboard:windows] message:message];
+        [self assert:states[i][1] equals:[_CPPlatformKeyTranslation modifierFlagsFromDOMEvent:browserEvent keyboard:mac] message:message];
+        [self assert:states[i][2] equals:[_CPPlatformKeyTranslation modifierFlagsFromDOMEvent:browserEvent keyboard:windows] message:message];
     }
 }
 
@@ -107,7 +107,7 @@
 {
     var touch = { shiftKey: NO, ctrlKey: NO, altKey: NO, metaKey: NO };
 
-    [self assert:0 equals:[_CPPlatformKeyTranslation modifierFlagsOfDOMEvent:touch keyboard:mac]];
+    [self assert:0 equals:[_CPPlatformKeyTranslation modifierFlagsFromDOMEvent:touch keyboard:mac]];
 }
 
 - (void)testAModifierKeyChangesTheFlagsAndIsNoKeyPress
@@ -166,9 +166,9 @@
 }
 
 /*
-    Firefox reports nonstandard key codes for "=" and ";".
+    Firefox reports ASCII codes for "=" and ";".
 */
-- (void)testTheKeyCodesOfFirefoxAreConverted
+- (void)testFirefoxKeyCodeVariancesAreMapped
 {
     [self assert:187 equals:[[self eventWithKey:@"=" keyCode:61 modifiers:[] keyboard:mac] keyCode]];
     [self assert:186 equals:[[self eventWithKey:@";" keyCode:59 modifiers:[] keyboard:mac] keyCode]];
