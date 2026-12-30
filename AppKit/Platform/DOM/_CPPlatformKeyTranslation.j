@@ -37,7 +37,8 @@
  */
 var FirefoxKeyCodeVariances = {
         61: CPKeyCodes.EQUALS,
-        59: CPKeyCodes.SEMICOLON
+        59: CPKeyCodes.SEMICOLON,
+        173: CPKeyCodes.DASH
     },
 
     CharactersOfNamedKeys = {
@@ -116,12 +117,16 @@ for (var number = 1; number <= 35; number++)
                       isARepeat:(BOOL)isARepeat
 {
     var name = _CPPlatformKeys.nameOfKey(aDOMEvent),
-        keyCode = FirefoxKeyCodeVariances[aDOMEvent.keyCode] || aDOMEvent.keyCode,
+        keyCode = aDOMEvent.keyCode,
         modifierFlags = [self modifierFlagsFromDOMEvent:aDOMEvent keyboard:aKeyboard],
         type = aDOMEvent.type === "keyup" ? CPKeyUp : CPKeyDown,
         characters = nil,
         charactersIgnoringModifiers = nil,
         isActionKey = YES;
+
+    /* 173 is the minus key in Firefox, but the mute key in all other browsers. */
+    if (name !== "AudioVolumeMute")
+        keyCode = FirefoxKeyCodeVariances[keyCode] || keyCode;
 
     if (_CPPlatformKeys.isModifierKey(aDOMEvent, aKeyboard))
     {

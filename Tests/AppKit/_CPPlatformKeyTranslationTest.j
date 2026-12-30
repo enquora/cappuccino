@@ -165,13 +165,18 @@
     [self assert:CPKeyUp equals:[[self eventFromBrowserEvent:browserEvent keyboard:mac] type]];
 }
 
-/*
-    Firefox reports ASCII codes for "=" and ";".
-*/
 - (void)testFirefoxKeyCodeVariancesAreMapped
 {
     [self assert:187 equals:[[self eventWithKey:@"=" keyCode:61 modifiers:[] keyboard:mac] keyCode]];
     [self assert:186 equals:[[self eventWithKey:@";" keyCode:59 modifiers:[] keyboard:mac] keyCode]];
+    [self assert:189 equals:[[self eventWithKey:@"-" keyCode:173 modifiers:[] keyboard:mac] keyCode]];
+}
+
+- (void)testTheMuteKeyIsDistinguishedFromTheMinusKeyOfFirefox
+{
+    var event = [self eventWithKey:@"AudioVolumeMute" keyCode:173 modifiers:[] keyboard:windows];
+
+    [self assert:173 equals:[event keyCode]];
 }
 
 /*
