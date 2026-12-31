@@ -370,7 +370,12 @@
 */
 - (CPEvent)mouseEvent:(CPEventType)aType atX:(float)aX
 {
-    return [CPEvent mouseEventWithType:aType location:CGPointMake(aX, 5.0) modifierFlags:0 timestamp:0 windowNumber:[theWindow windowNumber] context:nil eventNumber:0 clickCount:1 pressure:0];
+    return [self mouseEvent:aType atX:aX clickCount:1];
+}
+
+- (CPEvent)mouseEvent:(CPEventType)aType atX:(float)aX clickCount:(CPInteger)aClickCount
+{
+    return [CPEvent mouseEventWithType:aType location:CGPointMake(aX, 5.0) modifierFlags:0 timestamp:0 windowNumber:[theWindow windowNumber] context:nil eventNumber:0 clickCount:aClickCount pressure:0];
 }
 
 - (_CPFieldEditor)measuringEditor
@@ -399,6 +404,39 @@
     [measuringEditor mouseUp:[self mouseEvent:CPLeftMouseUp atX:10.0]];
     [measuringEditor mouseDragged:[self mouseEvent:CPLeftMouseDragged atX:90.0]];
     [self assertTrue:CPEqualRanges(CPMakeRange(1, 2), [measuringEditor selectedRange]) message:@"after the release"];
+}
+
+- (void)testADoubleClickSelectsAWordAndADragExtendsTheSelectionByWords
+{
+    var measuringEditor = [self measuringEditor];
+
+    [measuringEditor mouseDown:[self mouseEvent:CPLeftMouseDown atX:20.0 clickCount:2]];
+    [self assert:@"{0, 4}" equals:CPStringFromRange([measuringEditor selectedRange])];
+
+    [measuringEditor mouseDragged:[self mouseEvent:CPLeftMouseDragged atX:70.0]];
+    [self assert:@"{0, 9}" equals:CPStringFromRange([measuringEditor selectedRange]) message:@"to the second word"];
+
+    [measuringEditor mouseDragged:[self mouseEvent:CPLeftMouseDragged atX:10.0]];
+    [self assert:@"{0, 4}" equals:CPStringFromRange([measuringEditor selectedRange]) message:@"back to the first word"];
+
+    [measuringEditor mouseDown:[self mouseEvent:CPLeftMouseDown atX:38.0 clickCount:2]];
+    [self assert:@"{0, 4}" equals:CPStringFromRange([measuringEditor selectedRange]) message:@"right half of the last letter"];
+
+    [measuringEditor mouseDown:[self mouseEvent:CPLeftMouseDown atX:95.0 clickCount:2]];
+    [self assert:@"{5, 4}" equals:CPStringFromRange([measuringEditor selectedRange]) message:@"beyond the end of the text"];
+}
+
+- (void)testATripleClickSelectsAParagraphAndADragExtendsTheSelectionByParagraphs
+{
+    var measuringEditor = [self measuringEditor];
+
+    [measuringEditor setString:@"one two\nthree"];
+
+    [measuringEditor mouseDown:[self mouseEvent:CPLeftMouseDown atX:10.0 clickCount:3]];
+    [self assert:@"{0, 8}" equals:CPStringFromRange([measuringEditor selectedRange])];
+
+    [measuringEditor mouseDragged:[self mouseEvent:CPLeftMouseDragged atX:110.0]];
+    [self assert:@"{0, 13}" equals:CPStringFromRange([measuringEditor selectedRange])];
 }
 
 /*

@@ -35,6 +35,7 @@
 @class _CPSecureTextFieldTestAbortingDelegate
 @class _CPSecureTextFieldTestTarget
 @class _CPSecureTextFieldTestLineHeightCell
+@class _CPSecureTextFieldTestMeasuringEditor
 
 @implementation CPSecureTextFieldTest : OJTestCase
 {
@@ -464,6 +465,16 @@
     [self assert:@"Plain" equals:[[plainField currentEditor] _shownString]];
 }
 
+- (void)testADoubleClickDoesNotRevealTheWordsOfThePassword
+{
+    var editor = [[_CPSecureTextFieldTestMeasuringEditor alloc] initWithFrame:CGRectMakeZero()];
+
+    [editor setString:@"one two"];
+    [editor mouseDown:[CPEvent mouseEventWithType:CPLeftMouseDown location:CGPointMakeZero() modifierFlags:0 timestamp:0 windowNumber:[theWindow windowNumber] context:nil eventNumber:0 clickCount:2 pressure:0]];
+
+    [self assert:@"{0, 7}" equals:CPStringFromRange([editor selectedRange])];
+}
+
 - (void)testWithoutBulletsTheInputElementShowsOnlyTheInsertionPoint
 {
     var editor = [self editSecureField],
@@ -555,6 +566,18 @@
 - (float)_titleLineHeight
 {
     return 16.0;
+}
+
+@end
+
+/*
+    Replaces the measurement of text, which requires a DOM.
+*/
+@implementation _CPSecureTextFieldTestMeasuringEditor : _CPSecureFieldEditor
+
+- (CPInteger)_characterIndexForEvent:(CPEvent)anEvent
+{
+    return 1;
 }
 
 @end

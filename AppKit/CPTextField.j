@@ -1433,12 +1433,7 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     if (![self isEnabled] || !([self isSelectable] || [self isEditable]))
         [[self nextResponder] mouseUp:anEvent];
     else if ([self _editsTextInFieldEditor])
-    {
         [[self currentEditor] mouseUp:anEvent];
-
-        if ([[CPApp currentEvent] clickCount] === 3)
-            [self selectText:nil];
-    }
     else if ([self isSelectable])
     {
         if (document.attachEvent)

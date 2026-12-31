@@ -291,6 +291,7 @@ var ClickCount = function(aPreviousEvent, aTimestamp, aLocation, isTouch)
                              browserEvent:aDOMEvent
                        previousClickEvent:_lastMouseDown];
 
+    _lastMouseDown = event;
     [self _setDraggable:!isInputElement];
 
     if (isInputElement)
@@ -300,8 +301,6 @@ var ClickCount = function(aPreviousEvent, aTimestamp, aLocation, isTouch)
 
         return nil;
     }
-
-    _lastMouseDown = event;
 
     /* Leaves the press to the browser. A native drag begins with the browser's default action. */
     if ([CPPlatform supportsDragAndDrop])

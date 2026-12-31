@@ -250,6 +250,20 @@
     [self assert:1 equals:[[self lastEvent] clickCount] message:@"at a different location"];
 }
 
+- (void)testClicksOnAnInputElementAndBesideItAreCountedTogether
+{
+    var element = page.createElement();
+
+    element.tagName = @"INPUT";
+
+    [element, page.body, element].forEach(function(aTarget, anIndex)
+    {
+        [self dispatch:@"mousedown" with:{ target: aTarget }];
+        [self assert:anIndex + 1 equals:[[self lastEvent] clickCount]];
+        [self dispatch:@"mouseup" with:{ target: aTarget }];
+    });
+}
+
 - (void)testAnotherButtonIsIgnoredWhileAButtonIsPressed
 {
     [1, 2].forEach(function(aButton)

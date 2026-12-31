@@ -1456,7 +1456,12 @@
 */
 - (CPEvent)mouseEvent:(CPEventType)aType atX:(float)aX
 {
-    return [CPEvent mouseEventWithType:aType location:CGPointMake(aX, 20.0) modifierFlags:0 timestamp:0 windowNumber:[theWindow windowNumber] context:nil eventNumber:0 clickCount:1 pressure:0];
+    return [self mouseEvent:aType atX:aX clickCount:1];
+}
+
+- (CPEvent)mouseEvent:(CPEventType)aType atX:(float)aX clickCount:(CPInteger)aClickCount
+{
+    return [CPEvent mouseEventWithType:aType location:CGPointMake(aX, 20.0) modifierFlags:0 timestamp:0 windowNumber:[theWindow windowNumber] context:nil eventNumber:0 clickCount:aClickCount pressure:0];
 }
 
 /*
@@ -1493,6 +1498,25 @@
 - (void)testDraggingInAnEditableFieldSelectsText
 {
     [self assertDraggingSelectsText];
+}
+
+- (void)testTheReleaseOfATripleClickKeepsTheSelectedParagraph
+{
+    var windowDelegate = [_CPTextFieldEditingTestWindowDelegate new],
+        measuringEditor = [[_CPTextFieldEditingTestMeasuringEditor alloc] initWithFrame:CGRectMakeZero()],
+        release = [self mouseEvent:CPLeftMouseUp atX:20.0 clickCount:3];
+
+    [windowDelegate setEditor:measuringEditor];
+    [theWindow setDelegate:windowDelegate];
+    [field setStringValue:@"one two\nthree"];
+
+    [field mouseDown:[self mouseEvent:CPLeftMouseDown atX:20.0 clickCount:3]];
+    CPApp._currentEvent = release;
+    [field mouseUp:release];
+
+    [self assert:@"{0, 8}" equals:CPStringFromRange([measuringEditor selectedRange])];
+
+    [theWindow setDelegate:nil];
 }
 
 @end

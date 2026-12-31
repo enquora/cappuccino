@@ -22,6 +22,7 @@
 
 @import "CPText.j"
 
+@class CPAttributedString
 @class CPFont
 @class CPPlatformString
 
@@ -84,7 +85,8 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
     BOOL                _allowsUndo;
     CPWritingDirection  _baseWritingDirection;
     BOOL                _wrapsLines;
-    CPInteger           _selectionAnchor;
+    CPRange             _rangeSelectedByPress;
+    CPInteger           _clickCountOfPress;
 
     DOMElement          _DOMInputElement;
     BOOL                _isInputActive;
@@ -109,7 +111,6 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
         _alignment = CPNaturalTextAlignment;
         _allowsUndo = YES;
         _baseWritingDirection = CPWritingDirectionNatural;
-        _selectionAnchor = CPNotFound;
 
         [self setFieldEditor:YES];
         [self setEditable:YES];
@@ -1046,36 +1047,32 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
         [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
 }
 
-/*!
-    A press on the input element places the insertion point or starts a
-    selection, as the browser does it. The press that starts editing, which
-    the cell passes on from the control, places the insertion point under
-    the pointer, and the control passes on the drag that follows it.
+/*
+    Leaves a press on the input element to the browser, whose default action follows
+    this method. The default action sets the selection, or extends the existing one
+    on a Shift-press. A selection set here would replace the selection to extend.
+
+    The editor selects the text for a press that the element does not receive. The
+    press that begins editing precedes the insertion of the element, and a press
+    beside the text is outside the frame of the element.
 */
 - (void)mouseDown:(CPEvent)anEvent
 {
-    _selectionAnchor = CPNotFound;
+    _rangeSelectedByPress = nil;
 
     if ([self _isNativeEvent:anEvent])
         return [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
 
-    _selectionAnchor = [self _characterIndexForEvent:anEvent];
+    _clickCountOfPress = [anEvent clickCount];
+    _rangeSelectedByPress = [self _rangeSelectedByEvent:anEvent clickCount:_clickCountOfPress];
 
-    if (_selectionAnchor !== CPNotFound)
-        [self setSelectedRange:CPMakeRange(_selectionAnchor, 0)];
+    if (_rangeSelectedByPress)
+        [self setSelectedRange:_rangeSelectedByPress];
 }
 
-/*!
-    Selects from the press to the pointer.
-
-    2026-12-21: The browser selects by dragging only if the press was on its
-    input element. The press that starts a session comes before there is
-    one, so the editor makes that selection itself. Without it, the first
-    drag over a field selected nothing.
-*/
 - (void)mouseDragged:(CPEvent)anEvent
 {
-    if (_selectionAnchor === CPNotFound)
+    if (!_rangeSelectedByPress)
     {
         if ([self _isNativeEvent:anEvent])
             [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
@@ -1083,18 +1080,48 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
         return;
     }
 
-    var index = [self _characterIndexForEvent:anEvent];
+    var range = [self _rangeSelectedByEvent:anEvent clickCount:_clickCountOfPress];
 
-    if (index !== CPNotFound)
-        [self setSelectedRange:CPMakeRange(MIN(index, _selectionAnchor), ABS(index - _selectionAnchor))];
+    if (range)
+        [self setSelectedRange:CPUnionRange(_rangeSelectedByPress, range)];
 }
 
 - (void)mouseUp:(CPEvent)anEvent
 {
-    _selectionAnchor = CPNotFound;
+    _rangeSelectedByPress = nil;
 
     if ([self _isNativeEvent:anEvent])
         [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
+}
+
+- (CPRange)_rangeSelectedByEvent:(CPEvent)anEvent clickCount:(CPInteger)aClickCount
+{
+    var index = [self _characterIndexForEvent:anEvent];
+
+    if (index === CPNotFound)
+        return nil;
+
+    if (aClickCount < 2)
+        return CPMakeRange(index, 0);
+
+    /*
+        Uses _shownString, which contains bullets in place of a password. The words
+        of _string would reveal the spaces and punctuation marks of the password.
+    */
+    var text = [[CPAttributedString alloc] initWithString:[self _shownString]];
+
+    if (aClickCount > 2)
+        return [text _paragraphRangeForIndex:index];
+
+    /*
+        Moves the index from the end of a word to its last letter. A press on the
+        right half of that letter is closer to the insertion point after the word,
+        and yields the index of the character that follows.
+    */
+    if (index > 0 && [text _isWordCharacterAtIndex:index - 1] && ![text _isWordCharacterAtIndex:index])
+        index--;
+
+    return [text _rangeOfWordsInRange:CPMakeRange(index, 0)];
 }
 
 /*
