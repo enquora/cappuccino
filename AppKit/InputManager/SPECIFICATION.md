@@ -797,11 +797,10 @@ matching row applies:
 - **Press on an `<input>` or `<textarea>` element:** a text field displays such an element
   during editing or selection of its text. The application receives the press, its drags, and
   its release. All of them are left to the browser, which positions the insertion point and
-  selects text. A view can revoke this decision for each event. `_CPFieldEditor` leaves its
-  selection unchanged on the press, and revokes the decision for the drags. It extends the
-  selection and scrolls the text itself: Safari stops extending the selection when the
-  pointer leaves the element. A drag after a Shift-press or a press on selected text remains
-  left to the browser.
+  selects text. A view can revoke this decision for each event. `_CPFieldEditor` revokes it
+  for a Shift-press and for the drags. The editor extends the selection and scrolls the text
+  itself: Safari stops extending the selection when the pointer leaves the element. A press
+  without Shift, and a drag after a press on selected text, remain left to the browser.
 - **Native drag and drop:** if enabled, a press is left to the browser, whose default action
   starts the drag. A view can revoke this decision.
 - **Events outside the scope of the input manager:** `CPPlatformWindow` has its own listeners

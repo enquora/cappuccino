@@ -439,7 +439,7 @@
     [self assert:@"{0, 13}" equals:CPStringFromRange([measuringEditor selectedRange])];
 }
 
-- (CPEvent)pressOnInputElement:(JSObject)anElement atX:(float)aX modifierFlags:(unsigned)flags
+- (CPEvent)pressOnElement:(JSObject)anElement atX:(float)aX modifierFlags:(unsigned)flags
 {
     var press = [CPEvent mouseEventWithType:CPLeftMouseDown location:CGPointMake(aX, 5.0) modifierFlags:flags timestamp:0 windowNumber:[theWindow windowNumber] context:nil eventNumber:0 clickCount:1 pressure:0];
 
@@ -457,7 +457,7 @@
 
     [_CPInputManager setSharedInputManager:inputManager];
 
-    [measuringEditor mouseDown:[self pressOnInputElement:element atX:30.0 modifierFlags:0]];
+    [measuringEditor mouseDown:[self pressOnElement:element atX:30.0 modifierFlags:0]];
     [self assertTrue:[inputManager leavesCurrentEventToBrowser] message:@"press"];
     [self assert:@"{0, 0}" equals:CPStringFromRange([measuringEditor selectedRange]) message:@"set by the browser"];
 
@@ -471,23 +471,74 @@
     [_CPInputManager setSharedInputManager:nil];
 }
 
-- (void)testADragOfSelectedTextOrAfterAShiftPressIsLeftToTheBrowser
+- (void)testADragOfSelectedTextIsLeftToTheBrowser
 {
     var measuringEditor = [self measuringEditor],
-        element = [self installInputElementInEditor:measuringEditor],
-        presses = [
-            [self pressOnInputElement:element atX:40.0 modifierFlags:0],
-            [self pressOnInputElement:element atX:70.0 modifierFlags:CPShiftKeyMask]
-        ];
+        element = [self installInputElementInEditor:measuringEditor];
 
     element.setSelectionRange(2, 5);
 
-    presses.forEach(function(aPress, anIndex)
+    [measuringEditor mouseDown:[self pressOnElement:element atX:40.0 modifierFlags:0]];
+    [measuringEditor mouseDragged:[self mouseEvent:CPLeftMouseDragged atX:90.0]];
+
+    [self assert:@"{2, 3}" equals:CPStringFromRange([measuringEditor selectedRange])];
+}
+
+- (void)testAShiftPressOnOrBesideTheTextMovesTheNearerEndOfTheSelection
+{
+    var measuringEditor = [self measuringEditor],
+        element = [self installInputElementInEditor:measuringEditor],
+        inputManager = [[_CPInputManagerTestDecisionRecorder alloc] initWithApplication:CPApp adapter:nil],
+        targets = [element, {}],
+        selections = [
+            [90.0, @"{2, 7}"],
+            [50.0, @"{2, 3}"],
+            [40.0, @"{4, 2}"],
+            [30.0, @"{3, 3}"],
+            [10.0, @"{1, 5}"]
+        ];
+
+    [_CPInputManager setSharedInputManager:inputManager];
+
+    targets.forEach(function(aTarget)
     {
-        [measuringEditor mouseDown:aPress];
-        [measuringEditor mouseDragged:[self mouseEvent:CPLeftMouseDragged atX:90.0]];
-        [self assert:@"{2, 3}" equals:CPStringFromRange([measuringEditor selectedRange]) message:anIndex];
+        selections.forEach(function(aSelection)
+        {
+            element.setSelectionRange(2, 6);
+            [inputManager setLeavesCurrentEventToBrowser:YES];
+
+            [measuringEditor mouseDown:[self pressOnElement:aTarget atX:aSelection[0] modifierFlags:CPShiftKeyMask]];
+
+            [self assert:aSelection[1] equals:CPStringFromRange([measuringEditor selectedRange]) message:@"at " + aSelection[0]];
+            [self assertFalse:[inputManager leavesCurrentEventToBrowser] message:@"at " + aSelection[0]];
+        });
     });
+
+    [_CPInputManager setSharedInputManager:nil];
+}
+
+- (void)testADragAfterAShiftPressMovesTheSameEndOfTheSelection
+{
+    var measuringEditor = [self measuringEditor],
+        element = [self installInputElementInEditor:measuringEditor];
+
+    element.setSelectionRange(2, 5);
+
+    [measuringEditor mouseDown:[self pressOnElement:element atX:70.0 modifierFlags:CPShiftKeyMask]];
+    [measuringEditor mouseDragged:[self mouseEvent:CPLeftMouseDragged atX:90.0]];
+    [self assert:@"{2, 7}" equals:CPStringFromRange([measuringEditor selectedRange])];
+
+    [measuringEditor mouseDragged:[self mouseEvent:CPLeftMouseDragged atX:10.0]];
+    [self assert:@"{1, 1}" equals:CPStringFromRange([measuringEditor selectedRange]) message:@"past the other end"];
+}
+
+- (void)testAShiftPressThatBeginsEditingPlacesTheInsertionPoint
+{
+    var measuringEditor = [self measuringEditor];
+
+    [measuringEditor mouseDown:[self pressOnElement:{} atX:70.0 modifierFlags:CPShiftKeyMask]];
+
+    [self assert:@"{7, 0}" equals:CPStringFromRange([measuringEditor selectedRange])];
 }
 
 - (void)testAPressOnTheFocusedInputElementIsLeftToTheBrowser
@@ -498,10 +549,10 @@
     element.selectionStart = 2;
     element.selectionEnd = 5;
 
-    [measuringEditor mouseDown:[self pressOnInputElement:element atX:70.0 modifierFlags:0]];
+    [measuringEditor mouseDown:[self pressOnElement:element atX:70.0 modifierFlags:0]];
     [measuringEditor mouseUp:[self mouseEvent:CPLeftMouseUp atX:70.0]];
 
-    [self assertTrue:CPEqualRanges(CPMakeRange(2, 3), [measuringEditor selectedRange]) message:@"the browser extends this selection with Shift"];
+    [self assertTrue:CPEqualRanges(CPMakeRange(2, 3), [measuringEditor selectedRange]) message:@"set by the browser"];
 
     /* A press beside the element is the editor's own. */
     var press = [self mouseEvent:CPLeftMouseDown atX:70.0];

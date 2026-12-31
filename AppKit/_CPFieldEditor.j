@@ -95,7 +95,7 @@ var NearestScrollPosition = function(aPosition, aStart, anEnd, aVisibleLength)
     BOOL                _allowsUndo;
     CPWritingDirection  _baseWritingDirection;
     BOOL                _wrapsLines;
-    CPRange             _rangeSelectedByPress;
+    CPRange             _rangeKeptByDrag;
     CPInteger           _clickCountOfPress;
 
     DOMElement          _DOMInputElement;
@@ -1084,8 +1084,8 @@ var NearestScrollPosition = function(aPosition, aStart, anEnd, aVisibleLength)
 
 /*
     Leaves a press on the input element to the browser, whose default action follows
-    this method. The default action sets the selection, or extends the existing one
-    on a Shift-press. A selection set here would replace the selection to extend.
+    this method. The default action sets the selection, or starts a drag of the
+    selected text. A selection set here would replace the text to drag.
 
     The editor selects the text for a press that the element does not receive. The
     press that begins editing precedes the insertion of the element, and a press
@@ -1096,52 +1096,80 @@ var NearestScrollPosition = function(aPosition, aStart, anEnd, aVisibleLength)
     var isNativeEvent = [self _isNativeEvent:anEvent],
         index = [self _characterIndexForEvent:anEvent];
 
-    _rangeSelectedByPress = nil;
+    _rangeKeptByDrag = nil;
     _clickCountOfPress = [anEvent clickCount];
 
+    /*
+        Excludes the press that begins editing, which precedes the focus of the
+        input element. The field has no selection to extend at that time.
+    */
+    if (_isInputFocused && index !== CPNotFound && ([anEvent modifierFlags] & CPShiftKeyMask))
+    {
+        _rangeKeptByDrag = CPMakeRange([self _fixedEndOfSelectionForPressAtIndex:index], 0);
+        [self _extendSelectionToIndex:index];
+
+        return;
+    }
+
     if (index !== CPNotFound && !(isNativeEvent && [self _browserTracksDragAfterPress:anEvent atIndex:index]))
-        _rangeSelectedByPress = [self _rangeSelectedAtIndex:index clickCount:_clickCountOfPress];
+        _rangeKeptByDrag = [self _rangeSelectedAtIndex:index clickCount:_clickCountOfPress];
 
     if (isNativeEvent)
         [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
-    else if (_rangeSelectedByPress)
-        [self setSelectedRange:_rangeSelectedByPress];
+    else if (_rangeKeptByDrag)
+        [self setSelectedRange:_rangeKeptByDrag];
 }
 
 /*
-    Returns YES for a Shift-press, which moves one end of the existing selection,
-    and for a press on selected text, which starts a drag of that text. The editor
-    implements neither.
+    Returns YES for a press on selected text, which starts a drag of that text. The
+    editor does not implement this drag.
 */
 - (BOOL)_browserTracksDragAfterPress:(CPEvent)aPress atIndex:(CPInteger)anIndex
 {
-    if ([aPress modifierFlags] & CPShiftKeyMask)
-        return YES;
-
     var selectedRange = [self selectedRange];
 
     return [aPress clickCount] < 2 && selectedRange.length > 0 &&
            anIndex >= selectedRange.location && anIndex <= CPMaxRange(selectedRange);
 }
 
+/*
+    Returns the end of the selection that stays in place when a Shift-press at
+    anIndex extends the selection. The press moves the nearer end, or the start if
+    both are equally near.
+*/
+- (CPInteger)_fixedEndOfSelectionForPressAtIndex:(CPInteger)anIndex
+{
+    var selectedRange = [self selectedRange],
+        start = selectedRange.location,
+        end = CPMaxRange(selectedRange);
+
+    return anIndex - start <= end - anIndex ? end : start;
+}
+
 - (void)mouseDragged:(CPEvent)anEvent
 {
-    if (!_rangeSelectedByPress)
+    if (!_rangeKeptByDrag)
         return;
 
     var index = [self _characterIndexForEvent:anEvent];
 
-    if (index === CPNotFound)
-        return;
+    if (index !== CPNotFound)
+        [self _extendSelectionToIndex:index];
+}
 
+/*
+    Selects the text from _rangeKeptByDrag to anIndex, and scrolls to anIndex.
+*/
+- (void)_extendSelectionToIndex:(CPInteger)anIndex
+{
     /*
-        Prevents the browser from selecting text during the drag. Safari stops
-        extending the selection when the pointer leaves the input element.
+        Prevents the browser from extending the selection. Safari stops extending it
+        when the pointer leaves the input element.
     */
     [[[self window] platformWindow] _propagateCurrentDOMEvent:NO];
 
-    var range = CPUnionRange(_rangeSelectedByPress, [self _rangeSelectedAtIndex:index clickCount:_clickCountOfPress]),
-        isBackward = range.location < _rangeSelectedByPress.location;
+    var range = CPUnionRange(_rangeKeptByDrag, [self _rangeSelectedAtIndex:anIndex clickCount:_clickCountOfPress]),
+        isBackward = range.location < _rangeKeptByDrag.location;
 
     [self setSelectedRange:range];
 
@@ -1153,12 +1181,12 @@ var NearestScrollPosition = function(aPosition, aStart, anEnd, aVisibleLength)
     if (isBackward && _isInputFocused && CPBrowserIsEngine(CPGeckoBrowserEngine))
         _DOMInputElement.selectionDirection = "backward";
 
-    [self scrollRangeToVisible:CPMakeRange(index, 0)];
+    [self scrollRangeToVisible:CPMakeRange(anIndex, 0)];
 }
 
 - (void)mouseUp:(CPEvent)anEvent
 {
-    _rangeSelectedByPress = nil;
+    _rangeKeptByDrag = nil;
 
     if ([self _isNativeEvent:anEvent])
         [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
