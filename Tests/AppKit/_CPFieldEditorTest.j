@@ -465,6 +465,29 @@
     [self assertTrue:CPEqualRanges(CPMakeRange(7, 0), [measuringEditor selectedRange])];
 }
 
+- (void)testAPressIsMeasuredInAlignedAndInScrolledText
+{
+    var measuringEditor = [self measuringEditor],
+        element = [self installInputElementInEditor:measuringEditor],
+        offsets = [
+            [CPLeftTextAlignment, 90.0],
+            [CPCenterTextAlignment, 70.0],
+            [CPRightTextAlignment, 50.0]
+        ];
+
+    offsets.forEach(function(anOffset)
+    {
+        [measuringEditor setAlignment:anOffset[0]];
+
+        element.scrollLeft = 0;
+        [self assert:anOffset[1] equals:[measuringEditor _offsetOfX:90.0 inLineOfWidth:60.0] message:@"narrower than the editor"];
+        [self assert:30.0 equals:[measuringEditor _offsetOfX:30.0 inLineOfWidth:160.0] message:@"wider than the editor"];
+
+        element.scrollLeft = 40;
+        [self assert:70.0 equals:[measuringEditor _offsetOfX:30.0 inLineOfWidth:160.0] message:@"scrolled"];
+    });
+}
+
 /*
     Three lines of characters 10 points wide and 20 high: "one ", which
     wraps at its space, "two" with a line break after it, and "six".

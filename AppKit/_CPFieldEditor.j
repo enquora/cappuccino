@@ -1151,17 +1151,8 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 }
 
 /*
-    Returns the index of the character at the pointer, where the insertion
-    point goes, or CPNotFound if the text cannot be measured.
-
-    2026-12-21: In one line of text, as the text field placed the insertion
-    point in its own input element: the offset of the pointer in the line,
-    allowing for the alignment, measured in the editor's font.
-
-    2026-12-21: Problem: a press on a lower line of a field of several lines
-    put the insertion point in the first line. Cause: the offset was
-    measured as if the text were one line. Wrapped text is now searched line
-    by line.
+    Returns the index of the insertion point nearest to the pointer, or CPNotFound
+    if the text cannot be measured.
 */
 - (CPInteger)_characterIndexForEvent:(CPEvent)anEvent
 {
@@ -1173,17 +1164,27 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
     if (_wrapsLines)
         return [self _characterIndexAtPoint:point inCharacterFrames:[self _characterFrames]];
 
-    var x = point.x,
-        width = CGRectGetWidth([self bounds]),
-        shownString = [self _shownString],
-        textWidth = [shownString sizeWithFont:_font].width;
+    var shownString = [self _shownString],
+        offset = [self _offsetOfX:point.x inLineOfWidth:[shownString sizeWithFont:_font].width];
+
+    return [CPPlatformString charPositionOfString:shownString withFont:_font forPoint:CGPointMake(offset, 0.0)];
+}
+
+- (float)_offsetOfX:(float)x inLineOfWidth:(float)aWidth
+{
+    /*
+        The margin is never negative. The browser aligns text that is wider than the
+        input element with the left edge, and scrolls it from there.
+    */
+    var margin = MAX(CGRectGetWidth([self bounds]) - aWidth, 0.0),
+        scrollOffset = _DOMInputElement ? _DOMInputElement.scrollLeft : 0.0;
 
     if (_alignment === CPCenterTextAlignment)
-        x -= (width - textWidth) / 2.0;
+        x -= margin / 2.0;
     else if (_alignment === CPRightTextAlignment)
-        x -= width - textWidth;
+        x -= margin;
 
-    return [CPPlatformString charPositionOfString:shownString withFont:_font forPoint:CGPointMake(x, 0.0)];
+    return x + scrollOffset;
 }
 
 /*
