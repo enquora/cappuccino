@@ -72,7 +72,6 @@ var CPPasteboards = nil;
     CPDictionary    _provided;
 
     unsigned        _changeCount;
-    CPString        _stateUID;
 }
 
 /*
@@ -322,25 +321,6 @@ var CPPasteboards = nil;
     var archive = [self stringForType:aType];
 
     return archive ? [CPKeyedUnarchiver unarchiveObjectWithData:[CPData dataWithRawString:archive]] : nil;
-}
-
-/* @ignore */
-- (CPString)_generateStateUID
-{
-    var bits = 32;
-
-    _stateUID = @"";
-
-    while (bits--)
-        _stateUID += FLOOR(RAND() * 16.0).toString(16).toUpperCase();
-
-    return _stateUID;
-}
-
-/* @ignore */
-- (CPString)_stateUID
-{
-    return _stateUID;
 }
 
 @end

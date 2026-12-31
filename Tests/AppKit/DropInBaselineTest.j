@@ -58,55 +58,32 @@ var DropInTextBackgroundColor = "CPColor:rgba(255, 255, 255, 1)",
     };
 
 /*
-    Public instance methods removed on purpose, by class. The baseline still
-    lists them, as main had them.
+    Public classes removed on purpose. The baseline still lists them, as main had
+    them.
 
-    2026-12-21: -[CPTextField setSecure:] turned a plain text field into a
-    password field. Canonical AppKit's NSTextField has no such method: a
-    password field is an NSSecureTextField, whose cell hides the text. With
-    two ways to make a password field, each had to be kept secure on its own.
-    An application that sent it creates a CPSecureTextField instead; one that
-    still sends it raises an exception, rather than show a password.
+    CPPlatformPasteboard synchronized the general pasteboard with the browser's
+    clipboard. The input manager replaces it. An application reads and writes
+    +[CPPasteboard generalPasteboard].
+*/
+var DropInRemovedClasses = ["CPPlatformPasteboard"];
 
-    2026-12-21: -isSecure told the two kinds of field apart while both were
-    a CPTextField. Canonical AppKit has no such method on either class. The
-    class of the field now answers the question:
-    [aField isKindOfClass:[CPSecureTextField class]].
+/*
+    Public instance methods removed on purpose, by class. The baseline still lists
+    them, as main had them. Replacements:
 
-    2026-12-22: The items, the list and the completion of a combo box belong
-    to its cell, as in canonical AppKit, and the combo box has only the
-    methods of NSComboBox. Gone are -setForceSelection:, for which a delegate
-    refuses the text in -control:textShouldEndEditing:, and the methods
-    between the combo box and its list, which were public. The list is now
-    private to the cell. -completedString: is a method of the cell.
-
-    2026-12-22: The search menu and the places of the buttons and the text of
-    a search field belong to its cell, as in canonical AppKit, and the search
-    field has only the methods of NSSearchField for them.
-    -searchTextRectForBounds:, -searchButtonRectForBounds: and
-    -cancelButtonRectForBounds: are methods of the cell; the field has
-    -searchTextBounds, -searchButtonBounds and -cancelButtonBounds.
-    -defaultSearchMenuTemplate made a template with the usual items for the
-    recent searches; an application makes its own, with the documented tags.
-    The other three methods were steps of the field's own drawing and menu,
-    and nothing takes their place.
-
-    2026-12-24: -[CPTextStorage setEditedMask:] and -setChangeInLength:
-    overwrote the text storage's record of a change that it had not yet
-    processed. In canonical AppKit both properties are read-only. A subclass
-    reports a change with -edited:range:changeInLength:, which updates the
-    record.
-
-    2026-12-24: -[CPTextContainer textViewFrameChanged:] received the
-    notification of a text view's new frame. NSTextContainer has no such
-    method. The text view now fits its text container itself, and nothing
-    takes the method's place.
-
-    2026-12-26: -[CPTextView moveToLeftEndOfLine:byExtending:] and
-    -moveToRightEndOfLine:byExtending: were each a step of two commands.
-    NSTextView has only the commands, which are still here:
-    -moveToLeftEndOfLine:, -moveToLeftEndOfLineAndModifySelection:, and the
-    same two for the right end.
+    CPComboBox          CPComboBoxCell implements completedString:. A delegate
+                        refuses text in control:textShouldEndEditing: instead of
+                        setForceSelection:.
+    CPPlatformWindow    -[CPApplication sendEvent:]
+    CPSearchField       CPSearchFieldCell implements the RectForBounds: methods.
+                        An application supplies its own menu with
+                        setSearchMenuTemplate:.
+    CPSecureTextField   The class identifies a password field.
+    CPTextField         CPSecureTextField
+    CPTextStorage       edited:range:changeInLength:
+    CPTextView          moveToLeftEndOfLine:, moveToRightEndOfLine:, and their
+                        AndModifySelection: variants. The input manager ends a
+                        composition instead of cancelOperation:.
 */
 var DropInRemovedInstanceMethods = {
         "CPComboBox":           ["comboBoxCompletedString:", "comboBoxSelectionDidChange:",
@@ -119,6 +96,7 @@ var DropInRemovedInstanceMethods = {
                                  "popupButtonRectForBounds:", "reloadDataSourceForSelector:",
                                  "setContent:", "setContentValues:", "setForceSelection:",
                                  "setListDelegate:", "takeStringValueFromList"],
+        "CPPlatformWindow":     ["keyEvent:", "mouseEvent:"],
         "CPSearchField":        ["cancelButtonRectForBounds:", "defaultSearchMenuTemplate",
                                  "menuWillOpen:", "searchButtonRectForBounds:",
                                  "searchTextRectForBounds:", "themedLayoutFunctionCompletionHandler",
@@ -127,7 +105,8 @@ var DropInRemovedInstanceMethods = {
         "CPTextContainer":      ["textViewFrameChanged:"],
         "CPTextField":          ["isSecure", "setSecure:"],
         "CPTextStorage":        ["setChangeInLength:", "setEditedMask:"],
-        "CPTextView":           ["moveToLeftEndOfLine:byExtending:", "moveToRightEndOfLine:byExtending:"]
+        "CPTextView":           ["cancelOperation:", "moveToLeftEndOfLine:byExtending:",
+                                 "moveToRightEndOfLine:byExtending:"]
     };
 
 @implementation DropInBaselineTest : OJTestCase
@@ -182,7 +161,23 @@ var DropInRemovedInstanceMethods = {
 {
     var differences = DropInBaseline.publicClasses.filter(function(aName)
     {
-        return !objj_getClass(aName);
+        return !objj_getClass(aName) && DropInRemovedClasses.indexOf(aName) === -1;
+    });
+
+    [self assertNoDifferences:differences];
+}
+
+- (void)testRemovedClassesAreGone
+{
+    var differences = [];
+
+    DropInRemovedClasses.forEach(function(aName)
+    {
+        if (DropInBaseline.publicClasses.indexOf(aName) === -1)
+            differences.push(aName + ": not in the baseline");
+
+        if (objj_getClass(aName))
+            differences.push(aName + ": still exists");
     });
 
     [self assertNoDifferences:differences];

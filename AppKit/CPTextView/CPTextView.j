@@ -25,16 +25,16 @@
  */
 
 /*
-    CPTextView is divided by responsibility. CPTextViewCore.j holds the class, its instance
-    variables and the declaration of its delegate; each other file holds a category and imports
-    CPTextViewCore.j. This file imports them all, so an import of CPTextView.j brings the
-    complete class, with the class that takes its typing from the browser.
+    The CPTextView implementation is divided on disk by responsibility.
+    CPTextViewCore.j contains the class, its instance variables, and its delegate
+    protocol. Each of the other files contains one category.
+
+    Import CPTextView.j to import the complete class.
 */
 
 @import "CPTextViewCore.j"
 @import "CPTextView+Attachments.j"
 @import "CPTextView+Bindings.j"
-@import "CPTextView+Clipboard.j"
 @import "CPTextView+Coding.j"
 @import "CPTextView+Delegate.j"
 @import "CPTextView+Dragging.j"
@@ -44,10 +44,10 @@
 @import "CPTextView+Geometry.j"
 @import "CPTextView+Lists.j"
 @import "CPTextView+Movement.j"
+@import "CPTextView+Pasteboard.j"
 @import "CPTextView+Ruler.j"
 @import "CPTextView+Selection.j"
+@import "CPTextView+TextInput.j"
 @import "CPTextView+Tracking.j"
 @import "CPTextView+Undo.j"
 @import "CPTextView+Validation.j"
-
-@import "_CPNativeInputManager.j"

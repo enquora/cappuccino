@@ -22,10 +22,6 @@
 
 @import <AppKit/AppKit.j>
 
-/*
-    Tests the translation of browser events into AppKit events for the macOS and
-    Windows keyboard tables. Requires no DOM: browser events are plain objects.
-*/
 @implementation _CPPlatformKeyTranslationTest : OJTestCase
 {
     JSObject    mac;
@@ -41,11 +37,6 @@
     windows = _CPKeyboardForOperatingSystem(CPWindowsOperatingSystem);
 }
 
-/*
-    Returns a "keydown" event. aKey is the value of KeyboardEvent.key;
-    someModifiers contains the names of the pressed modifier keys, and
-    "CapsLock" if Caps Lock is on.
-*/
 - (JSObject)browserEventWithKey:(CPString)aKey keyCode:(int)aKeyCode modifiers:(CPArray)someModifiers
 {
     return {
@@ -99,10 +90,6 @@
     }
 }
 
-/*
-    The platform window synthesizes touch events as plain objects without
-    getModifierState().
-*/
 - (void)testAnEventWithoutGetModifierStateHasNoCapsLock
 {
     var touch = { shiftKey: NO, ctrlKey: NO, altKey: NO, metaKey: NO };
@@ -179,10 +166,6 @@
     [self assert:173 equals:[event keyCode]];
 }
 
-/*
-    With Option, KeyboardEvent.key contains the character produced by the
-    combination; only the key code identifies the key itself.
-*/
 - (void)testOptionWithALetterOrADigitKeepsTheCharacterOfTheKey
 {
     var presses = [
@@ -206,11 +189,6 @@
     }
 }
 
-/*
-    Without Option, KeyboardEvent.key identifies the key. The key code is
-    ignored because it is layout-dependent (e.g., key code 49 produces "&" on a
-    French keyboard).
-*/
 - (void)testWithoutOptionTheCharacterOfTheKeyComesFromItsName
 {
     var presses = [
@@ -254,16 +232,11 @@
     [self assert:CPKeyDown equals:[event type]];
     [self assert:@"" equals:[event characters]];
     [self assert:@"" equals:[event charactersIgnoringModifiers]];
-    [self assertTrue:[event _isActionOrCommandEvent] message:@"it does not type text"];
+    [self assertFalse:[event _hasText]];
 }
 
 // MARK: - Text
 
-/*
-    On macOS, Option with a letter produces text. On Windows and Linux, Alt with
-    a letter produces none; with AltGraph, the browser reports the resulting
-    character.
-*/
 - (void)testWhichKeysTypeText
 {
     var presses = [

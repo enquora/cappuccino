@@ -12,12 +12,12 @@
 
 - (void)setUp
 {
-    // This will init the global var CPApp which are used internally in the AppKit
     [[CPApplication alloc] init];
 
     responder = [TestResponder new];
     responder.doCommandCalls = [];
     responder.insertedTexts = [];
+    responder.unhandledSelectors = [];
 }
 
 - (void)testInterpretKeyEvents
@@ -63,9 +63,6 @@
     [self assert:[@selector(moveLeftAndModifySelection:)] equals:responder.doCommandCalls];
 }
 
-/*
-    Lets the responder interpret a key press, and forgets what earlier presses sent.
-*/
 - (void)pressKeyWithCharacters:(CPString)someCharacters modifierFlags:(unsigned)someFlags
 {
     var keyEvent = [CPEvent keyEventWithType:CPKeyDown location:CGPointMakeZero() modifierFlags:someFlags
@@ -77,9 +74,6 @@
     [responder interpretKeyEvents:[keyEvent]];
 }
 
-/*
-    The Apple logo, which a Mac types with Option-Shift-K, is above the range of the function keys.
-*/
 - (void)testAKeyThatStandsForTextInsertsIt
 {
     var presses = [
@@ -100,10 +94,6 @@
     }
 }
 
-/*
-    A dead key and a media key have no characters. A function key has a character that names the
-    key. Neither is text, and nor is a control character.
-*/
 - (void)testAKeyThatStandsForNoTextInsertsNone
 {
     var keys = [@"", CPF1FunctionKey, CPF6FunctionKey, CPF35FunctionKey, CPInsertFunctionKey, CPHelpFunctionKey, CPModeSwitchFunctionKey, @"\u0001"],
@@ -142,12 +132,53 @@
     }
 }
 
+- (void)testOnlyAKeyWithoutACommandOrTextIsUnhandled
+{
+    [self pressKeyWithCharacters:CPDeleteCharacter modifierFlags:0];
+    [self pressKeyWithCharacters:@"a" modifierFlags:0];
+    [self assert:[] equals:responder.unhandledSelectors];
+
+    [self pressKeyWithCharacters:@"r" modifierFlags:CPCommandKeyMask];
+    [self assert:[@selector(keyDown:)] equals:responder.unhandledSelectors];
+}
+
+- (void)testAnUnhandledEventReachesTheLastResponder
+{
+    var firstResponder = [[CPResponder alloc] init],
+        selectors = [
+            @selector(mouseDown:),
+            @selector(rightMouseDown:),
+            @selector(mouseDragged:),
+            @selector(mouseUp:),
+            @selector(rightMouseUp:),
+            @selector(mouseMoved:),
+            @selector(mouseEntered:),
+            @selector(mouseExited:),
+            @selector(scrollWheel:),
+            @selector(keyDown:),
+            @selector(keyUp:),
+            @selector(flagsChanged:)
+        ];
+
+    [firstResponder setNextResponder:responder];
+
+    selectors.forEach(function(aSelector) { [firstResponder performSelector:aSelector withObject:nil]; });
+
+    [self assert:selectors equals:responder.unhandledSelectors];
+}
+
 @end
 
 @implementation TestResponder : CPResponder
 {
     CPArray   doCommandCalls;
     CPArray   insertedTexts;
+    CPArray   unhandledSelectors;
+}
+
+- (void)noResponderFor:(SEL)anEventSelector
+{
+    unhandledSelectors.push(anEventSelector);
 }
 
 - (void)insertText:(CPString)aString

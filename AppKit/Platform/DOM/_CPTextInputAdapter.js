@@ -87,16 +87,17 @@ function isPartOfEffect(aBrowserEvent, aTarget, anAttachedWindow)
                                 statechart. All events that result from one
                                 browser event are passed in a single call.
         applicationEvent        function(browser event, CPPlatformWindow) ->
-                                CPEvent, or null if the application receives
-                                none.
+                                CPEvent that corresponds to the browser event,
+                                or null if there is nothing to send to the
+                                application.
         reportRefusal           function(type); receives the type of each refused
                                 event or message.
 
     Adapter (frozen object)
         performBrowserEffect    function(effect); throws if the effect fails.
-        applicationEvent        function(event) -> CPEvent for an event of the
-                                statechart, or null if the application receives
-                                none.
+        applicationEvent        function(event) -> CPEvent that corresponds to an
+                                event of the statechart, or null if there is
+                                nothing to send to the application.
         attachWindow            function(CPPlatformWindow, browser window);
                                 begins to translate the events of the window.
         detachWindow            function(CPPlatformWindow)

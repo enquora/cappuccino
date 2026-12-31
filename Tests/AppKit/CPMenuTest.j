@@ -4,7 +4,7 @@
 @import <AppKit/CPText.j>
 
 @import "BuiltThemes.j"
-
+@import "_CPInputManagerTestObjects.j"
 
 @implementation CPMenuTest : OJTestCase
 {
@@ -211,59 +211,33 @@
     [self assertTrue:saveDocumentAsWasCalled message:"saveDocumentAsWasCalled"];
 }
 
-/*
-    Presses the key of a disabled item with anAction while an element named
-    aNodeName has the browser's focus. Returns YES if the browser was kept from
-    acting on the key.
+- (BOOL)_menu:(CPMenu)aMenu leavesKeyEquivalentToBrowser:(CPEvent)aKeyEquivalent
+{
+    var inputManager = [[_CPInputManagerTestDecisionRecorder alloc] initWithApplication:CPApp adapter:nil];
 
-    For the length of the key press, a function that records the event takes the
-    place of the one that stops a browser event.
+    [_CPInputManager setSharedInputManager:inputManager];
 
-    2026-12-23: The test deleted the function afterwards instead of putting it
-    back, so every later test that stops a browser event failed.
-*/
-- (BOOL)_browserIsStoppedByTheKeyOfADisabledItemWithAction:(SEL)anAction inElementNamed:(CPString)aNodeName
+    [self assertTrue:[aMenu performKeyEquivalent:aKeyEquivalent] message:@"the menu handles the key equivalent"];
+
+    return [inputManager leavesCurrentEventToBrowser];
+}
+
+- (BOOL)_browserReceivesTheKeyOfADisabledItemWithAction:(SEL)anAction inElementNamed:(CPString)aNodeName
 {
     var commands = [[CPMenu alloc] initWithTitle:@"Commands"],
         item = [commands addItemWithTitle:@"Command" action:anAction keyEquivalent:@"k"],
         press = [CPEvent keyEventWithType:CPKeyDown location:CGPointMakeZero() modifierFlags:CPPlatformActionKeyMask
             timestamp:0 windowNumber:0 context:nil
-            characters:@"k" charactersIgnoringModifiers:@"k" isARepeat:NO keyCode:0 isActionKey:NO],
-        savedDOMAvailable = CPDOMAvailable,
-        savedEventStop = global._CPDOMEventStop,
-        stoppedEvent = nil,
-        isHandled = NO;
+            characters:@"k" charactersIgnoringModifiers:@"k" isARepeat:NO keyCode:0 isActionKey:NO];
 
     [commands setAutoenablesItems:NO];
     [item setEnabled:NO];
 
     press._DOMEvent = { target: { nodeName: aNodeName } };
 
-    CPDOMAvailable = YES;
-    global._CPDOMEventStop = function(aDOMEvent)
-    {
-        stoppedEvent = aDOMEvent;
-    };
-
-    try
-    {
-        isHandled = [commands performKeyEquivalent:press];
-    }
-    finally
-    {
-        CPDOMAvailable = savedDOMAvailable;
-        global._CPDOMEventStop = savedEventStop;
-    }
-
-    [self assertTrue:isHandled message:@"the menu handles the key of a disabled item"];
-
-    return stoppedEvent === press._DOMEvent;
+    return [self _menu:commands leavesKeyEquivalentToBrowser:press];
 }
 
-/*
-    A disabled command does nothing, also from the keyboard. The browser must
-    not run a command of its own for the key, nor cut, copy or paste.
-*/
 - (void)testTheKeyOfADisabledItemDoesNotReachTheBrowser
 {
     var actions = [@selector(openDocument:), @selector(cut:), @selector(copy:), @selector(paste:)],
@@ -271,106 +245,73 @@
 
     for (var i = 0; i < actions.length; i++)
         for (var j = 0; j < nodeNames.length; j++)
-            [self assertTrue:[self _browserIsStoppedByTheKeyOfADisabledItemWithAction:actions[i] inElementNamed:nodeNames[j]]
-                     message:CPStringFromSelector(actions[i]) + @" in " + nodeNames[j]];
+            [self assert:NO
+                  equals:[self _browserReceivesTheKeyOfADisabledItemWithAction:actions[i] inElementNamed:nodeNames[j]]
+                 message:CPStringFromSelector(actions[i]) + @" in " + nodeNames[j]];
 }
 
-/*
-    The browser keeps the undo history of a text field's own element. The
-    window's undo manager does not know it, so Undo is disabled while the
-    browser has something to undo. Elsewhere the key is stopped as any other.
-*/
 - (void)testTheKeysOfDisabledUndoAndRedoReachTheBrowserOnlyInAFieldsElement
 {
-    var actions = [@selector(undo:), @selector(redo:)];
+    var actions = [@selector(undo:), @selector(redo:)],
+        nodeNames = [@"INPUT", @"TEXTAREA", @"DIV"];
 
     for (var i = 0; i < actions.length; i++)
-    {
-        var name = CPStringFromSelector(actions[i]);
-
-        [self assertFalse:[self _browserIsStoppedByTheKeyOfADisabledItemWithAction:actions[i] inElementNamed:@"INPUT"] message:name + @" in INPUT"];
-        [self assertFalse:[self _browserIsStoppedByTheKeyOfADisabledItemWithAction:actions[i] inElementNamed:@"TEXTAREA"] message:name + @" in TEXTAREA"];
-        [self assertTrue:[self _browserIsStoppedByTheKeyOfADisabledItemWithAction:actions[i] inElementNamed:@"DIV"] message:name + @" in DIV"];
-    }
+        for (var j = 0; j < nodeNames.length; j++)
+            [self assert:nodeNames[j] !== @"DIV"
+                  equals:[self _browserReceivesTheKeyOfADisabledItemWithAction:actions[i] inElementNamed:nodeNames[j]]
+                 message:CPStringFromSelector(actions[i]) + @" in " + nodeNames[j]];
 }
 
-/*
-    The browser's plain-text paste shortcut acts on the element of a text field.
-    Text fields do not implement pasteAsPlainText:, so a menu item with the same
-    key equivalent is disabled.
-*/
+- (void)testAKeyEquivalentWithoutABrowserEvent
+{
+    var commands = [[CPMenu alloc] initWithTitle:@"Commands"],
+        item = [commands addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"],
+        press = [CPEvent keyEventWithType:CPKeyDown location:CGPointMakeZero() modifierFlags:CPPlatformActionKeyMask
+            timestamp:0 windowNumber:0 context:nil
+            characters:@"z" charactersIgnoringModifiers:@"z" isARepeat:NO keyCode:0 isActionKey:NO];
+
+    [commands setAutoenablesItems:NO];
+    [item setEnabled:NO];
+
+    [self assertFalse:[self _menu:commands leavesKeyEquivalentToBrowser:press]];
+}
+
 - (void)testTheKeyOfDisabledPasteAndMatchStyleReachesTheBrowserOnlyInAFieldsElement
 {
     var action = @selector(pasteAsPlainText:);
 
-    [self assertFalse:[self _browserIsStoppedByTheKeyOfADisabledItemWithAction:action inElementNamed:@"INPUT"]];
-    [self assertFalse:[self _browserIsStoppedByTheKeyOfADisabledItemWithAction:action inElementNamed:@"TEXTAREA"]];
-    [self assertTrue:[self _browserIsStoppedByTheKeyOfADisabledItemWithAction:action inElementNamed:@"DIV"]];
+    [self assertTrue:[self _browserReceivesTheKeyOfADisabledItemWithAction:action inElementNamed:@"INPUT"]];
+    [self assertTrue:[self _browserReceivesTheKeyOfADisabledItemWithAction:action inElementNamed:@"TEXTAREA"]];
+    [self assertFalse:[self _browserReceivesTheKeyOfADisabledItemWithAction:action inElementNamed:@"DIV"]];
 }
 
-/*
-    Performs the key equivalent of an enabled item with aKey and modifierFlags.
-    typedCharacters contains the characters that the key produces with these
-    modifiers. Returns YES if the browser event was stopped.
-*/
-- (BOOL)_browserIsStoppedByTheKeyEquivalent:(CPString)aKey modifierFlags:(unsigned)modifierFlags typedCharacters:(CPString)typedCharacters
+- (void)testTheKeyOfAnEnabledItemDoesNotReachTheBrowser
 {
-    var commands = [[CPMenu alloc] initWithTitle:@"Commands"],
-        item = [commands addItemWithTitle:@"Command" action:@selector(openDocument:) keyEquivalent:aKey],
-        press = [CPEvent keyEventWithType:CPKeyDown location:CGPointMakeZero() modifierFlags:modifierFlags
-            timestamp:0 windowNumber:0 context:nil
-            characters:typedCharacters charactersIgnoringModifiers:aKey isARepeat:NO keyCode:0 isActionKey:NO],
-        savedDOMAvailable = CPDOMAvailable,
-        savedEventStop = global._CPDOMEventStop,
-        stoppedEvent = nil;
+    var keys = [@"c", @"x", @"v", @"o"],
+        masks = [CPCommandKeyMask, CPCommandKeyMask | CPAlternateKeyMask, CPCommandKeyMask | CPControlKeyMask];
 
-    [commands setAutoenablesItems:NO];
-    [item setKeyEquivalentModifierMask:modifierFlags];
-    [item setTarget:self];
-
-    press._DOMEvent = { target: { nodeName: @"DIV" } };
-    openDocumentWasCalled = NO;
-
-    CPDOMAvailable = YES;
-    global._CPDOMEventStop = function(aDOMEvent)
+    for (var i = 0; i < keys.length; i++)
     {
-        stoppedEvent = aDOMEvent;
-    };
+        for (var j = 0; j < masks.length; j++)
+        {
+            var commands = [[CPMenu alloc] initWithTitle:@"Commands"],
+                item = [commands addItemWithTitle:@"Command" action:@selector(openDocument:) keyEquivalent:keys[i]],
+                press = [CPEvent keyEventWithType:CPKeyDown location:CGPointMakeZero() modifierFlags:masks[j]
+                    timestamp:0 windowNumber:0 context:nil
+                    characters:keys[i] charactersIgnoringModifiers:keys[i] isARepeat:NO keyCode:0 isActionKey:NO],
+                name = keys[i] + @" with modifier flags " + masks[j];
 
-    try
-    {
-        [commands performKeyEquivalent:press];
+            [commands setAutoenablesItems:NO];
+            [item setKeyEquivalentModifierMask:masks[j]];
+            [item setTarget:self];
+
+            press._DOMEvent = { target: { nodeName: @"INPUT" } };
+            openDocumentWasCalled = NO;
+
+            [self assertFalse:[self _menu:commands leavesKeyEquivalentToBrowser:press] message:name];
+            [self assertTrue:openDocumentWasCalled message:name];
+        }
     }
-    finally
-    {
-        CPDOMAvailable = savedDOMAvailable;
-        global._CPDOMEventStop = savedEventStop;
-    }
-
-    [self assertTrue:openDocumentWasCalled message:@"the item sends its action"];
-
-    return stoppedEvent === press._DOMEvent;
-}
-
-/*
-    The browser must receive its Cut, Copy, and Paste shortcuts, because only
-    clipboard events grant access to the system clipboard. With Option or
-    Control, the same letters are application shortcuts (e.g., Copy Style).
-*/
-- (void)testOnlyTheShortcutsForCutCopyAndPasteReachTheBrowser
-{
-    var letters = [@"c", @"x", @"v"],
-        option = CPCommandKeyMask | CPAlternateKeyMask,
-        control = CPCommandKeyMask | CPControlKeyMask;
-
-    for (var i = 0; i < letters.length; i++)
-    {
-        [self assertFalse:[self _browserIsStoppedByTheKeyEquivalent:letters[i] modifierFlags:CPCommandKeyMask typedCharacters:letters[i]] message:letters[i]];
-        [self assertTrue:[self _browserIsStoppedByTheKeyEquivalent:letters[i] modifierFlags:option typedCharacters:@"√"] message:letters[i] + @" with Option"];
-        [self assertTrue:[self _browserIsStoppedByTheKeyEquivalent:letters[i] modifierFlags:control typedCharacters:letters[i]] message:letters[i] + @" with Control"];
-    }
-
-    [self assertTrue:[self _browserIsStoppedByTheKeyEquivalent:@"o" modifierFlags:CPCommandKeyMask typedCharacters:@"o"]];
 }
 
 // MARK: - Type selection in an open menu

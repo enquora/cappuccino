@@ -271,7 +271,7 @@ browser as well. This context and its session are called "native".
 The initial state of each region is the first listed in the table; for the first two
 regions, it is `Handling` and `Ready`.
 
-The document of each platform window contains one hidden element. Element effects target
+Each browser window of the application contains one hidden element. Element effects target
 the element of the session's window. `EndComposition` for a refused `CompositionStart`
 targets the element that raised the event. `AllowDefault` and `PreventDefault` identify the
 event they decide and are independent of any window.
@@ -675,8 +675,12 @@ application. `SendEvent` and `SendAction` carry a session only for a recorded pr
 | `CPTextInputClient` | The protocol that a text view adopts; corresponds to `NSTextInputClient` |
 | `CPTextInputContext` | The input context of one text view; corresponds to `NSTextInputContext`. Reports key presses and changes of the text view to the input manager |
 | `_CPInputManager` | Owns the kernel, raises the events of the boundary, and sends the messages of the statechart |
-| `CPPlatformWindow` | Passes the events of the browser adapter to `_CPInputManager`, performs the run loop pass that follows them, and creates the `CPEvent` for an event of the statechart |
-| Browser adapter | Translates browser events into events of the statechart, and browser effects into calls to the browser's API. Obtains the `CPEvent` for an event of the statechart from the platform window. Returns `null` if the application receives none |
+| `CPApplication` | Creates `_CPInputManager`. Requests each paste from it once the target of the action has been determined |
+| `CPWindow` | Reports each change of the key window and of its first responder to `_CPInputManager` |
+| `CPPlatformWindow` | Represents a browser window, in which it displays instances of `CPWindow`. Passes the events of the browser adapter to `_CPInputManager`, performs the run loop pass that follows them, and creates the `CPEvent` that corresponds to an event of the statechart |
+| `CPTextView` | Adopts `CPTextInputClient`. Reports each change of its editability to `_CPInputManager` |
+| `_CPFieldEditor`, `CPTokenField` | Edit text in an `<input>` or `<textarea>` element, and therefore have a native context |
+| Browser adapter | Translates browser events into events of the statechart, and browser effects into calls to the browser's API. Obtains the `CPEvent` that corresponds to an event of the statechart from `CPPlatformWindow`. Returns `null` if there is nothing to send to the application |
 
 The state of the boundary, apart from the configuration, consists of the messages in
 progress, the pending coalesced events, the activated context, and the change count at which
@@ -689,11 +693,13 @@ the general pasteboard was last synchronized with the clipboard.
   entry to the browser, and otherwise `None`. `inputContext` returns `nil` for a view that
   does not adopt `CPTextInputClient` and for a text view that is not editable.
 - **Session:** consists of the owner of the context, which is the `CPTextInputContext` or, for
-  a native context, the first responder, and of the platform window. While both are
+  a native context, the first responder, and of the `CPPlatformWindow`. While both are
   unchanged, the current session is retained. The determination is therefore idempotent.
-- **Resignation:** the boundary raises `ContextChanged` with `None` before the view
-  relinquishes any state. It determines the next context once the first responder of the
-  window has changed.
+- **Resignation:** `CPWindow` ends the context, which raises `ContextChanged` with `None`,
+  before it asks its first responder to resign and before it ceases to be the key window. A
+  composition is therefore complete when the view, or its delegate, decides whether editing
+  may end. `CPWindow` determines the next context once the change is complete. A view that
+  refuses to resign retains its context with a new session.
 - **Activation:** `CPTextInputContext` is activated while the statechart is in
   `ContextActive` with its session. `currentInputContext` returns the activated context.
   Each change sends `deactivate` to the previous context, then `activate` to the new one.
@@ -714,7 +720,7 @@ the general pasteboard was last synchronized with the clipboard.
   is thrown, and all others are passed to `CPLog.error`. An error does not prevent the
   remaining events, because the browser reports each of them only once. If `CompositionStart`
   were skipped, for example, the text composed afterwards would be refused.
-- **Run loop:** the platform window performs one pass after the events of each browser event
+- **Run loop:** `CPPlatformWindow` performs one pass after the events of each browser event
   and before the browser's event handler returns. Coalesced events are therefore raised
   before the next browser event, and `WriteClipboard` can still write into the event during
   `copy` or `cut`. Events that arise during another browser event, during an effect, or while
@@ -730,6 +736,8 @@ the general pasteboard was last synchronized with the clipboard.
 - **Changes of the general pasteboard:** detected by its change count.
 - **Paste requests:** the sending of an action by the statechart raises no `PasteRequested`.
   A paste that the application requests during that action does.
+- **Without a browser adapter:** browser effects are discarded, and no clipboard contents
+  arrive. A paste is sent immediately and raises no `PasteRequested`.
 
 ### Key presses
 
@@ -751,6 +759,52 @@ matching row applies:
 - **Native context:** a key press that the view leaves to the browser is claimed after the
   application has processed it, because the view can revoke its decision until then. The
   claim carries the session in which the key press was sent.
+- **Unhandled key press:** sends `noResponderFor:` in the following cases. The browser then
+  performs its own shortcut, such as Command-R.
+  - The key press reaches the end of the responder chain.
+  - `interpretKeyEvents:` finds neither a key binding nor text.
+  - The application has no key window.
+- **Command-V without a menu item:** has the key binding `paste:`. The key press is sent only
+  after its `paste` event has supplied the contents, which `paste:` reads from the general
+  pasteboard. Command-C and Command-X have no key binding: if unhandled, they are left to
+  the browser, which dispatches a `copy` or `cut` event.
+- **Key equivalents:** `CPMenu` handles the key equivalent of a menu item, even if the item is
+  disabled and therefore sends no action. The browser then performs no command of its own.
+  Exception: while an `<input>` or `<textarea>` element has the focus, the key equivalents of
+  disabled items with the action `undo:`, `redo:`, or `pasteAsPlainText:` are left to the
+  browser. Only the browser can perform these commands in the element.
+- **Reserved keys:** `noResponderFor:` does not leave a key press to the browser if the
+  application has reserved the key with a class method of `CPPlatformWindow`, such as
+  `preventKeyCodesFromPropagating:`. Command-A is reserved by default. A reserved character is
+  compared with `charactersIgnoringModifiers` and, for a letter or digit, with the key code.
+
+### `CPPlatformWindow`
+
+- **Adapter:** the class creates the adapter of the application, which `CPApplication` passes
+  to `_CPInputManager`. Without a DOM, it returns `nil`.
+- **Browser windows:** `CPPlatformWindow` attaches its browser window to the adapter before it
+  registers its own event listeners. If the browser window gains or loses the focus, the event
+  `KeyboardRegained` or `KeyboardLost` therefore precedes the change of the key window. When
+  the page is closed, `CPPlatformWindow` first resigns the key window, which ends the context,
+  and then detaches the browser window. `ReleaseFocus` therefore finds the window attached.
+- **Key events:** `isARepeat` is the value reported by the browser.
+- **Mouse events:** the window in which a button was pressed receives all events until the
+  release of that button. One finger on a touch screen acts as the left mouse button. The
+  application receives no `CPEvent` in the following cases:
+  - The press or release of another button, while a button is pressed.
+  - A release without a press, for example of a button that was pressed outside the page.
+  - Any event during a native drag and drop operation.
+- **Press on an `<input>` or `<textarea>` element:** a text field displays such an element
+  during editing or selection of its text. The browser positions the insertion point and
+  selects text until the button is released. The application receives the press together with
+  its release. A view that tracks the mouse therefore stops immediately. Movements and the
+  actual release are not sent. `_CPFieldEditor` must leave its selection unchanged. It
+  recognizes the press by the missing `_DOMEvent` of the `CPEvent`.
+- **Native drag and drop:** if enabled, a press is left to the browser, whose default action
+  starts the drag. A view can revoke this decision.
+- **Events outside the scope of the input manager:** `CPPlatformWindow` has its own listeners
+  for movements of the mouse without a pressed button, gestures with several fingers,
+  scrolling, resizing, the context menu, drag and drop, and the focus of the browser window.
 
 ### Messages
 
@@ -797,6 +851,7 @@ matching row applies:
   |---|---|
   | No text and no files | Unchanged. The application may hold types that the clipboard cannot |
   | No files, the plain text of the general pasteboard, disregarding the kind of line ending, and either no RTF or the same RTF | Unchanged. It retains the types that the clipboard cannot hold |
+  | No files, no plain text on either, and the same RTF, as for an image copied without surrounding text | Unchanged, for the same reason |
   | Any other | Replaced by the text in each format and by item providers for the files |
 - **Undo:** each insertion is one edit. Changes to marked text register no undo; a completed
   composition is one undo step.
@@ -805,6 +860,42 @@ matching row applies:
 - **Queries:** the comparison and the query modify neither the text view nor the context.
 - **Character boundaries:** no layer splits a surrogate pair. Grapheme clusters are the
   responsibility of the text view's commands.
+
+### `CPTextView`
+
+- **Context:** `inputContext` returns `nil` while the text is read-only, while a placeholder
+  is displayed, and without a text storage.
+- **Key presses:** `keyDown:` passes each key press to `interpretKeyEvents:`. In read-only
+  text, commands that move the insertion point or change the selection are performed, and
+  text is refused.
+- **`copy:`, `cut:`:** write the selected text to the general pasteboard. Without a
+  selection, neither has an effect; in read-only text, `cut:` has none. The general
+  pasteboard and the clipboard then retain their contents.
+- **`paste:`, `pasteAsPlainText:`:** insert the text on the general pasteboard. `paste:`
+  retains its attributes, if the text view is a rich text view, and inserts images if the
+  pasteboard holds no text. Text and an image can represent the same content: a spreadsheet,
+  for example, copies cells as text and also as an image of these cells. Only the text is
+  inserted, so that the content appears once and remains editable.
+- **Undo:** one paste is one undo step, including the spaces inserted between a pasted word
+  and its neighbors. All of its insertions occur in one run loop pass.
+
+### Text fields
+
+A text field edits its text in an `<input>` or `<textarea>` element, through the window's
+field editor or, for a token field, directly. The first responder is the field editor or
+the token field.
+
+- **Key presses:** left to the browser, except for the commands that the first responder
+  performs itself, such as `insertNewline:`. The field editor also leaves a Command-V that
+  no menu item handles to the browser; a token field performs it as `paste:`.
+- **`copy:`, `cut:`, `paste:`:** performed by the first responder, and therefore `handled`.
+  `copy:` and `cut:` write to the general pasteboard, and `paste:` reads from it.
+  `PasteboardChanged` writes the text to the browser's clipboard. A secure text field ignores
+  `copy:` and `cut:`, which changes neither the general pasteboard nor the clipboard.
+- **Changes made by the application**, including `cut:` and `paste:`: performed with
+  `document.execCommand()` (`insertText`, `delete`), which records them in the browser's undo
+  history. Setting the `value` of the element discards all recorded changes. It is set only if
+  the element lacks the focus or the browser refuses the command.
 
 ## 6. Browser adapter
 
@@ -923,6 +1014,9 @@ interpreted as typing.
   `firstRectForCharacterRange:actualRange:` after each layout change.
 - **Appearance:** invisible, and not a target of pointer events. The browser's automatic
   correction, capitalization, spelling, and suggestions are disabled.
+- **Lifetime:** from the attachment of the window until its detachment. The class
+  `cpdontremove` retains the element when `CPPlatform` removes the original contents of the
+  page.
 - **Assistive technologies:** outside the scope of this specification, which must not impede
   their later support. The element therefore remains in the accessibility tree, and changes
   of its selection are reported outside a composition as well.

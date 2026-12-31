@@ -601,6 +601,8 @@ var _CPTextViewLocationAfterReplacement = function(aLocation, aRange, aLength)
 */
 - (void)_replaceTextListMarkers:(CPArray)someReplacements
 {
+    [self _removeMarkedText];
+
     var selectionStart = _selectionRange.location,
         selectionEnd = CPMaxRange(_selectionRange);
 

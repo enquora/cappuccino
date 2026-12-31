@@ -30,6 +30,8 @@
 @import "CALayer.j"
 @import "CPCompatibility.j"
 
+@class _CPInputManager
+
 @global CPApp
 
 @protocol CPMenuDelegate <CPObject>
@@ -1122,10 +1124,12 @@ var _CPMenuBarVisible               = NO,
 }
 
 /*!
-    Initiates the action of the menu item that
-    has a keyboard shortcut equivalent to \c anEvent
+    Sends the action of the menu item whose key equivalent matches \c anEvent, if
+    the item is enabled. The receiver also handles the key equivalent of a
+    disabled item.
     @param anEvent the keyboard event
-    @return \c YES if it was handled.
+    @return \c YES if the receiver or one of its submenus has an item with this
+            key equivalent
 */
 - (BOOL)performKeyEquivalent:(CPEvent)anEvent
 {
@@ -1133,9 +1137,7 @@ var _CPMenuBarVisible               = NO,
         [self update];
 
     var index = 0,
-        count = _items.length,
-        characters = [anEvent charactersIgnoringModifiers],
-        modifierFlags = [anEvent modifierFlags];
+        count = _items.length;
 
     for (; index < count; ++index)
     {
@@ -1149,34 +1151,10 @@ var _CPMenuBarVisible               = NO,
                 if (self === [CPApp mainMenu])
                     [self _flashItemAtIndex:index];
 
-                anEvent._isKeyEquivalent = YES; // prevent the menu keystroke from beeing inserted into textview
                 [self performActionForItemAtIndex:index];
-
-                /*
-                    The menu has handled the key equivalent. Stop the browser
-                    from executing its own command (e.g., for Command-O), except
-                    for its Cut, Copy, and Paste shortcuts: only the resulting
-                    clipboard events grant access to the system clipboard. With
-                    Option or Control, these letters are application shortcuts
-                    (e.g., Option-Command-C for Copy Style).
-                */
-                var isClipboardShortcut = (characters === "c" || characters === "x" || characters === "v") &&
-                                          !(modifierFlags & (CPAlternateKeyMask | CPControlKeyMask));
-
-                if (CPDOMAvailable && !isClipboardShortcut)
-                    _CPDOMEventStop(anEvent._DOMEvent);
             }
-            else if (CPDOMAvailable && anEvent._DOMEvent && ![self _browserHandlesKeyOfDisabledItem:item event:anEvent])
-            {
-                /*
-                    2026-12-23: Problem: the key of a disabled item still reached the browser.
-                    Command-X in read-only text copied it, for example. Cause: the browser's
-                    event was stopped only for an enabled item. In canonical AppKit the menu
-                    handles the key either way, and sends the action only if the item is
-                    enabled. See the comment on -performKeyEquivalent: in NSMenu.h.
-                */
-                _CPDOMEventStop(anEvent._DOMEvent);
-            }
+            else if ([self _browserHandlesKeyOfDisabledItem:item event:anEvent])
+                [[_CPInputManager sharedInputManager] setLeavesCurrentEventToBrowser:YES];
 
             return YES;
         }
@@ -1215,7 +1193,7 @@ var _CPMenuBarVisible               = NO,
     if (action !== @selector(undo:) && action !== @selector(redo:) && action !== @selector(pasteAsPlainText:))
         return NO;
 
-    var element = anEvent._DOMEvent.target,
+    var element = anEvent._DOMEvent && anEvent._DOMEvent.target,
         nodeName = element && element.nodeName;
 
     return nodeName === "INPUT" || nodeName === "TEXTAREA";
@@ -1505,5 +1483,3 @@ var CPMenuTitleKey              = @"CPMenuTitleKey",
 
 @import "_CPMenuBarWindow.j"
 @import "_CPMenuWindow.j"
-
-@global _CPDOMEventStop

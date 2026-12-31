@@ -20,78 +20,45 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
-/*
-    Tests of when a text view takes the browser's keyboard focus. A text view
-    types and copies through a hidden element of the page, which all text views
-    share, and takes the focus by asking _CPNativeInputManager for it. The tests
-    need no DOM: they replace the two messages that ask for the focus, and list
-    the selected text that each request puts in the element.
-*/
+@import "_CPInputManagerTestCase.j"
 
-@import <AppKit/AppKit.j>
-
-@class _CPNativeInputManager
-
-@global CPApp
-
-@implementation CPTextViewFocusTest : OJTestCase
+@implementation CPTextViewFocusTest : _CPInputManagerTestCase
 {
-    CPWindow    theWindow;
-    CPTextView  textView;
-    CPTextField field;
+    CPTextField     field;
+    BOOL            fieldEndsEditing;
 
-    /* The selected text at each request for the focus, @"" for an insertion point */
-    CPArray     requests;
-
-    BOOL        fieldEndsEditing;
-    Function    focusForTextView;
-    Function    focusForClipboard;
+    BOOL            textViewEndsEditing;
+    CPArray         textsAtEndOfEditing;    // Array of [string, hasMarkedText].
 }
 
 - (void)setUp
 {
-    /* Sets the global CPApp, which AppKit uses. */
-    [[CPApplication alloc] init];
-
-    /* Titled, so that it can become the key window. */
-    theWindow = [[CPWindow alloc] initWithContentRect:CGRectMake(0.0, 0.0, 400.0, 300.0) styleMask:CPTitledWindowMask];
-    [theWindow makeKeyWindow];
+    [super setUp];
+    [self setUpWindow];
 
     field = [[CPTextField alloc] initWithFrame:CGRectMake(10.0, 10.0, 200.0, 29.0)];
     [field setEditable:YES];
     [field setStringValue:@"Field"];
     [field setDelegate:self];
-    [[theWindow contentView] addSubview:field];
+    [[keyWindow contentView] addSubview:field];
 
     textView = [[CPTextView alloc] initWithFrame:CGRectMake(10.0, 50.0, 300.0, 200.0)];
     [textView setString:@"Some text to select"];
     [textView setSelectedRange:CPMakeRange(0, 0)];
-    [[theWindow contentView] addSubview:textView];
+    [[keyWindow contentView] addSubview:textView];
 
     fieldEndsEditing = YES;
-    requests = [];
+    textViewEndsEditing = YES;
+    textsAtEndOfEditing = [];
 
-    var inputManager = objj_getMetaClass("_CPNativeInputManager");
-
-    focusForTextView = class_replaceMethod(inputManager, @selector(focusForTextView:), function(aReceiver, aSelector, aTextView)
-    {
-        requests.push(@"");
-    });
-
-    focusForClipboard = class_replaceMethod(inputManager, @selector(focusForClipboardOfTextView:), function(aReceiver, aSelector, aTextView)
-    {
-        requests.push([[aTextView string] substringWithRange:[aTextView selectedRange]]);
-    });
+    [self startWithFirstResponder:nil];
 }
 
 - (void)tearDown
 {
-    var inputManager = objj_getMetaClass("_CPNativeInputManager");
+    [[keyWindow fieldEditor:NO forObject:field] setDelegate:nil];
 
-    class_replaceMethod(inputManager, @selector(focusForTextView:), focusForTextView);
-    class_replaceMethod(inputManager, @selector(focusForClipboardOfTextView:), focusForClipboard);
-
-    [[theWindow fieldEditor:NO forObject:field] setDelegate:nil];
+    [super tearDown];
 }
 
 - (BOOL)control:(CPControl)aControl textShouldEndEditing:(CPText)aFieldEditor
@@ -99,28 +66,27 @@
     return fieldEndsEditing;
 }
 
-/*
-    A text view that becomes first responder asks for the focus once the
-    current event is over.
-*/
-- (void)endEvent
+- (BOOL)textShouldEndEditing:(CPText)aText
 {
-    [[CPRunLoop currentRunLoop] limitDateForMode:CPDefaultRunLoopMode];
+    textsAtEndOfEditing.push([[aText string], [aText hasMarkedText]]);
+
+    return textViewEndsEditing;
 }
 
-- (void)makeTextViewFirstResponder
+- (id)focusedView
 {
-    [self assertTrue:[theWindow makeFirstResponder:textView]];
-    [self endEvent];
-    requests = [];
+    return [[CPTextInputContext currentInputContext] client];
 }
 
-- (void)makeAnotherWindowKey
+- (CPWindow)makeAnotherWindowKey
 {
     var otherWindow = [[CPWindow alloc] initWithContentRect:CGRectMake(0.0, 0.0, 100.0, 100.0) styleMask:CPTitledWindowMask];
 
+    [otherWindow setPlatformWindow:platformWindow];
     [otherWindow makeKeyWindow];
-    [self assertFalse:[theWindow isKeyWindow]];
+    [self assertFalse:[keyWindow isKeyWindow]];
+
+    return otherWindow;
 }
 
 - (CPEvent)mouseEventWithType:(CPEventType)aType
@@ -129,136 +95,196 @@
                               location:[textView convertPoint:CGPointMake(100.0, 150.0) toView:nil]
                          modifierFlags:0
                              timestamp:0
-                          windowNumber:[theWindow windowNumber]
+                          windowNumber:[keyWindow windowNumber]
                                context:nil
                            eventNumber:0
                             clickCount:1
                               pressure:0];
 }
 
-// MARK: - Selection
-
-- (void)testASelectionTakesTheFocusInTheFirstResponder
+- (void)clickInTextView
 {
-    [self makeTextViewFirstResponder];
-    [textView setSelectedRange:CPMakeRange(5, 4)];
-
-    [self assert:["text"] equals:requests];
-}
-
-- (void)testASelectionLeavesTheFocusWithAnotherFirstResponder
-{
-    [theWindow makeFirstResponder:field];
-
-    var editor = [theWindow firstResponder];
-
-    [textView setSelectedRange:CPMakeRange(5, 4)];
-    [textView selectAll:nil];
-    [self endEvent];
-
-    [self assert:[] equals:requests];
-    [self assert:editor same:[theWindow firstResponder]];
-    [self assertTrue:CPEqualRanges(CPMakeRange(0, 19), [textView selectedRange]) message:@"the text is selected all the same"];
-}
-
-- (void)testASelectionLeavesTheFocusWithTheKeyWindow
-{
-    [self makeTextViewFirstResponder];
-    [self makeAnotherWindowKey];
-    [textView setSelectedRange:CPMakeRange(5, 4)];
-    [self endEvent];
-
-    [self assert:[] equals:requests];
+    [self deliver:@"PointerPress" forEvent:[self mouseEventWithType:CPLeftMouseDown] with:{}];
+    [self deliver:@"PointerRelease" forEvent:[self mouseEventWithType:CPLeftMouseUp] with:{}];
 }
 
 // MARK: - First responder
 
-- (void)testATextViewTakesTheFocusAsItBecomesFirstResponder
+- (void)testATextViewHasTheFocusWhileItIsFirstResponder
 {
-    [theWindow makeFirstResponder:textView];
-    [self endEvent];
+    [keyWindow makeFirstResponder:textView];
+    [self assert:textView same:[self focusedView]];
+    [self assert:[@"TakeFocus", @"RestoreElement", @"PositionElement"] equals:[self effectNames]];
 
-    [self assert:[""] equals:requests];
+    effects = [];
+    [keyWindow makeFirstResponder:field];
+    [self assertNull:[self focusedView]];
+    [self assert:@"ContextNative" equals:[self stateOf:@"InputContext"].name];
+    [self assert:[@"ReleaseFocus"] equals:[self effectNames]];
+
+    [keyWindow makeFirstResponder:textView];
+    [self assert:textView same:[self focusedView]];
+
+    [textView removeFromSuperview];
+    [self assertNull:[self focusedView]];
 }
 
-/*
-    The browser copies only what is selected in the hidden element.
-*/
-- (void)testAnEarlierSelectionCanBeCopiedOnceTheTextViewIsFirstResponder
+- (void)testAFieldWhoseEditingIsForcedToEndLosesTheFocus
 {
-    [theWindow makeFirstResponder:field];
+    [keyWindow makeFirstResponder:field];
+    [self assert:@"ContextNative" equals:[self stateOf:@"InputContext"].name];
+
+    fieldEndsEditing = NO;
+    [keyWindow endEditingFor:nil];
+
+    [self assert:@"NoContext" equals:[self stateOf:@"InputContext"].name];
+}
+
+- (void)testASelectionInCodeLeavesTheFocusUnchanged
+{
+    [keyWindow makeFirstResponder:field];
+
+    var editor = [keyWindow firstResponder];
+
+    effects = [];
     [textView setSelectedRange:CPMakeRange(5, 4)];
-    [theWindow makeFirstResponder:textView];
-    [self endEvent];
+    [textView selectAll:nil];
+    [self endRunLoopPass];
 
-    [self assert:["text"] equals:requests];
-}
-
-- (void)testATextViewThatIsNoLongerFirstResponderDoesNotTakeTheFocus
-{
-    [theWindow makeFirstResponder:textView];
-    [theWindow makeFirstResponder:field];
-    [self endEvent];
-
-    [self assert:[] equals:requests];
+    [self assert:[] equals:effects];
+    [self assert:editor same:[keyWindow firstResponder]];
+    [self assertTrue:CPEqualRanges(CPMakeRange(0, 19), [textView selectedRange])];
 }
 
 // MARK: - Key window
 
-- (void)testATextViewTakesTheFocusOnlyOnceItsWindowIsKey
+- (void)testATextViewHasTheFocusOnlyWhileItsWindowIsKey
 {
+    [keyWindow makeFirstResponder:textView];
     [self makeAnotherWindowKey];
-    [theWindow makeFirstResponder:textView];
-    [self endEvent];
+    [self assertNull:[self focusedView]];
 
-    [self assert:[] equals:requests];
+    effects = [];
+    [textView setSelectedRange:CPMakeRange(5, 4)];
+    [self endRunLoopPass];
+    [self assert:[] equals:effects];
 
-    [theWindow makeKeyWindow];
-    [self endEvent];
+    [keyWindow makeKeyWindow];
+    [self assert:textView same:[self focusedView]];
 
-    [self assert:[""] equals:requests];
+    var element = [self effectsNamed:@"RestoreElement"].pop();
+
+    [self assert:@"Some text" equals:element.text];
+    [self assertTrue:CPEqualRanges(CPMakeRange(5, 4), element.selection)];
 }
 
-- (void)testTheSelectionCanBeCopiedOnceTheWindowIsKeyAgain
+- (void)testAFirstResponderOfAnotherWindowHasNoFocus
 {
-    [self makeTextViewFirstResponder];
-    [textView setSelectedRange:CPMakeRange(5, 4)];
     [self makeAnotherWindowKey];
-    requests = [];
+    [keyWindow makeFirstResponder:textView];
+    [self assertNull:[self focusedView]];
 
-    [theWindow makeKeyWindow];
-    [self endEvent];
+    [keyWindow makeKeyWindow];
+    [self assert:textView same:[self focusedView]];
+}
 
-    [self assert:["text"] equals:requests];
+- (void)testAChangeInAnotherWindowDoesNotEndTheComposition
+{
+    var otherWindow = [self makeAnotherWindowKey];
+
+    [keyWindow makeKeyWindow];
+    [keyWindow makeFirstResponder:textView];
+    [self compose:@"か"];
+
+    var otherTextView = [[CPTextView alloc] initWithFrame:CGRectMake(0.0, 0.0, 100.0, 100.0)];
+
+    [[otherWindow contentView] addSubview:otherTextView];
+    [otherWindow makeFirstResponder:otherTextView];
+
+    [self assert:textView same:[self focusedView]];
+    [self assertTrue:[textView hasMarkedText]];
+}
+
+// MARK: - End of editing
+
+- (void)testACompositionIsCompleteBeforeTheDelegateDecidesOnTheEndOfEditing
+{
+    [textView setDelegate:self];
+    [keyWindow makeFirstResponder:textView];
+    [self compose:@"か"];
+    [keyWindow makeFirstResponder:field];
+
+    [self assertValue:[[@"かSome text to select", false]] equals:textsAtEndOfEditing];
+}
+
+- (void)testATextViewThatRefusesToEndEditingRetainsTheFocus
+{
+    [textView setDelegate:self];
+    [keyWindow makeFirstResponder:textView];
+    [self compose:@"か"];
+    textViewEndsEditing = NO;
+
+    [self assertFalse:[keyWindow makeFirstResponder:field]];
+    [self assert:textView same:[keyWindow firstResponder]];
+    [self assert:textView same:[self focusedView]];
+
+    [self deliver:@"Text" with:{ text: @"x" }];
+    [self assert:@"かxSome text to select" equals:[textView string]];
+}
+
+// MARK: - Editability
+
+- (void)testATextViewHasTheFocusOnlyWhileItsTextCanBeEdited
+{
+    var layoutManager = [textView layoutManager],
+        textStorage = [textView textStorage];
+
+    [keyWindow makeFirstResponder:textView];
+
+    [textView setEditable:NO];
+    [self assertNull:[self focusedView] message:@"read-only"];
+    [textView setEditable:YES];
+    [self assert:textView same:[self focusedView]];
+
+    [textStorage removeLayoutManager:layoutManager];
+    [self assertNull:[self focusedView] message:@"no text storage"];
+    [textStorage addLayoutManager:layoutManager];
+    [self assert:textView same:[self focusedView]];
+
+    [textView _setPlaceholderString:@"Placeholder"];
+    [self assertNull:[self focusedView] message:@"placeholder"];
+    [textView _setPlaceholderString:nil];
+    [self assert:textView same:[self focusedView]];
+
+    [textView setSelectable:NO];
+    [self assertNull:[self focusedView] message:@"not selectable"];
 }
 
 // MARK: - Presses
 
-/*
-    A tablet shows its keyboard only when the focus moves during the press.
-*/
-- (void)testAPressTakesTheFocusAtOnce
+- (void)testAPressTakesTheFocusBeforeItsEventEnds
 {
-    [self makeTextViewFirstResponder];
-    [textView mouseDown:[self mouseEventWithType:CPLeftMouseDown]];
+    [keyWindow makeFirstResponder:field];
+    effects = [];
 
-    [self assert:[""] equals:requests];
+    [self deliver:@"PointerPress" forEvent:[self mouseEventWithType:CPLeftMouseDown] with:{}];
 
-    [textView mouseUp:[self mouseEventWithType:CPLeftMouseUp]];
+    [self assert:textView same:[self focusedView]];
+    [self assert:[@"TakeFocus", @"RestoreElement", @"PositionElement", @"PreventDefault"] equals:[self effectNames]];
+
+    [self deliver:@"PointerRelease" forEvent:[self mouseEventWithType:CPLeftMouseUp] with:{}];
 }
 
 - (void)testAPressLeavesTheFocusWithAFieldThatRefusesToEndEditing
 {
-    [theWindow makeFirstResponder:field];
+    [keyWindow makeFirstResponder:field];
     fieldEndsEditing = NO;
 
-    [self assertFalse:[theWindow makeFirstResponder:textView]];
+    [self clickInTextView];
+    [self endRunLoopPass];
 
-    [textView mouseDown:[self mouseEventWithType:CPLeftMouseDown]];
-    [textView mouseUp:[self mouseEventWithType:CPLeftMouseUp]];
-    [self endEvent];
-
-    [self assert:[] equals:requests];
+    [self assert:@"ContextNative" equals:[self stateOf:@"InputContext"].name];
+    [self assert:[] equals:[self effectsNamed:@"TakeFocus"]];
 }
 
 @end

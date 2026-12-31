@@ -65,7 +65,6 @@
 
 - (void)testOnlyTheDifferingPartOfTheTextIsWritten
 {
-    /* [previous text, new text, change] */
     var changes = [
         [@"caf", @"cafe", [3, 0, @"e"]],
         [@"cafe", @"caf", [3, 1, @""]],
@@ -172,6 +171,11 @@
 
     [self assert:@"true" equals:attributes.contenteditable];
     [self assertFalse:("aria-hidden" in attributes)];
+}
+
+- (void)testTheElementRemainsWhenThePageIsCleared
+{
+    [self assert:@"cpdontremove" equals:page.body.firstChild.className];
 }
 
 - (void)testARemovedElementLeavesTheDocument

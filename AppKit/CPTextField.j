@@ -30,7 +30,6 @@
 
 @class CPMenuItem
 @class CPPasteboard
-@class CPPlatformPasteboard
 @class CPScrollView
 
 @global CPApp
@@ -326,6 +325,15 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 - (BOOL)_editsTextInFieldEditor
 {
     return [self _usesFieldEditor] && ([self isEditable] || [self isSelectable]);
+}
+
+/*
+    A field without an associated editor, such as a CPTokenField, uses its own
+    input element for text entry.
+*/
+- (BOOL)_usesNativeTextInput
+{
+    return ![self _usesFieldEditor];
 }
 
 /*
@@ -1500,31 +1508,23 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     _contextMenuSelectedRange = ([self isEditable] || [self _editsTextInFieldEditor]) ? CPMakeRangeCopy([self selectedRange]) : nil;
 
     /*
-        The items are enabled here, not by automatic validation, because Cut and Copy also need
-        the Clipboard API. Validation through the responder chain would apply that condition to
-        the application's Edit menu too, and so block the key equivalents, which work without it.
+        Prevents automatic validation from disabling Cut and Copy. The field can
+        lose its selection when the menu opens, but both commands apply to
+        _contextMenuSelectedRange.
     */
     [menu setAutoenablesItems:NO];
 
-    var canWriteToSystemClipboard = [CPPlatformPasteboard _canWriteToSystemClipboard],
-        items = [menu itemArray];
+    var items = [menu itemArray];
 
     for (var i = 0, count = [items count]; i < count; i++)
     {
-        var item = items[i],
-            action = [item action];
+        var item = items[i];
 
         if ([item isSeparatorItem])
             continue;
 
         [item setTarget:self];
-
-        var isEnabled = !![self validateUserInterfaceItem:item];
-
-        if (action === @selector(cut:) || action === @selector(copy:))
-            isEnabled = isEnabled && canWriteToSystemClipboard;
-
-        [item setEnabled:isEnabled];
+        [item setEnabled:!![self validateUserInterfaceItem:item]];
     }
 
     return menu;
@@ -2594,7 +2594,6 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
         return [[self currentEditor] copy:sender];
     }
 
-    // First write to the Cappuccino clipboard.
     var stringToCopy = nil;
 
     if ([self isEditable])
@@ -2603,10 +2602,8 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
 
         var selectedRange = [self selectedRange];
 
-        if (selectedRange.length < 1)
-            return;
-
-        stringToCopy = [_stringValue substringWithRange:selectedRange];
+        if (selectedRange.length > 0)
+            stringToCopy = [[self _inputElement].value substringWithRange:selectedRange];
     }
     else
     {
@@ -2618,25 +2615,13 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
         }
     }
 
+    if (!stringToCopy)
+        return;
+
     var pasteboard = [CPPasteboard generalPasteboard];
 
     [pasteboard declareTypes:[CPStringPboardType] owner:nil];
     [pasteboard setString:stringToCopy forType:CPStringPboardType];
-
-    if ([CPPlatform isBrowser])
-    {
-        // Then also allow the browser to capture the copied text into the system clipboard.
-        [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
-    }
-
-    /*
-        A key equivalent comes with the browser's own clipboard event, which puts the text on the
-        system clipboard. A click on a menu item does not, so the text goes there through the
-        asynchronous Clipboard API. Without it, a paste with the key equivalent would insert the
-        old contents of the system clipboard.
-    */
-    if (stringToCopy)
-        [CPPlatformPasteboard _copyStringToSystemClipboard:stringToCopy forActionOfSender:sender];
 }
 
 - (void)cut:(id)sender
@@ -2651,23 +2636,7 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     }
 
     [self copy:sender];
-
-    if (![self isEditable])
-        return;
-
-    if (![[CPApp currentEvent] _platformIsEffectingCutOrPaste])
-    {
-        [self deleteBackward:sender];
-    }
-    else
-    {
-        // Allow the browser's standard cut handling. This should also result in the deleteBackward: happening.
-        [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
-
-        // If we don't have an oninput listener, we won't detect the change made by the cut and need to fake a key up "soon".
-        if (!CPFeatureIsCompatible(CPInputOnInputEventFeature))
-            [CPTimer scheduledTimerWithTimeInterval:0.0 target:self selector:@selector(keyUp:) userInfo:nil repeats:NO];
-    }
+    [self delete:sender];
 }
 
 - (void)paste:(id)sender
@@ -2678,32 +2647,13 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     if ([self _editsTextInFieldEditor])
         return [[self currentEditor] paste:sender];
 
-    if (![[CPApp currentEvent] _platformIsEffectingCutOrPaste])
-    {
-        var pasteboard = [CPPasteboard generalPasteboard];
+    var pasteboard = [CPPasteboard generalPasteboard];
 
-        if (![[pasteboard types] containsObject:CPStringPboardType])
-            return;
+    if (![[pasteboard types] containsObject:CPStringPboardType])
+        return;
 
-        [self deleteBackward:sender];
-
-        var selectedRange = [self selectedRange],
-            pasteString = [pasteboard stringForType:CPStringPboardType],
-            newValue = [_stringValue stringByReplacingCharactersInRange:selectedRange withString:pasteString];
-
-        [self setStringValue:newValue];
-        [self _didEdit];
-        [self setSelectedRange:CPMakeRange(selectedRange.location + pasteString.length, 0)];
-    }
-    // If we don't have an oninput listener, we won't detect the change made by the cut and need to fake a key up "soon".
-    else
-    {
-        // Allow the browser's standard paste handling.
-        [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
-
-        if (!CPFeatureIsCompatible(CPInputOnInputEventFeature))
-            [CPTimer scheduledTimerWithTimeInterval:0.0 target:self selector:@selector(keyUp:) userInfo:nil repeats:NO];
-    }
+    [self _replaceCharactersInRange:[self selectedRange]
+                     withCharacters:[pasteboard stringForType:CPStringPboardType] || @""];
 }
 
 - (CPRange)selectedRange
@@ -2885,11 +2835,11 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
     else
     {
         [self _setObjectValue:newValue useFormatter:NO];
-        [self setSelectedRange:CPMakeRange(range.location, 0)];
+        [self setSelectedRange:CPMakeRange(range.location + characters.length, 0)];
 
         if (CPDOMAvailable)
         {
-            // Since we just performed the deletion manually, we don't need the browser to do anything else.
+            /* Prevents the browser from making the same change in the input element. */
             [[[self window] platformWindow] _propagateCurrentDOMEvent:NO];
         }
     }

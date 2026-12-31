@@ -27,7 +27,6 @@
 @import "CPCompatibility.j"
 
 @class CPMenu
-@class CPPlatformPasteboard
 @class CPWindow
 
 @global CPApp
@@ -36,6 +35,18 @@
 
 var PrimaryPlatformWindow   = NULL;
 
+/*
+    Represents a browser window, in which it displays instances of CPWindow.
+
+    The primary platform window represents the browser window in which the
+    application was started. It displays every CPWindow that is not assigned to
+    another CPPlatformWindow.
+
+    Each additional CPPlatformWindow opens its own browser window. All of these
+    browser windows belong to the same application instance, and share its objects
+    and its run loop. The method setPlatformWindow: of CPWindow moves a window from
+    one to another.
+*/
 @implementation CPPlatformWindow : CPObject
 {
     CGRect                  _contentRect;
@@ -51,7 +62,6 @@ var PrimaryPlatformWindow   = NULL;
 
     DOMElement              _DOMBodyElement;
     BOOL                    _paintsCanvasBackground;
-    DOMElement              _DOMFocusElement;
     DOMElement              _DOMEventGuard;
     DOMElement              _DOMScrollingElement;
     id                      _hideDOMScrollingElementTimeout;
@@ -67,15 +77,8 @@ var PrimaryPlatformWindow   = NULL;
     CPTimeInterval          _lastMouseUp;
     CPTimeInterval          _lastMouseDown;
 
-    Object                  _charCodes;
-    unsigned                _keyCode;
-    unsigned                _lastKey;
-
-    BOOL                    _DOMEventMode;
-
-    CPPlatformPasteboard    _platformPasteboard;
-
-    CPString                _overriddenEventType;
+    BOOL                    _DOMEventMode;              // YES while the browser tracks the mouse in a text field.
+    BOOL                    _preventsContextMenu;       // YES if the browser's context menu is prevented.
 
     CPWindow                _currentKeyWindow;
     CPWindow                _previousKeyWindow;
@@ -127,10 +130,6 @@ var PrimaryPlatformWindow   = NULL;
         {
             _windowLevels = [];
             _windowLayers = @{};
-
-            _charCodes = {};
-
-            _platformPasteboard = [CPPlatformPasteboard new];
         }
     }
 

@@ -733,8 +733,10 @@ CPEraDatePickerElementFlag              = 0x0100;
 */
 - (void)keyDown:(CPEvent)anEvent
 {
-    if (_isTextual)
+    if (_isTextual && [self isEnabled])
         [_datePickerComponent keyDown:anEvent];
+    else
+        [super keyDown:anEvent];
 }
 
 @end

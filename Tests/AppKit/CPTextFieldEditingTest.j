@@ -369,6 +369,9 @@
 
     var menu = [field menuForEvent:nil];
 
+    [self assertTrue:[[menu itemAtIndex:0] isEnabled] message:@"Cut"];
+    [self assertTrue:[[menu itemAtIndex:1] isEnabled] message:@"Copy"];
+
     [editor setSelectedRange:CPMakeRange(8, 0)];
     [field copy:[menu itemAtIndex:1]];
 

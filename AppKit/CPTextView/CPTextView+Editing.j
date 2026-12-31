@@ -48,13 +48,21 @@
 // MARK: The steps of a change
 
 /* @ignore
-    Returns whether the text in aRange may change. Asks the delegate whether editing may begin, if it has not
-    begun yet, and then about this change.
+    Returns whether the text in aRange may change. Asks the delegate for permission
+    to begin editing, if necessary, and to make this change.
+
+    Accepts any marked text before a permitted change. The composition then
+    precedes this change on the undo stack.
     @param aString the new text, or nil if only attributes change
 */
 - (BOOL)_shouldBeginChangingTextInRange:(CPRange)aRange replacementString:(CPString)aString
 {
-    return [self _didBeginEditing] && [self shouldChangeTextInRange:CPMakeRangeCopy(aRange) replacementString:aString];
+    if (![self _didBeginEditing] || ![self shouldChangeTextInRange:CPMakeRangeCopy(aRange) replacementString:aString])
+        return NO;
+
+    [self _acceptMarkedText];
+
+    return YES;
 }
 
 - (BOOL)_didBeginEditing
@@ -62,7 +70,7 @@
     if (!_firstResponderButNotEditingYet)
         return YES;
 
-    if (![self _sendDelegateTextShouldBeginEditing])
+    if (![self isEditable] || ![self _sendDelegateTextShouldBeginEditing])
         return NO;
 
     [[CPNotificationCenter defaultCenter] postNotificationName:CPTextDidBeginEditingNotification object:self];
@@ -86,7 +94,14 @@
 - (void)_changeTextInRange:(CPRange)aRange toAttributedString:(CPAttributedString)aString selectionRangeAfterUndo:(CPRange)aSelectionRange
 {
     [self _registerUndoOfReplacingRange:aRange withAttributedString:aString selectionRange:aSelectionRange];
+    [self _replaceTextInRange:aRange withAttributedString:aString];
+}
 
+/* @ignore
+    Replaces the characters in aRange, and notifies the observers and the binding of objectValue.
+*/
+- (void)_replaceTextInRange:(CPRange)aRange withAttributedString:(CPAttributedString)aString
+{
     [self willChangeValueForKey:@"objectValue"];
     [_textStorage replaceCharactersInRange:CPMakeRangeCopy(aRange) withAttributedString:aString];
     [self didChangeValueForKey:@"objectValue"];
@@ -120,19 +135,30 @@
 
 - (void)insertText:(CPString)aString
 {
-    var isAttributed = [aString isKindOfClass:CPAttributedString],
-        string = isAttributed ? [aString string] : aString;
+    var string = [aString isKindOfClass:CPAttributedString] ? [aString string] : aString;
 
     if (![self _shouldBeginChangingTextInRange:_selectionRange replacementString:string])
         return;
 
-    // Only rich text takes the attributes of the new text.
-    if (isAttributed && [self isRichText])
-        [aString _addTextAttachmentViews];
-    else
-        aString = [[CPAttributedString alloc] initWithString:string attributes:_typingAttributes];
+    var text = [self _attributedStringForInsertingText:aString];
 
-    [self _insertAttributedString:aString inRange:CPMakeRangeCopy(_selectionRange) insertionPoint:_selectionRange.location + [aString length]];
+    [self _insertAttributedString:text inRange:CPMakeRangeCopy(_selectionRange) insertionPoint:_selectionRange.location + [text length]];
+}
+
+/* @ignore
+    Returns aString, a string or an attributed string, with the attributes that it will have in the text. Only rich
+    text takes those of an attributed string. All other text has the typing attributes.
+*/
+- (CPAttributedString)_attributedStringForInsertingText:(id)aString
+{
+    var isAttributed = [aString isKindOfClass:CPAttributedString];
+
+    if (!isAttributed || ![self isRichText])
+        return [[CPAttributedString alloc] initWithString:isAttributed ? [aString string] : aString attributes:_typingAttributes];
+
+    [aString _addTextAttachmentViews];
+
+    return aString;
 }
 
 /* @ignore

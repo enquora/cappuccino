@@ -232,7 +232,16 @@
 
     // charRange can also hold characters of which only the attributes have changed.
     if (mask & CPTextStorageEditedCharacters)
-        [self _replaceCharactersOfTemporaryAttributesInRange:[textStorage _rangeOfEditedCharacters] changeInLength:delta];
+    {
+        var editedRange = [textStorage _rangeOfEditedCharacters];
+
+        [self _replaceCharactersOfTemporaryAttributesInRange:editedRange changeInLength:delta];
+
+        [self _textViews].forEach(function(aTextView)
+        {
+            [aTextView _textStorageDidReplaceCharactersInRange:editedRange changeInLength:delta];
+        });
+    }
 
     // Lines whose layout was already invalid are laid out as well. Their characters can have other indexes now,
     // so the whole text is taken.

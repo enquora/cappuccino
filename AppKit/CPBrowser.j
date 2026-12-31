@@ -134,6 +134,8 @@ CPBrowserUserColumnResizing = 2;
     CPInteger               _columnResizingType;
     CPInteger               _maxVisibleColumns;
     CPArray                 _emptyColumns;
+
+    CPEvent                 _eventSentToColumn;     // Key press being handled by a column's table view, or nil.
 }
 
 + (CPString)defaultThemeClass
@@ -911,14 +913,15 @@ CPBrowserUserColumnResizing = 2;
 
 - (void)keyDown:(CPEvent)anEvent
 {
-    if (![self isEnabled])
-        return [super keyDown:anEvent];
-
     var key = [anEvent charactersIgnoringModifiers],
         column = [self selectedColumn];
 
-    if (column === CPNotFound)
-        return;
+    /*
+        Prevents an infinite recursion: the table view of a column passes
+        unhandled key presses back to its CPBrowser.
+    */
+    if (![self isEnabled] || column === CPNotFound || anEvent === _eventSentToColumn)
+        return [super keyDown:anEvent];
 
     if (key === CPLeftArrowFunctionKey || key === CPRightArrowFunctionKey)
     {
@@ -933,7 +936,18 @@ CPBrowserUserColumnResizing = 2;
             [self selectRow:0 inColumn:column + 1];
     }
     else
-        [_tableViews[column] keyDown:anEvent];
+    {
+        _eventSentToColumn = anEvent;
+
+        try
+        {
+            [_tableViews[column] keyDown:anEvent];
+        }
+        finally
+        {
+            _eventSentToColumn = nil;
+        }
+    }
 }
 
 // SIZING

@@ -36,7 +36,10 @@
 @import "CPCibLoading.j"
 @import "CPPanel.j"
 @import "CPPlatform.j"
+@import "CPPlatformWindow+Input.j"
+@import "CPTextInputContext.j"
 @import "CPWindowController.j"
+@import "_CPInputManager.j"
 @import "_CPPopoverWindow.j"
 
 @global CPWindowObjectList
@@ -163,6 +166,11 @@ var CPApplicationDelegate_applicationShouldTerminate_           = 1 << 0,
         _eventListenerInsertionIndex = 0;
 
         _windows = [[CPNull null]];
+
+        var inputManager = [[_CPInputManager alloc] initWithApplication:self
+                                                                adapter:[CPPlatformWindow _textInputAdapter]];
+
+        [_CPInputManager setSharedInputManager:inputManager];
     }
 
     return self;
@@ -682,6 +690,8 @@ var CPApplicationDelegate_applicationShouldTerminate_           = 1 << 0,
 
     if (theWindow)
         [theWindow sendEvent:anEvent];
+    else if ([anEvent type] === CPKeyDown)
+        [self noResponderFor:@selector(keyDown:)];
 }
 
 /*!
@@ -1124,11 +1134,12 @@ var CPApplicationDelegate_applicationShouldTerminate_           = 1 << 0,
 }
 
 /*!
-    Sends an action to a target.
+    Sends an action to a target. A paste action can be sent after this method has
+    returned, once the general pasteboard is up to date.
     @param anAction the action to send
     @param aTarget the target for the action
     @param aSender the action sender
-    @return \c YES
+    @return \c YES if the action has a target
 */
 - (BOOL)sendAction:(SEL)anAction to:(id)aTarget from:(id)aSender
 {
@@ -1136,6 +1147,9 @@ var CPApplicationDelegate_applicationShouldTerminate_           = 1 << 0,
 
     if (!target)
         return NO;
+
+    if ([[_CPInputManager sharedInputManager] requestsPasteForAction:anAction to:aTarget from:aSender])
+        return YES;
 
     [target performSelector:anAction withObject:aSender];
 
@@ -1588,7 +1602,7 @@ var _CPEventListenerMake = function(anEventMask, aCallback, shouldDequeue)
     return { _mask:anEventMask, _callback:aCallback, _dequeue:shouldDequeue };
 };
 
-// Make this a global for use in CPPlatformWindow+DOM.j.
+// Make this a global for use in CPPlatformWindow+Input.j.
 _CPRunModalLoop = function(anEvent)
 {
     [CPApp setCallback:_CPRunModalLoop forNextEventMatchingMask:CPAnyEventMask untilDate:nil inMode:0 dequeue:YES];

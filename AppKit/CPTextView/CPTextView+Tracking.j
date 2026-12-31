@@ -32,8 +32,6 @@
 @import "CPMenu.j"
 @import "CPTextViewCore.j"
 
-@class _CPNativeInputManager
-
 @global CPApp
 
 /*
@@ -50,16 +48,6 @@
     if (![self isSelectable])
         return;
 
-    /*
-        A tablet shows its keyboard only when the focus moves during the press.
-
-        2026-12-22: The focus moved even if the press had not made the text view
-        first responder, because a field refused to end editing.
-    */
-    if ([self _isFocused])
-        [_CPNativeInputManager focusForClipboardOfTextView:self];
-
-    [_CPNativeInputManager cancelCurrentInputSessionIfNeeded];
     [_caret hide];
 
     var location = [self _characterIndexAtWindowPoint:[event locationInWindow]],

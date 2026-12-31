@@ -29,6 +29,8 @@
 @import "CPTextField.j"
 @import "CPTextViewCore.j"
 
+@class _CPInputManager
+
 /*
     The text of a text view can be bound as a value or as an attributed string. If there is no value to show, for
     example because nothing is selected in a table, the binding gives the text view a placeholder.
@@ -51,6 +53,9 @@
     _placeholderString = aString;
 
     [self setString:[[CPAttributedString alloc] initWithString:_placeholderString attributes:@{CPForegroundColorAttributeName:[CPColor colorWithRed:0.66 green:0.66 blue:0.66 alpha:1]}]];
+
+    /* Updates the current input context. A text view with a placeholder has none. */
+    [[_CPInputManager sharedInputManager] updateContext];
 }
 
 /* @ignore

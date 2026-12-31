@@ -28,6 +28,10 @@
 
 @class CPKeyBinding
 @class CPMenu
+@class CPPlatformWindow
+@class _CPInputManager
+
+@global CPApp
 
 CPDeleteKeyCode         = 8;
 CPTabKeyCode            = 9;
@@ -101,10 +105,16 @@ CPDeleteForwardKeyCode  = 46;
 }
 
 /*!
-    Called to interpret a series of key events. A key that has a command in the key bindings sends
-    it with -doCommandBySelector:, and a key that stands for text sends -insertText:. Any other key,
-    such as a function key without a command, sends nothing.
+    Interprets a series of key presses as commands or text.
+
+    A view with an input context, such as an editable CPTextView, passes each key
+    press to this context. Any other responder receives \c doCommandBySelector: for
+    each command of a key binding, and \c insertText: for a key that produces text.
+
+    \c noResponderFor: is sent for a key with neither, such as a function key
+    without a key binding.
     @param events an array of key CPEvents
+    @see -[CPView inputContext]
 */
 - (void)interpretKeyEvents:(CPArray)events
 {
@@ -112,31 +122,53 @@ CPDeleteForwardKeyCode  = 46;
         count = [events count];
 
     for (; index < count; ++index)
+        if (![self _interpretKeyEvent:events[index]])
+            [self noResponderFor:@selector(keyDown:)];
+}
+
+/*
+    Returns NO if the key has neither a key binding nor text.
+*/
+- (BOOL)_interpretKeyEvent:(CPEvent)anEvent
+{
+    var inputContext = [self respondsToSelector:@selector(inputContext)] ? [self inputContext] : nil;
+
+    if (inputContext)
+        return [inputContext handleEvent:anEvent];
+
+    var selectorNames = [CPKeyBinding selectorsForKey:[anEvent charactersIgnoringModifiers]
+                                        modifierFlags:[anEvent modifierFlags]];
+
+    if (selectorNames)
     {
-        var event = events[index],
-            modifierFlags = [event modifierFlags],
-            character = [event charactersIgnoringModifiers],
-            selectorNames = [CPKeyBinding selectorsForKey:character modifierFlags:modifierFlags];
+        for (var i = 0; i < selectorNames.length; i++)
+            if (selectorNames[i])
+                [self doCommandBySelector:CPSelectorFromString(selectorNames[i])];
 
-        if (selectorNames)
-        {
-            for (var s = 0, scount = selectorNames.length; s < scount; s++)
-            {
-                var selector = selectorNames[s];
-                if (!selector)
-                    continue;
-
-                [self doCommandBySelector:CPSelectorFromString(selector)];
-            }
-        }
-        /*
-            2026-12-23: Problem: a function key, a media key or a dead key deleted the selected text
-            of a text view, and cleared Redo. Cause: every key without a command was sent as text.
-            These keys had no characters, so an empty string replaced the selection.
-        */
-        else if ([event _hasText] && [self respondsToSelector:@selector(insertText:)])
-            [self insertText:[event characters]];
+        return YES;
     }
+
+    /*
+        Keys without text leave the selected text unchanged. For example, a media key
+        has an empty string, and insertText: with an empty string deletes the
+        selected text.
+    */
+    if ([anEvent _hasText] && [self respondsToSelector:@selector(insertText:)])
+    {
+        [self insertText:[anEvent characters]];
+
+        return YES;
+    }
+
+    return NO;
+}
+
+- (void)_passEvent:(CPEvent)anEvent withSelector:(SEL)anEventSelector
+{
+    if (_nextResponder)
+        [_nextResponder performSelector:anEventSelector withObject:anEvent];
+    else
+        [self noResponderFor:anEventSelector];
 }
 
 /*!
@@ -145,7 +177,7 @@ CPDeleteForwardKeyCode  = 46;
 */
 - (void)mouseDown:(CPEvent)anEvent
 {
-    [_nextResponder performSelector:_cmd withObject:anEvent];
+    [self _passEvent:anEvent withSelector:_cmd];
 }
 
 /*!
@@ -154,7 +186,7 @@ CPDeleteForwardKeyCode  = 46;
 */
 - (void)rightMouseDown:(CPEvent)anEvent
 {
-    [_nextResponder performSelector:_cmd withObject:anEvent];
+    [self _passEvent:anEvent withSelector:_cmd];
 }
 
 /*!
@@ -164,7 +196,7 @@ CPDeleteForwardKeyCode  = 46;
 */
 - (void)mouseDragged:(CPEvent)anEvent
 {
-    [_nextResponder performSelector:_cmd withObject:anEvent];
+    [self _passEvent:anEvent withSelector:_cmd];
 }
 
 /*!
@@ -173,7 +205,7 @@ CPDeleteForwardKeyCode  = 46;
 */
 - (void)mouseUp:(CPEvent)anEvent
 {
-    [_nextResponder performSelector:_cmd withObject:anEvent];
+    [self _passEvent:anEvent withSelector:_cmd];
 }
 
 /*!
@@ -182,7 +214,7 @@ CPDeleteForwardKeyCode  = 46;
 */
 - (void)rightMouseUp:(CPEvent)anEvent
 {
-    [_nextResponder performSelector:_cmd withObject:anEvent];
+    [self _passEvent:anEvent withSelector:_cmd];
 }
 
 /*!
@@ -191,12 +223,12 @@ CPDeleteForwardKeyCode  = 46;
 */
 - (void)mouseMoved:(CPEvent)anEvent
 {
-    [_nextResponder performSelector:_cmd withObject:anEvent];
+    [self _passEvent:anEvent withSelector:_cmd];
 }
 
 - (void)mouseEntered:(CPEvent)anEvent
 {
-    [_nextResponder performSelector:_cmd withObject:anEvent];
+    [self _passEvent:anEvent withSelector:_cmd];
 }
 
 /*!
@@ -205,7 +237,7 @@ CPDeleteForwardKeyCode  = 46;
 */
 - (void)mouseExited:(CPEvent)anEvent
 {
-    [_nextResponder performSelector:_cmd withObject:anEvent];
+    [self _passEvent:anEvent withSelector:_cmd];
 }
 
 /*!
@@ -226,7 +258,7 @@ CPDeleteForwardKeyCode  = 46;
 */
 - (void)scrollWheel:(CPEvent)anEvent
 {
-    [_nextResponder performSelector:_cmd withObject:anEvent];
+    [self _passEvent:anEvent withSelector:_cmd];
 }
 
 /*!
@@ -235,7 +267,7 @@ CPDeleteForwardKeyCode  = 46;
 */
 - (void)keyDown:(CPEvent)anEvent
 {
-    [_nextResponder performSelector:_cmd withObject:anEvent];
+    [self _passEvent:anEvent withSelector:_cmd];
 }
 
 /*!
@@ -244,7 +276,7 @@ CPDeleteForwardKeyCode  = 46;
 */
 - (void)keyUp:(CPEvent)anEvent
 {
-    [_nextResponder performSelector:_cmd withObject:anEvent];
+    [self _passEvent:anEvent withSelector:_cmd];
 }
 
 /*!
@@ -253,7 +285,7 @@ CPDeleteForwardKeyCode  = 46;
 */
 - (void)flagsChanged:(CPEvent)anEvent
 {
-    [_nextResponder performSelector:_cmd withObject:anEvent];
+    [self _passEvent:anEvent withSelector:_cmd];
 }
 
 /*!
@@ -375,11 +407,19 @@ CPDeleteForwardKeyCode  = 46;
 
 // Terminating the responder chain
 /*!
-    Called when an event finds no suitable responder.
-    @param anEventSelector the command that failed
+    Sent to the last responder of the responder chain if no responder handles an
+    event, and to a responder that cannot interpret a key press.
+
+    The default implementation leaves a browser shortcut that the application does
+    not handle, such as Command-R, to the browser, unless the application has
+    reserved the key.
+    @param anEventSelector the selector of the event, such as \c keyDown:
+    @see +[CPPlatformWindow preventCharacterKeysFromPropagating:]
 */
 - (void)noResponderFor:(SEL)anEventSelector
 {
+    if (anEventSelector === @selector(keyDown:) && ![CPPlatformWindow _preventsKeyOfEvent:[CPApp currentEvent]])
+        [[_CPInputManager sharedInputManager] noResponderForCurrentEvent];
 }
 
 @end

@@ -41,15 +41,18 @@
 // MARK: Drawing the text
 
 /* @ignore
-    Views are laid out before any view is drawn. Text whose layout has been invalidated gets its new layout
-    here at the latest. It can change the height of the text view, and marks all of the text view for drawing.
-    Both would come too late in -drawRect:.
+    Completes the layout of invalidated text before any view is drawn. Layout can
+    change the height of the text view, and marks the entire view for display.
+
+    Notifies the input context that the coordinates of characters may have
+    changed. Every change of the text or its layout causes this message.
 */
 - (void)layoutSubviews
 {
     [super layoutSubviews];
 
     [_layoutManager ensureLayoutForTextContainer:_textContainer];
+    [[self inputContext] invalidateCharacterCoordinates];
 }
 
 - (void)displayRectIgnoringOpacity:(CGRect)aRect inContext:(CPGraphicsContext)aGraphicsContext

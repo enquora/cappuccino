@@ -117,6 +117,8 @@
 @import "CPTextAttachment.j"
 @import "CPTextField.j"
 @import "CPTextFieldCell.j"
+@import "CPTextInputClient.j"
+@import "CPTextInputContext.j"
 @import "CPTextList.j"
 @import "CPTextView.j"
 @import "CPTokenField.j"

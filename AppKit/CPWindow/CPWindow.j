@@ -57,6 +57,7 @@
 @class CPToolbar
 @class CPViewController
 @class CPWindowController
+@class _CPInputManager
 @class _CPWindowFrameAnimation
 @class _CPWindowFrameAnimationDelegate
 @class _CPWindowToolbarAnimation
@@ -1918,6 +1919,35 @@ CPTexturedBackgroundWindowMask
     if (_firstResponder === aResponder)
         return YES;
 
+    /*
+        Completes a composition in progress, for example if the user clicks in
+        another view while entering Japanese text. The first responder and its
+        delegate then validate the complete text before editing ends.
+    */
+    [self _endInputContext];
+
+    try
+    {
+        return [self _replaceFirstResponderWithResponder:aResponder];
+    }
+    finally
+    {
+        [[_CPInputManager sharedInputManager] updateContext];
+    }
+}
+
+/*
+    Ends the current input context if the receiver is the key window. The context
+    belongs to the first responder of the key window.
+*/
+- (void)_endInputContext
+{
+    if ([self isKeyWindow])
+        [[_CPInputManager sharedInputManager] endContext];
+}
+
+- (BOOL)_replaceFirstResponderWithResponder:(CPResponder)aResponder
+{
     if (![_firstResponder resignFirstResponder])
         return NO;
 
@@ -2059,6 +2089,7 @@ CPTexturedBackgroundWindowMask
 
     var center = [CPNotificationCenter defaultCenter];
 
+    [self _endInputContext];
     _firstResponder = self;
 
     [center postNotificationName:_CPWindowDidChangeFirstResponderNotification object:self];
@@ -2539,6 +2570,7 @@ CPTexturedBackgroundWindowMask
     [self _setupFirstResponder];
     _hasBecomeKeyWindow = YES;
     _platformWindow._currentKeyWindow = self;
+    [[_CPInputManager sharedInputManager] updateContext];
 
     [_windowView noteKeyWindowStateChanged];
 
@@ -2638,6 +2670,8 @@ CPTexturedBackgroundWindowMask
 */
 - (void)resignKeyWindow
 {
+    [self _endInputContext];
+
     if (_firstResponder !== self && [_firstResponder respondsToSelector:@selector(resignKeyWindow)])
         [_firstResponder resignKeyWindow];
 

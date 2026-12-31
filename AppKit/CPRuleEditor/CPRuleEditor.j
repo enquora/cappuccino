@@ -1213,6 +1213,8 @@ TODO: implement
     }
 
     _isKeyDown = YES;
+
+    [super keyDown:event];
 }
 
 - (void)keyUp:(CPEvent)event
@@ -1223,6 +1225,8 @@ TODO: implement
     }
 
     _isKeyDown = NO;
+
+    [super keyUp:event];
 }
 
 - (_CPRuleEditorViewSliceDropSeparator)_createSliceDropSeparator

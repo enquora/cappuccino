@@ -86,9 +86,6 @@ var _CPEventPeriodicEventPeriod         = 0,
     float               _scrollingDeltaY;
     BOOL                _hasPreciseScrollingDeltas;
 
-    BOOL                _suppressCappuccinoCut;
-    BOOL                _suppressCappuccinoPaste;
-
     CPTrackingArea      _trackingArea;
 }
 
@@ -637,29 +634,6 @@ var _CPEventPeriodicEventPeriod         = 0,
 
     return YES;
 }
-
-/*
-    Returns YES if the key press is a command or an action and therefore
-    produces no text.
-*/
-- (BOOL)_isActionOrCommandEvent
-{
-    return ![self _hasText];
-}
-
-/*!
-    Return YES if this event is a part of processing a browser controlled cut or paste event
-    where the browser will go ahead and do the work of cutting or pasting within the input
-    element after processing of this event. The implication is that it should not be done by
-    the CPTextField (or whatever else is controlling the input) since this would result in
-    nothing being cut (because the field already cut the text out), or a double paste
-    (because the field pasted as well as the browser).
-*/
-- (BOOL)_platformIsEffectingCutOrPaste
-{
-    return _suppressCappuccinoCut || _suppressCappuccinoPaste;
-}
-
 
 /*!
     Generates periodic events every \c aPeriod seconds.

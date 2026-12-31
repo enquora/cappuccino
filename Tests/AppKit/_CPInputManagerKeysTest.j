@@ -45,17 +45,6 @@
     [super tearDown];
 }
 
-- (CPArray)pressKey:(CPString)someCharacters modifierFlags:(unsigned)someFlags kind:(CPString)aKind
-{
-    effects = [];
-
-    [self deliver:@"KeyPress"
-         forEvent:[self keyEventWithCharacters:someCharacters modifierFlags:someFlags]
-             with:{ kind: aKind }];
-
-    return [self effectNames];
-}
-
 - (CPArray)pressControlKey:(CPString)someCharacters
 {
     return [self pressKey:someCharacters modifierFlags:CPControlKeyMask kind:@"shortcut"];
@@ -98,12 +87,6 @@
     [self assertFalse:[context handleEvent:[self mouseEvent]]];
 }
 
-/*
-    An application can remap a key by interpreting a substitute event in place of
-    the key press, for example to enter a decimal comma with the period key of
-    the numeric keypad. The browser would insert the original character; the
-    input manager prevents this and inserts that of the substitute.
-*/
 - (void)testTheTextOfAnEventOfTheApplicationIsInserted
 {
     [application setEventHandler:function()
@@ -126,11 +109,6 @@
     [self assert:[] equals:[textView messages].concat([otherTextView messages])];
 }
 
-/*
-    The CPTextInputClient can change its text or selection in response to an
-    interpreted event, and the hidden element must then match it. A key that
-    produces text leaves both unchanged until the browser delivers the text.
-*/
 - (void)testEachInterpretedEventExceptTextCountsAsAChange
 {
     var events = [
@@ -205,6 +183,19 @@
     [self assert:[@"PreventDefault"] equals:[self pressKey:CPDeleteCharacter modifierFlags:0 kind:@"other"]];
 }
 
+- (void)testAResponderInterpretsKeysWithItsInputContext
+{
+    [application setEventHandler:function(anEvent) { [textView interpretKeyEvents:[anEvent]]; }];
+
+    [self assert:[@"PreventDefault"] equals:[self pressControlKey:@"d"]];
+    [self assertValue:[[@selector(doCommandBySelector:), @"deleteForward:"]] equals:[textView messages]];
+
+    [self assert:[@"AllowDefault"] equals:[self pressKey:@"r" modifierFlags:CPCommandKeyMask kind:@"shortcut"]];
+
+    [self assert:[@"AllowDefault"] equals:[self pressKey:@"a" modifierFlags:0 kind:@"text"]];
+    [self assert:@"Claimed" equals:[self stateOf:@"KeyClaim"].name];
+}
+
 - (void)testAnEventThatTheApplicationDoesNotReceiveIsLeftToTheBrowser
 {
     [self deliver:@"PointerPress" forEvent:nil with:{}];
@@ -244,11 +235,6 @@
     [self assert:@"Unclaimed" equals:[self stateOf:@"KeyClaim"].name];
 }
 
-/*
-    Processing a key press can change the first responder, for example by opening
-    a panel. The text was typed for the previous first responder, so the input
-    manager refuses it; otherwise, the browser would deliver it to the new one.
-*/
 - (void)testAKeyOfANativeFieldIsRefusedIfItsContextHasEnded
 {
     [self startWithNativeField];

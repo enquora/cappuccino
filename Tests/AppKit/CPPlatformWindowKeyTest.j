@@ -24,40 +24,27 @@
 
 @global CPApp
 
-/*
-    The platform window turns the browser's key events into events of the application. The tests
-    need no DOM: a plain object stands for the browser's event.
-*/
 @implementation CPPlatformWindowKeyTest : OJTestCase
 {
 }
 
 - (void)setUp
 {
-    /* Sets the global CPApp, which AppKit uses. */
     [[CPApplication alloc] init];
 }
 
-/*
-    Sends the platform window a press of the key that the browser gives this name, and returns the
-    characters of the event that the application receives.
-*/
+- (CPEvent)eventForBrowserEvent:(JSObject)aBrowserEvent
+{
+    return [[[CPPlatformWindow alloc] _init] _applicationEventForBrowserEvent:aBrowserEvent];
+}
+
 - (CPString)charactersOfKeyNamed:(CPString)aName
 {
-    var platformWindow = [[CPPlatformWindow alloc] _init],
-        browserEvent = {
-            type: "keydown",
-            key: aName,
-            keyCode: 0,
-            preventDefault: function() {},
-            stopPropagation: function() {}
-        };
+    var event = [self eventForBrowserEvent:{ type: "keydown", key: aName, keyCode: 0 }];
 
-    [platformWindow keyEvent:browserEvent];
+    [self assert:CPKeyDown equals:[event type]];
 
-    [self assert:CPKeyDown equals:[[CPApp currentEvent] type]];
-
-    return [[CPApp currentEvent] characters];
+    return [event characters];
 }
 
 - (void)testAFunctionKeyHasTheCharacterThatNamesIt
@@ -95,56 +82,93 @@
     [self assert:@"É" equals:[self charactersOfKeyNamed:@"É"]];
 }
 
-/*
-    2026-12-28: Problem: the Caps Lock state was wrong if the key was pressed
-    while another application was active. Cause: the platform window derived the
-    state from the release of the key instead of reading it from each event.
-*/
 - (void)testTheStateOfCapsLockComesFromEachEvent
 {
-    var platformWindow = [[CPPlatformWindow alloc] _init],
-        capsLockIsOn = YES,
+    var capsLockIsOn = YES,
         browserEvent = {
             type: "keydown",
             key: @"A",
             keyCode: 65,
-            getModifierState: function(aName) { return aName === "CapsLock" && capsLockIsOn; },
-            preventDefault: function() {},
-            stopPropagation: function() {}
+            getModifierState: function(aName) { return aName === "CapsLock" && capsLockIsOn; }
         };
 
-    [platformWindow keyEvent:browserEvent];
-    [self assert:CPAlphaShiftKeyMask equals:[[CPApp currentEvent] modifierFlags]];
+    [self assert:CPAlphaShiftKeyMask equals:[[self eventForBrowserEvent:browserEvent] modifierFlags]];
 
     capsLockIsOn = NO;
-    [platformWindow keyEvent:browserEvent];
-    [self assert:0 equals:[[CPApp currentEvent] modifierFlags]];
+    [self assert:0 equals:[[self eventForBrowserEvent:browserEvent] modifierFlags]];
 }
 
-- (void)testAKeyThatIsHeldDownRepeatsUntilItIsReleased
+- (void)testTheBrowserReportsWhetherAKeyIsRepeated
 {
     var platformWindow = [[CPPlatformWindow alloc] _init],
-        browserEvent = {
-            type: "keydown",
-            key: @"a",
-            keyCode: 65,
-            preventDefault: function() {},
-            stopPropagation: function() {}
+        eventOfType = function(aType, isRepeated)
+        {
+            var browserEvent = { type: aType, key: @"s", keyCode: 83, metaKey: YES, repeat: isRepeated };
+
+            return [platformWindow _applicationEventForBrowserEvent:browserEvent];
         };
 
-    [platformWindow keyEvent:browserEvent];
-    [self assertFalse:[[CPApp currentEvent] isARepeat]];
+    [self assertFalse:[eventOfType("keydown", NO) isARepeat]];
+    [self assertTrue:[eventOfType("keydown", YES) isARepeat]];
+    [self assertFalse:[eventOfType("keydown", NO) isARepeat]];
 
-    [platformWindow keyEvent:browserEvent];
-    [self assertTrue:[[CPApp currentEvent] isARepeat]];
+    var release = eventOfType("keyup", NO);
 
-    browserEvent.type = "keyup";
-    [platformWindow keyEvent:browserEvent];
-    [self assert:CPKeyUp equals:[[CPApp currentEvent] type]];
+    [self assert:CPKeyUp equals:[release type]];
+    [self assertFalse:[release isARepeat]];
+}
 
-    browserEvent.type = "keydown";
-    [platformWindow keyEvent:browserEvent];
-    [self assertFalse:[[CPApp currentEvent] isARepeat]];
+// MARK: - Reserved keys
+
+- (void)testTheApplicationCanReserveKeys
+{
+    var isReserved = function(aCharacter, aKeyCode)
+        {
+            return [CPPlatformWindow _preventsKeyOfEvent:[CPEvent keyEventWithType:CPKeyDown
+                location:CGPointMakeZero() modifierFlags:CPCommandKeyMask timestamp:0 windowNumber:0 context:nil
+                characters:aCharacter charactersIgnoringModifiers:aCharacter isARepeat:NO keyCode:aKeyCode]];
+        };
+
+    [self assertTrue:isReserved(@"a", CPKeyCodes.A) message:@"by default"];
+    [self assertFalse:isReserved(@"b", CPKeyCodes.B)];
+
+    try
+    {
+        [CPPlatformWindow preventCharacterKeyFromPropagating:@"B"];
+        [CPPlatformWindow preventCharacterKeysFromPropagating:[@"c", @"-"]];
+        [CPPlatformWindow preventKeyCodeFromPropagating:CPKeyCodes.D];
+        [CPPlatformWindow preventKeyCodesFromPropagating:[CPKeyCodes.E, CPKeyCodes.F5]];
+
+        [self assertTrue:isReserved(@"b", CPKeyCodes.B)];
+        [self assertTrue:isReserved(@"c", CPKeyCodes.C)];
+        [self assertTrue:isReserved(@"-", CPKeyCodes.DASH)];
+        [self assertTrue:isReserved(@"d", CPKeyCodes.D)];
+        [self assertTrue:isReserved(@"e", CPKeyCodes.E)];
+        [self assertTrue:isReserved(CPF5FunctionKey, CPKeyCodes.F5)];
+        [self assertTrue:isReserved(@"с", CPKeyCodes.C) message:@"with a Russian keyboard layout"];
+
+        [CPPlatformWindow clearCharacterKeysToPreventFromPropagating];
+        [CPPlatformWindow clearKeyCodesToPreventFromPropagating];
+
+        [self assertFalse:isReserved(@"a", CPKeyCodes.A)];
+        [self assertFalse:isReserved(@"b", CPKeyCodes.B)];
+        [self assertFalse:isReserved(@"d", CPKeyCodes.D)];
+
+        /*
+            F5 and forward delete remain available to the browser. Their key codes,
+            116 and 46, are also the character codes of "t" and ".".
+        */
+        [CPPlatformWindow preventCharacterKeysFromPropagating:[@"t", @"."]];
+
+        [self assertFalse:isReserved(CPF5FunctionKey, CPKeyCodes.F5)];
+        [self assertFalse:isReserved(CPDeleteFunctionKey, CPKeyCodes.DELETE)];
+    }
+    finally
+    {
+        [CPPlatformWindow clearCharacterKeysToPreventFromPropagating];
+        [CPPlatformWindow clearKeyCodesToPreventFromPropagating];
+        [CPPlatformWindow preventKeyCodeFromPropagating:CPKeyCodes.A];
+    }
 }
 
 @end

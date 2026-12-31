@@ -42,14 +42,22 @@
 
 - (void)undo:(id)sender
 {
-    if (_allowsUndo)
-        [[[self window] undoManager] undo];
+    if (!_allowsUndo)
+        return;
+
+    /* Completes the composition, if any, and registers it as the most recent undo step. */
+    [self unmarkText];
+    [[[self window] undoManager] undo];
 }
 
 - (void)redo:(id)sender
 {
-    if (_allowsUndo)
-        [[[self window] undoManager] redo];
+    if (!_allowsUndo)
+        return;
+
+    /* Completes the composition, if any. Its registration clears the redo stack. */
+    [self unmarkText];
+    [[[self window] undoManager] redo];
 }
 
 /*!
@@ -78,21 +86,49 @@
 }
 
 /* @ignore
-    Registers the reverse of a change that is about to replace the characters in aRange with aString.
-    Undo selects aSelectionRange.
-
-    All characters of a paragraph have the paragraph style of the first one. A change that joins the end
-    of a paragraph to another paragraph can therefore change the style of that end, although it is not
-    in aRange. Undo then replaces the end of the paragraph too, and so gives it its style back.
+    Registers the reverse of a change that will replace the characters in aRange
+    with aString. aSelectionRange is the selection to restore.
 */
 - (void)_registerUndoOfReplacingRange:(CPRange)aRange withAttributedString:(CPAttributedString)aString selectionRange:(CPRange)aSelectionRange
 {
+    [self _registerReverse:[self _reverseOfReplacingRange:aRange withAttributedString:aString selectionRange:aSelectionRange]
+             ofTextInRange:CPMakeRange(aRange.location, [aString length])];
+}
+
+/* @ignore
+    Returns the reverse of a change that will replace the characters in aRange with
+    aString:
+
+    text                The characters in aRange, and those after it whose
+                        paragraph style will change.
+    restyledLength      The number of characters after aRange in text.
+    selectionRange      The selection to restore.
+
+    All characters of a paragraph have the paragraph style of its first character.
+    A change that joins the end of a paragraph to another paragraph can therefore
+    change the style of characters after aRange. The reverse includes these
+    characters to restore their style.
+*/
+- (JSObject)_reverseOfReplacingRange:(CPRange)aRange withAttributedString:(CPAttributedString)aString selectionRange:(CPRange)aSelectionRange
+{
     var restyledLength = [self _restyledLengthAfterReplacingRange:aRange withAttributedString:aString];
 
+    return {
+        text: [_textStorage attributedSubstringFromRange:CPMakeRange(aRange.location, aRange.length + restyledLength)],
+        restyledLength: restyledLength,
+        selectionRange: CPMakeRangeCopy(aSelectionRange)
+    };
+}
+
+/* @ignore
+    Registers aReverse with the undo manager. aRange is the range of the new text.
+*/
+- (void)_registerReverse:(JSObject)aReverse ofTextInRange:(CPRange)aRange
+{
     [[[self _registeringUndoManager] prepareWithInvocationTarget:self]
-                _replaceCharactersInRange:CPMakeRange(aRange.location, [aString length] + restyledLength)
-                     withAttributedString:[_textStorage attributedSubstringFromRange:CPMakeRange(aRange.location, aRange.length + restyledLength)]
-                           selectionRange:CPMakeRangeCopy(aSelectionRange)];
+                _replaceCharactersInRange:CPMakeRange(aRange.location, aRange.length + aReverse.restyledLength)
+                     withAttributedString:aReverse.text
+                           selectionRange:aReverse.selectionRange];
 }
 
 /* @ignore
@@ -155,6 +191,8 @@
 */
 - (void)_replaceCharactersInRange:(CPRange)aRange withAttributedString:(CPAttributedString)aString selectionRange:(CPRange)aSelectionRange
 {
+    [self _removeMarkedText];
+
     [self _registerUndoOfReplacingRange:aRange withAttributedString:aString selectionRange:_selectionRange];
     [_textStorage replaceCharactersInRange:aRange withAttributedString:aString];
 

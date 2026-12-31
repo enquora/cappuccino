@@ -1,16 +1,17 @@
 @import <AppKit/AppKit.j>
 
 @import "BuiltThemes.j"
+@import "_CPInputElementTestObjects.j"
+@import "_CPInputManagerTestObjects.j"
 
 @class TestDelegateTokenField
-@class _CPTokenFieldTestField
 
 @implementation CPTokenFieldTest : OJTestCase
 {
     CPWindow                _theWindow;
     CPTokenField            _tokenField;
     TestDelegateTokenField  _delegate;
-
+    int                     _numberOfTextChanges;
 }
 
 - (void)setUp
@@ -288,29 +289,143 @@
     [self assert:@"one" equals:field._testInputElement.value];
 }
 
-/*
-    Presses a key in the token field, and returns YES if the press goes on to the input element.
-*/
 - (BOOL)pressReachesInputElement:(CPString)someCharacters
 {
-    var platformWindow = [_theWindow platformWindow];
-
-    [_tokenField setEditable:YES];
-    [platformWindow _propagateCurrentDOMEvent:NO];
-    [_tokenField keyDown:[CPEvent keyEventWithType:CPKeyDown location:CGPointMakeZero() modifierFlags:0 timestamp:0 windowNumber:0 context:nil characters:someCharacters charactersIgnoringModifiers:someCharacters isARepeat:NO keyCode:0]];
-
-    return [platformWindow _willPropagateCurrentDOMEvent];
+    return [self pressReachesInputElement:someCharacters modifierFlags:0];
 }
 
-/*
-    A dead key has no characters. The browser composes the letter in the input element, so it has
-    to have the key. The comma makes a token instead.
-*/
+- (BOOL)pressReachesInputElement:(CPString)someCharacters modifierFlags:(unsigned)someFlags
+{
+    var inputManager = [[_CPInputManagerTestDecisionRecorder alloc] initWithApplication:CPApp adapter:nil];
+
+    [_CPInputManager setSharedInputManager:inputManager];
+
+    [_tokenField setEditable:YES];
+    [_tokenField keyDown:[CPEvent keyEventWithType:CPKeyDown location:CGPointMakeZero() modifierFlags:someFlags timestamp:0 windowNumber:0 context:nil characters:someCharacters charactersIgnoringModifiers:someCharacters isARepeat:NO keyCode:0]];
+
+    return [inputManager leavesCurrentEventToBrowser];
+}
+
 - (void)testTheBrowserHasALetterAndADeadKeyButNoComma
 {
     [self assertTrue:[self pressReachesInputElement:@"a"]];
     [self assertTrue:[self pressReachesInputElement:@""] message:@"a dead key"];
     [self assertFalse:[self pressReachesInputElement:@","]];
+}
+
+- (void)testTheBrowserPerformsTheCommandsThatTheFieldDoesNotImplement
+{
+    [CPKeyBinding _replaceKeyBindingsWithJSObject:_CPKeyboardForOperatingSystem(CPMacOperatingSystem).keyBindings];
+
+    try
+    {
+        [self assertTrue:[self pressReachesInputElement:CPLeftArrowFunctionKey modifierFlags:CPCommandKeyMask]
+                 message:@"moveToLeftEndOfLine:"];
+        [self assertTrue:[self pressReachesInputElement:CPDeleteCharacter modifierFlags:CPAlternateKeyMask]
+                 message:@"deleteWordBackward:"];
+        [self assertFalse:[self pressReachesInputElement:CPEscapeFunctionKey modifierFlags:0]
+                  message:@"cancelOperation:"];
+    }
+    finally
+    {
+        [CPKeyBinding _replaceKeyBindingsWithJSObject:CPStandardKeyBindings];
+    }
+}
+
+// MARK: -
+// MARK: Cut, copy, and paste
+
+- (void)textDidChange:(CPNotification)aNotification
+{
+    _numberOfTextChanges++;
+}
+
+- (JSObject)performAction:(SEL)anAction editing:(CPString)aString selectedRange:(CPRange)aRange
+{
+    var field = [[_CPTokenFieldTestField alloc] initWithFrame:CGRectMake(10.0, 10.0, 200.0, 28.0)],
+        element = _CPInputElementForTest("TEXTAREA", aString, aRange),
+        center = [CPNotificationCenter defaultCenter],
+        savedDOMAvailable = CPDOMAvailable;
+
+    [field setEditable:YES];
+    field._testInputElement = element;
+    [[_theWindow contentView] addSubview:field];
+    [_theWindow makeFirstResponder:field];
+    [self assert:field same:[_theWindow firstResponder]];
+
+    _numberOfTextChanges = 0;
+    [center addObserver:self selector:@selector(textDidChange:) name:CPControlTextDidChangeNotification object:field];
+
+    CPDOMAvailable = YES;
+
+    try
+    {
+        [field performSelector:anAction withObject:nil];
+    }
+    finally
+    {
+        CPDOMAvailable = savedDOMAvailable;
+        [center removeObserver:self name:CPControlTextDidChangeNotification object:field];
+        [field removeFromSuperview];
+    }
+
+    return element;
+}
+
+- (void)putOnPasteboard:(CPString)aString
+{
+    var pasteboard = [CPPasteboard generalPasteboard];
+
+    [pasteboard declareTypes:[CPStringPboardType] owner:nil];
+    [pasteboard setString:aString forType:CPStringPboardType];
+}
+
+- (CPString)stringOnPasteboard
+{
+    return [[CPPasteboard generalPasteboard] stringForType:CPStringPboardType];
+}
+
+- (void)testCopyPutsTheSelectedTextOnThePasteboard
+{
+    var element = [self performAction:@selector(copy:) editing:@"abcdef" selectedRange:CPMakeRange(1, 3)];
+
+    [self assert:@"bcd" equals:[self stringOnPasteboard]];
+    [self assert:@"abcdef" equals:element.value];
+    [self assert:0 equals:_numberOfTextChanges];
+}
+
+- (void)testCutDeletesTheSelectedText
+{
+    var element = [self performAction:@selector(cut:) editing:@"abcdef" selectedRange:CPMakeRange(1, 3)];
+
+    [self assert:@"bcd" equals:[self stringOnPasteboard]];
+    [self assert:@"aef" equals:element.value];
+    [self assert:1 equals:element.selectionEnd];
+    [self assert:1 equals:element.undoableChanges];
+    [self assert:1 equals:_numberOfTextChanges];
+}
+
+- (void)testCutWithoutASelectionChangesNothing
+{
+    [self putOnPasteboard:@"earlier"];
+
+    var element = [self performAction:@selector(cut:) editing:@"abcdef" selectedRange:CPMakeRange(2, 0)];
+
+    [self assert:@"earlier" equals:[self stringOnPasteboard]];
+    [self assert:@"abcdef" equals:element.value];
+}
+
+- (void)testPasteReplacesTheSelectedText
+{
+    [self putOnPasteboard:@"x\r\ny"];
+
+    var element = [self performAction:@selector(paste:) editing:@"abcdef" selectedRange:CPMakeRange(1, 3)];
+
+    [self assert:@"axyef" equals:element.value];
+    [self assert:3 equals:element.selectionStart];
+    [self assert:3 equals:element.selectionEnd];
+    [self assert:1 equals:element.undoableChanges];
+    [self assert:1 equals:_numberOfTextChanges];
 }
 
 /*
@@ -331,21 +446,6 @@
     [self assert:@"120px" equals:style.width];
     [self assert:@"17px" equals:style.height];
     [self assert:@"17px" equals:style.lineHeight];
-}
-
-@end
-
-/*
-    A token field whose input element the test provides.
-*/
-@implementation _CPTokenFieldTestField : CPTokenField
-{
-    JSObject    _testInputElement;
-}
-
-- (DOMElement)_inputElement
-{
-    return _testInputElement;
 }
 
 @end

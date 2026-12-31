@@ -26,8 +26,8 @@
 @import "_CPInputManagerTestObjects.j"
 
 /*
-    A class instance, because the kernel copies plain objects and the statechart
-    compares browser events by identity.
+    Represents a browser event by an instance of a class. The kernel copies plain
+    objects, and the statechart compares browser events by identity.
 */
 var BrowserEvent = function(anApplicationEvent)
 {
@@ -62,12 +62,28 @@ var BrowserEvent = function(anApplicationEvent)
     application = [[_CPInputManagerTestApplication alloc] init];
     [application setKeyWindow:keyWindow];
 
-    inputManager = [[_CPInputManager alloc] initWithApplication:application adapter:{
+    [self setInputManagerWithApplication:application];
+}
+
+- (void)setInputManagerWithApplication:(id)anApplication
+{
+    inputManager = [[_CPInputManager alloc] initWithApplication:anApplication adapter:{
         performBrowserEffect: function(anEffect) { effects.push(anEffect); },
         applicationEvent: function(anEvent) { return anEvent.browserEvent.applicationEvent; }
     }];
 
     [_CPInputManager setSharedInputManager:inputManager];
+}
+
+- (void)setUpWindow
+{
+    platformWindow = [[CPPlatformWindow alloc] initWithContentRect:CGRectMake(20.0, 30.0, 800.0, 600.0)];
+
+    keyWindow = [[CPWindow alloc] initWithContentRect:CGRectMake(0.0, 0.0, 400.0, 300.0) styleMask:CPTitledWindowMask];
+    [keyWindow setPlatformWindow:platformWindow];
+
+    [self setInputManagerWithApplication:CPApp];
+    [keyWindow makeKeyWindow];
 }
 
 - (void)tearDown
@@ -86,8 +102,7 @@ var BrowserEvent = function(anApplicationEvent)
 
 - (void)makeFirstResponder:(id)aResponder
 {
-    [keyWindow setFirstResponder:aResponder];
-    [inputManager updateContext];
+    [keyWindow makeFirstResponder:aResponder];
 }
 
 - (void)deliver:(CPString)aName with:(JSObject)someProperties
@@ -100,6 +115,25 @@ var BrowserEvent = function(anApplicationEvent)
 - (void)deliver:(CPString)aName forEvent:(CPEvent)anApplicationEvent with:(JSObject)someProperties
 {
     [self deliver:aName with:Object.assign({ browserEvent: new BrowserEvent(anApplicationEvent) }, someProperties)];
+}
+
+- (CPArray)pressKey:(CPString)someCharacters modifierFlags:(unsigned)someFlags kind:(CPString)aKind
+{
+    effects = [];
+
+    [self deliver:@"KeyPress"
+         forEvent:[self keyEventWithCharacters:someCharacters modifierFlags:someFlags]
+             with:{ kind: aKind }];
+
+    return [self effectNames];
+}
+
+- (void)compose:(CPString)aString
+{
+    if ([self stateOf:@"Composition"].name !== @"Composing")
+        [self deliver:@"CompositionStart" with:{}];
+
+    [self deliver:@"CompositionText" with:{ text: aString, selection: CPMakeRange(aString.length, 0) }];
 }
 
 - (void)endRunLoopPass
@@ -127,7 +161,7 @@ var BrowserEvent = function(anApplicationEvent)
 - (CPEvent)keyEventWithCharacters:(CPString)someCharacters modifierFlags:(unsigned)someFlags
 {
     return [CPEvent keyEventWithType:CPKeyDown location:CGPointMakeZero() modifierFlags:someFlags
-        timestamp:0 windowNumber:0 context:nil
+        timestamp:0 windowNumber:[[CPApp keyWindow] windowNumber] || 0 context:nil
         characters:someCharacters charactersIgnoringModifiers:someCharacters isARepeat:NO keyCode:0 isActionKey:NO];
 }
 
@@ -147,9 +181,6 @@ var BrowserEvent = function(anApplicationEvent)
 
 // MARK: - Assertions
 
-/*
-    Replaces assert:equals:, which throws on plain objects.
-*/
 - (void)assertValue:(JSObject)expected equals:(JSObject)actual
 {
     [self assert:JSON.stringify(expected) equals:JSON.stringify(actual)];

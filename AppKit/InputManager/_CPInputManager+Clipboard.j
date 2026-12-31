@@ -27,9 +27,12 @@
 @import "CPPasteboard.j"
 
 /*
-    Replaces CPFilenamesPboardType for pasted files, because browsers withhold
-    file paths. The data is an array of CPItemProviders, because browsers read
-    the contents of a file asynchronously.
+    Pasteboard type for files copied in another application, such as the Finder. The
+    data is an array of CPItemProviders, one for each file. A CPItemProvider reads
+    the contents of its file asynchronously.
+
+    CPFilenamesPboardType is unsuitable for these files. It requires file paths,
+    and browsers withhold them.
 */
 _CPItemProvidersPboardType = @"_CPItemProvidersPboardType";
 
@@ -72,15 +75,19 @@ var StringWithNormalizedLineEndings = function(aString)
 // MARK: - Actions
 
 /*
-    Postpones a paste until the clipboard contents have arrived, because the
-    browser supplies them asynchronously.
+    Requests the contents of the clipboard for a paste. The browser reads the
+    clipboard asynchronously. This method therefore returns YES immediately, and
+    the input manager sends the action once the contents have arrived.
 
-    Returns YES if the action is postponed, and NO if it can proceed. A postponed
-    paste passes through this method a second time, and then proceeds.
+    Returns NO if the sender can send the action immediately:
+
+    - The action is not a paste.
+    - The contents have arrived, and the input manager is sending the action.
+    - The application runs outside a browser, without a clipboard.
 */
 - (BOOL)requestsPasteForAction:(SEL)aSelector to:(id)aTarget from:(id)aSender
 {
-    if (PasteActions.indexOf(CPStringFromSelector(aSelector)) === -1)
+    if (!_adapter || PasteActions.indexOf(CPStringFromSelector(aSelector)) === -1)
         return NO;
 
     if (_delivery && _delivery.unsentAction === aSelector)
@@ -166,14 +173,20 @@ var StringWithNormalizedLineEndings = function(aString)
     _synchronizedChangeCount = [pasteboard changeCount];
 }
 
+/*
+    Returns whether the general pasteboard holds the given plain text and RTF.
+
+    Either can be missing. For example, an image copied from a CPTextView without
+    surrounding text has RTF but no plain text. The RTF alone is then compared.
+*/
 - (BOOL)_generalPasteboardHoldsStrings:(JSObject)strings
 {
     var ownStrings = [self _contentsOfGeneralPasteboard].strings,
-        text = strings["text/plain"],
-        ownText = ownStrings["text/plain"],
+        text = strings["text/plain"] || "",
+        ownText = ownStrings["text/plain"] || "",
         rtf = strings["text/rtf"];
 
-    if (!text || !ownText || (rtf && rtf !== ownStrings["text/rtf"]))
+    if ((!text && !rtf) || (rtf && rtf !== ownStrings["text/rtf"]))
         return NO;
 
     return StringWithNormalizedLineEndings(text) === StringWithNormalizedLineEndings(ownText);

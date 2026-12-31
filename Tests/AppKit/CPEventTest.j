@@ -7,13 +7,9 @@
 
 - (void)setUp
 {
-    // This will init the global var CPApp which are used internally in the AppKit
     [[CPApplication alloc] init];
 }
 
-/*!
-    This test isn't very useful but it checks for any trouble related to issue #1202.
-*/
 - (void)testDelta
 {
     var anEvent = [CPEvent mouseEventWithType:CPLeftMouseUp location:CGPointMake(50, 50) modifierFlags:0
@@ -55,7 +51,6 @@
 
     [self assert:CPShiftKeyMask equals:[CPEvent modifierFlags] message:@"shift key pressed"];
 
-    // When the key up event is sent the modifier flags are cleared.
     anEvent = [CPEvent keyEventWithType:CPKeyUp location:CGPointMakeZero() modifierFlags:0 timestamp:0 windowNumber:0 context:nil characters:"A" charactersIgnoringModifiers:"a" isARepeat:NO keyCode:0 isActionKey:NO];
     [CPApp sendEvent:anEvent];
 
@@ -67,35 +62,21 @@
     return [CPEvent keyEventWithType:CPKeyDown location:CGPointMakeZero() modifierFlags:someFlags timestamp:0 windowNumber:0 context:nil characters:someCharacters charactersIgnoringModifiers:someCharacters isARepeat:NO keyCode:0 isActionKey:NO];
 }
 
-/*
-    A text view interprets such a key as a command, and leaves every other key to the browser as
-    text. A function key has a character, but the character is no text.
-*/
-- (void)testAKeyThatStandsForNoTextIsAnActionOrCommand
+- (void)testFunctionKeysAndDeleteTypeNoText
 {
     var keys = [@"", CPF5FunctionKey, CPF6FunctionKey, CPModeSwitchFunctionKey, CPEscapeFunctionKey, CPDeleteCharacter];
 
     for (var i = 0; i < keys.length; i++)
-        [self assertTrue:[[self keyEventWithCharacters:keys[i] modifierFlags:0] _isActionOrCommandEvent] message:@"key " + i];
+        [self assertFalse:[[self keyEventWithCharacters:keys[i] modifierFlags:0] _hasText] message:@"key " + i];
 
-    [self assertTrue:[[self keyEventWithCharacters:@"a" modifierFlags:CPCommandKeyMask] _isActionOrCommandEvent]];
-    [self assertFalse:[[self keyEventWithCharacters:@"a" modifierFlags:0] _isActionOrCommandEvent]];
-    [self assertFalse:[[self keyEventWithCharacters:@"é" modifierFlags:0] _isActionOrCommandEvent]];
+    [self assertTrue:[[self keyEventWithCharacters:@"é" modifierFlags:0] _hasText]];
 }
 
-/*
-    Returns a key press with distinct values for characters and
-    charactersIgnoringModifiers.
-*/
 - (CPEvent)keyEventWithCharacters:(CPString)someCharacters ignoringModifiers:(CPString)otherCharacters modifierFlags:(unsigned)someFlags
 {
     return [CPEvent keyEventWithType:CPKeyDown location:CGPointMakeZero() modifierFlags:someFlags timestamp:0 windowNumber:0 context:nil characters:someCharacters charactersIgnoringModifiers:otherCharacters isARepeat:NO keyCode:0 isActionKey:NO];
 }
 
-/*
-    On macOS, Option changes the character that a key produces, or makes it a
-    dead key. A key equivalent specifies the character of the key without Option.
-*/
 - (void)testAKeyEquivalentWithOptionIsComparedWithTheCharacterOfTheKey
 {
     var modifierFlags = CPAlternateKeyMask | CPCommandKeyMask,
@@ -116,10 +97,6 @@
     [self assertFalse:[[self keyEventWithCharacters:@"" modifierFlags:CPCommandKeyMask] _couldBeKeyEquivalent]];
 }
 
-/*
-    Key translation maps Control and Command to distinct physical keys on all
-    operating systems; the two modifiers are never interchangeable.
-*/
 - (void)testAKeyEquivalentWithCommandDoesNotRespondToControl
 {
     var commandKey = [self keyEventWithCharacters:@"k" modifierFlags:CPCommandKeyMask],

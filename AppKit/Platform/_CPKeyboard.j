@@ -51,12 +51,17 @@
 
 /*
     Key bindings common to all operating systems.
+
+    Copy, Cut, and Paste also work in applications without an Edit menu. The input
+    manager converts the browser's copy and cut events into actions. It delivers
+    Command-V as a key press. Only Command-V therefore requires a key binding.
 */
 function _CPKeyboardCommonKeyBindings()
 {
     var keyBindings = {
         @"@.": @"cancelOperation:",
-        @"@a": @"selectAll:"
+        @"@a": @"selectAll:",
+        @"@v": @"paste:"
     };
 
     keyBindings[CPNewlineCharacter] = @"insertNewline:";
@@ -66,12 +71,7 @@ function _CPKeyboardCommonKeyBindings()
     keyBindings[@"~" + CPCarriageReturnCharacter] = @"insertNewlineIgnoringFieldEditor:";
     keyBindings[@"~" + CPEnterCharacter] = @"insertNewlineIgnoringFieldEditor:";
 
-    /*
-        2026-12-23: Problem: Shift-Return and Shift-Backspace inserted a control
-        character into a text view. Cause: they had no key binding, and keys
-        without one were treated as text. Shift does not alter the behavior of
-        either key.
-    */
+    /* Shift does not alter the behavior of these keys. */
     keyBindings[@"$" + CPNewlineCharacter] = @"insertNewline:";
     keyBindings[@"$" + CPCarriageReturnCharacter] = @"insertNewline:";
     keyBindings[@"$" + CPEnterCharacter] = @"insertNewline:";
@@ -201,9 +201,9 @@ function _CPKeyboardMacKeyBindings()
     keyBindings[CPClearLineFunctionKey] = @"delete:";
 
     /*
-        As in AppKit, the remaining function keys send noop:, alone and with
-        Option. Windows and Linux omit these key bindings, because the browser
-        handles function keys there (e.g., F5 reloads the page).
+        The remaining function keys send noop:, alone and with Option. On Windows
+        and Linux, these keys are left to the browser. F5, for example, reloads the
+        page.
     */
     for (var code = CPF1FunctionKey.charCodeAt(0); code <= CPModeSwitchFunctionKey.charCodeAt(0); code++)
     {
@@ -242,8 +242,8 @@ function _CPKeyboardForMac()
     Returns the keyboard table for Windows or Linux. The two differ only in
     aMetaKeyLabel, the menu label of the key that browsers report as "Meta".
 
-    AltGraph sets no modifier, because the browser reports the character that
-    it selects.
+    AltGraph sets no modifier. It selects another character of a key, such as "€".
+    The browser reports this character directly.
 */
 function _CPKeyboardForWindowsOrLinux(aMetaKeyLabel)
 {

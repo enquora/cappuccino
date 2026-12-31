@@ -29,6 +29,9 @@
 
 @import <AppKit/AppKit.j>
 
+@import "_CPInputElementTestObjects.j"
+@import "_CPInputManagerTestObjects.j"
+
 @class _CPFieldEditorTestDelegate
 @class _CPFieldEditorTestMeasuringEditor
 @class _CPFieldEditorTestResponder
@@ -56,6 +59,8 @@
 - (void)tearDown
 {
     [editor setDelegate:nil];
+    editor._DOMInputElement = nil;
+    editor._isInputFocused = NO;
 }
 
 // MARK: - Text and selection
@@ -652,6 +657,119 @@
     [pasteboard setString:aString forType:CPStringPboardType];
 }
 
+// MARK: - Undo in the browser
+
+- (JSObject)installFocusedInputElement:(CPString)aTagName
+{
+    [editor setString:@"abcdef"];
+    [editor setSelectedRange:CPMakeRange(1, 3)];
+
+    var element = _CPInputElementForTest(aTagName, [editor string], [editor selectedRange]);
+
+    element.onbeforeinput = function(anEvent) { [editor _inputElementWillChange:anEvent]; };
+    element.oninput = function(anEvent) { [editor _inputElementDidChange:anEvent]; };
+    editor._DOMInputElement = element;
+    editor._isInputFocused = YES;
+
+    return element;
+}
+
+- (void)assertElement:(JSObject)anElement hasText:(CPString)aString selection:(CPRange)aRange message:(CPString)aMessage
+{
+    [self assert:aString equals:[editor string] message:aMessage];
+    [self assert:aString equals:anElement.value message:aMessage];
+    [self assert:CPStringFromRange(aRange) equals:CPStringFromRange([editor selectedRange]) message:aMessage];
+    [self assert:aRange.location equals:anElement.selectionStart message:aMessage];
+    [self assert:CPMaxRange(aRange) equals:anElement.selectionEnd message:aMessage];
+}
+
+- (void)testTheBrowserCanUndoAChangeMadeByTheEditor
+{
+    var changes = [
+            { name: "cut:", string: @"aef", location: 1 },
+            { name: "paste:", string: @"axyzef", location: 4 },
+            { name: "delete:", string: @"aef", location: 1 },
+            { name: "deleteBackward:", string: @"aef", location: 1 },
+            { name: "deleteForward:", string: @"aef", location: 1 }
+        ];
+
+    changes.forEach(function(aChange)
+    {
+        var element = [self installFocusedInputElement:"INPUT"];
+
+        [self putOnPasteboard:@"xyz"];
+        [delegate reset];
+        [editor performSelector:CPSelectorFromString(aChange.name) withObject:nil];
+
+        [self assertElement:element hasText:aChange.string selection:CPMakeRange(aChange.location, 0) message:aChange.name];
+        [self assert:1 equals:element.undoableChanges message:aChange.name];
+        [self assert:1 equals:[delegate numberOfQuestions] message:aChange.name];
+        [self assert:1
+              equals:[delegate messages].filter(function(aName) { return aName === @"textDidChange:"; }).length
+             message:aChange.name];
+    });
+}
+
+- (void)testTheBrowserCanUndoTheDeletionOfACharacterWithoutASelection
+{
+    var element = [self installFocusedInputElement:"INPUT"];
+
+    [editor setSelectedRange:CPMakeRange(2, 0)];
+    [editor deleteBackward:nil];
+    [self assertElement:element hasText:@"acdef" selection:CPMakeRange(1, 0) message:@"deleteBackward:"];
+
+    [editor deleteForward:nil];
+    [self assertElement:element hasText:@"adef" selection:CPMakeRange(1, 0) message:@"deleteForward:"];
+
+    [self assert:2 equals:element.undoableChanges];
+}
+
+- (void)testARefusedChangeDoesNotReachTheElement
+{
+    var element = [self installFocusedInputElement:"INPUT"];
+
+    [self putOnPasteboard:@"xyz"];
+    [delegate setRefusedReplacement:@"xyz"];
+    [editor paste:nil];
+
+    [self assertElement:element hasText:@"abcdef" selection:CPMakeRange(1, 3) message:@"paste:"];
+    [self assert:0 equals:element.undoableChanges];
+}
+
+- (void)testTheTextChangesEvenIfTheBrowserRefusesTheCommand
+{
+    var element = [self installFocusedInputElement:"INPUT"];
+
+    element.refusesCommands = YES;
+    [editor cut:nil];
+
+    [self assertElement:element hasText:@"aef" selection:CPMakeRange(1, 0) message:@"cut:"];
+}
+
+- (void)testAnElementWithoutTheFocusIsNotChangedByACommand
+{
+    var element = [self installFocusedInputElement:"INPUT"];
+
+    element.ownerDocument.activeElement = nil;
+    [editor cut:nil];
+
+    [self assertElement:element hasText:@"aef" selection:CPMakeRange(1, 0) message:@"cut:"];
+    [self assert:0 equals:element.undoableChanges];
+}
+
+- (void)testPastedLineBreaksAreConvertedToLineFeeds
+{
+    [editor _setWrapsLines:YES];
+
+    var element = [self installFocusedInputElement:"TEXTAREA"];
+
+    [self putOnPasteboard:@"one\r\ntwo"];
+    [editor paste:nil];
+
+    [self assertElement:element hasText:@"aone\ntwoef" selection:CPMakeRange(8, 0) message:@"paste:"];
+    [self assert:1 equals:element.undoableChanges];
+}
+
 // MARK: - Keys from the browser
 
 /*
@@ -683,19 +801,17 @@
     return element;
 }
 
-/*
-    Sends the editor a key press that came from the browser, and returns YES
-    if the press goes on to the input element.
-*/
 - (BOOL)pressReachesInputElement:(CPString)aCharacter flags:(unsigned)flags
 {
-    var event = [CPEvent keyEventWithType:CPKeyDown location:CGPointMakeZero() modifierFlags:flags timestamp:0 windowNumber:0 context:nil characters:aCharacter charactersIgnoringModifiers:aCharacter isARepeat:NO keyCode:0];
+    var event = [CPEvent keyEventWithType:CPKeyDown location:CGPointMakeZero() modifierFlags:flags timestamp:0 windowNumber:0 context:nil characters:aCharacter charactersIgnoringModifiers:aCharacter isARepeat:NO keyCode:0],
+        inputManager = [[_CPInputManagerTestDecisionRecorder alloc] initWithApplication:CPApp adapter:nil];
+
+    [_CPInputManager setSharedInputManager:inputManager];
 
     event._DOMEvent = {};
-    [[theWindow platformWindow] _propagateCurrentDOMEvent:NO];
     [editor keyDown:event];
 
-    return [[theWindow platformWindow] _willPropagateCurrentDOMEvent];
+    return [inputManager leavesCurrentEventToBrowser];
 }
 
 - (void)testTheBrowserTypesAndDeletesItself
@@ -707,6 +823,20 @@
     [self assertTrue:[self pressReachesInputElement:@"d" flags:0]];
     [self assertTrue:[self pressReachesInputElement:CPDeleteCharacter flags:0]];
     [self assert:@"abc" equals:[editor string] message:@"the editor must not make the change as well"];
+
+    editor._DOMInputElement = nil;
+    editor._isInputFocused = NO;
+}
+
+- (void)testTheBrowserPastesForCommandV
+{
+    [self putOnPasteboard:@"new"];
+    [editor setString:@"abc"];
+    [editor setSelectedRange:CPMakeRange(3, 0)];
+    [self installInputElement];
+
+    [self assertTrue:[self pressReachesInputElement:@"v" flags:CPCommandKeyMask]];
+    [self assert:@"abc" equals:[editor string]];
 
     editor._DOMInputElement = nil;
     editor._isInputFocused = NO;
@@ -1050,6 +1180,7 @@
     CPString    _refusedReplacement @accessors(setter=setRefusedReplacement:);
     CPRange     _lastChangeRange @accessors(readonly, property=lastChangeRange);
     CPString    _lastReplacementString @accessors(readonly, property=lastReplacementString);
+    int         _numberOfQuestions @accessors(readonly, property=numberOfQuestions);
     BOOL        _excludesText @accessors(setter=setExcludesText:);
 }
 
@@ -1072,6 +1203,7 @@
     _messages = [];
     _lastNotificationObject = nil;
     _lastTextMovement = nil;
+    _numberOfQuestions = 0;
 }
 
 - (BOOL)_excludesTextFromAutoFill
@@ -1114,6 +1246,7 @@
 {
     _lastChangeRange = CPMakeRangeCopy(aRange);
     _lastReplacementString = aString;
+    _numberOfQuestions++;
 
     return aString !== _refusedReplacement;
 }

@@ -147,6 +147,12 @@ _CPTextInputElementMake = function(aDocument)
     Object.assign(element.style, ElementStyle);
     Object.keys(Attributes).forEach(function(aName) { element.setAttribute(aName, Attributes[aName]); });
 
+    /*
+        Keeps the element in the page. CPPlatform removes every element without this
+        class when the first window is ordered in.
+    */
+    container.className = "cpdontremove";
+
     element.appendChild(aDocument.createTextNode(""));
     container.appendChild(element);
     aDocument.body.appendChild(container);

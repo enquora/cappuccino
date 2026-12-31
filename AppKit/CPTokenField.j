@@ -34,6 +34,7 @@
 @import "CPWindow_Constants.j"
 @import "CPCompatibility.j"
 
+@class _CPFieldEditor
 @class _CPTokenFieldTokenCloseButton
 @class _CPTokenFieldTokenDisclosureButton
 
@@ -872,6 +873,54 @@ CPTokenFieldDeleteButtonType     = 1;
     if (![self hasThemeState:CPThemeStateEditing])
         return @"";
     return [self _inputElement].value;
+}
+
+/*
+    Replaces the characters in aRange of the text that is not yet a token. In this
+    field, with the tokens Anna and Ben, it is "Cla":
+
+        [Anna] [Ben] Cla
+
+    Only this text is in the input element. If tokens are selected, the new text
+    replaces them.
+*/
+- (void)_replaceCharactersInRange:(CPRange)aRange withCharacters:(CPString)characters
+{
+    if (!CPDOMAvailable)
+        return;
+
+    var string = characters.replace(/[\r\n]/g, @"");
+
+    if (_selectedRange.length && string)
+    {
+        [self _removeSelectedTokens:self];
+
+        /*
+            Shows the input element and gives it the focus. The element is hidden
+            while tokens are selected, and document.execCommand() changes only the
+            element with the focus.
+        */
+        [self _layoutSubviewsInEffectiveAppearance];
+    }
+
+    [_CPFieldEditor _replaceCharactersInRange:aRange ofInputElement:[self _inputElement] withString:string];
+
+    [self _didEdit];
+
+    /* Prevents keyUp: from reporting the same change again. It compares the text with this value. */
+    CPTokenFieldTextDidChangeValue = [self stringValue];
+}
+
+/*
+    Leaves unimplemented commands to the browser. For example, the browser performs
+    moveToLeftEndOfLine: in the input element.
+*/
+- (void)doCommandBySelector:(SEL)aSelector
+{
+    if ([self respondsToSelector:aSelector])
+        [super doCommandBySelector:aSelector];
+    else
+        [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
 }
 
 - (void)moveUp:(id)sender

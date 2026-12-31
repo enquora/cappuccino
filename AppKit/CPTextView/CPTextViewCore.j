@@ -34,8 +34,7 @@
 @import "_CPCaret.j"
 
 @class CPMenu;
-@class CPPlatformPasteboard;
-@class _CPNativeInputManager;
+@class _CPInputManager;
 
 @protocol CPTextViewDelegate <CPTextDelegate>
 
@@ -66,7 +65,6 @@ CPSelectByParagraph = 2;
 /*!
     @ingroup appkit
     @class CPTextView
-    Copy / Paste is only fully supported with a CPMenu (can be hidden)
 */
 @implementation CPTextView : CPText
 {
@@ -120,6 +118,13 @@ CPSelectByParagraph = 2;
     CPTimer                     _scrollingTimer;
 
     CPString                    _placeholderString;
+
+    /* The provisional text of a composition. The location is CPNotFound if there is none. */
+    CPRange                     _markedRange;
+    CPDictionary                _markedTextAttributes         @accessors(getter=markedTextAttributes);
+
+    /* Reverse of the composition, see -_reverseOfReplacingRange:withAttributedString:selectionRange: */
+    JSObject                    _reverseOfMarkedText;
 
     BOOL                        _firstResponderButNotEditingYet;
 
@@ -199,6 +204,8 @@ CPSelectByParagraph = 2;
     _usedBackgroundBoxCount = 0;
     _selectionRange = CPMakeRange(0, 0);
     _selectionDirection = 0;
+    _markedRange = CPMakeRange(CPNotFound, 0);
+    _markedTextAttributes = @{ CPUnderlineStyleAttributeName: CPUnderlineStyleSingle };
     _usesRuler = YES;
     _textContainerInset = CGSizeMake(2, 0);
     _textContainerOrigin = CGPointMake(_bounds.origin.x, _bounds.origin.y);
@@ -237,11 +244,13 @@ CPSelectByParagraph = 2;
     {
         [[CPNotificationCenter defaultCenter] addObserver:self selector:@selector(_windowDidResignKey:) name:CPWindowDidResignKeyNotification object:[self window]];
         [[CPNotificationCenter defaultCenter] addObserver:self selector:@selector(_windowDidBecomeKey:) name:CPWindowDidBecomeKeyNotification object:[self window]];
+        [[CPNotificationCenter defaultCenter] addObserver:self selector:@selector(_windowDidMove:) name:CPWindowDidMoveNotification object:[self window]];
     }
     else
     {
         [[CPNotificationCenter defaultCenter] removeObserver:self name:CPWindowDidResignKeyNotification object:[self window]];
         [[CPNotificationCenter defaultCenter] removeObserver:self name:CPWindowDidBecomeKeyNotification object:[self window]];
+        [[CPNotificationCenter defaultCenter] removeObserver:self name:CPWindowDidMoveNotification object:[self window]];
     }
 }
 
@@ -280,6 +289,11 @@ CPSelectByParagraph = 2;
         [self _becomeFirstResponder];
 }
 
+- (void)_windowDidMove:(CPNotification)aNotification
+{
+    [[self inputContext] invalidateCharacterCoordinates];
+}
+
 // MARK: -
 // MARK: Responders method
 
@@ -303,29 +317,6 @@ CPSelectByParagraph = 2;
 
     [self updateFontPanel];
     [self setNeedsDisplay:YES];
-    [[CPRunLoop currentRunLoop] performSelector:@selector(_takeKeyboardFocus) target:self argument:nil order:0 modes:[CPDefaultRunLoopMode]];
-}
-
-/*
-    Moves the browser's keyboard focus to the hidden element through which text
-    views type and copy, with the selected text in it for the browser to copy.
-
-    2026-12-22: A text view that becomes first responder sends this once the
-    current event is over. The focus moved even if another view had become
-    first responder by then, or if another window was key, and the user could
-    no longer type there. When the text view became first responder again, or
-    its window key again, the element stayed empty although the text was still
-    selected, so the browser had nothing to copy.
-*/
-- (void)_takeKeyboardFocus
-{
-    if (![self _isFocused])
-        return;
-
-    if (_selectionRange.length > 0)
-        [_CPNativeInputManager focusForClipboardOfTextView:self];
-    else
-        [_CPNativeInputManager focusForTextView:self];
 }
 
 - (BOOL)becomeFirstResponder
@@ -342,7 +333,6 @@ CPSelectByParagraph = 2;
     [self _reverseSetBinding];
     [_caret stopBlinking];
     [self setNeedsDisplay:YES];
-    [_CPNativeInputManager cancelCurrentInputSessionIfNeeded];
 }
 
 - (BOOL)resignFirstResponder
@@ -428,6 +418,9 @@ CPSelectByParagraph = 2;
 
 - (void)setString:(CPString)aString
 {
+    /* Discards the composition, if any. aString replaces all text, including the marked text. */
+    [self _endComposition];
+
     if ([aString isKindOfClass:[CPAttributedString class]])
     {
         [_textStorage replaceCharactersInRange:CPMakeRange(0, [_layoutManager numberOfCharacters]) withAttributedString:aString];
@@ -493,10 +486,16 @@ CPSelectByParagraph = 2;
 */
 - (void)_textObjectsDidChange
 {
+    var formerTextStorage = _textStorage;
+
     _layoutManager = [_textContainer layoutManager];
     _textStorage = [_layoutManager textStorage];
     [_textStorage setFont:[self font]];
     [_textStorage setForegroundColor:_textColor];
+
+    /* Discards the composition, if any. Its marked text remains in the former text storage. */
+    if (_textStorage !== formerTextStorage)
+        [self _endComposition];
 
     // The selection stays inside the text, as in -setString:.
     var length = [_textStorage length] || 0;
@@ -507,6 +506,9 @@ CPSelectByParagraph = 2;
     // The new text can have another paragraph style, and the new text container another width.
     [self _updateRulerIfClient];
     [self setNeedsDisplay:YES];
+
+    /* Updates the current input context. A text view without a text storage has none. */
+    [[_CPInputManager sharedInputManager] updateContext];
 }
 
 - (void)doCommandBySelector:(SEL)aSelector
@@ -520,26 +522,7 @@ CPSelectByParagraph = 2;
 
 - (void)keyDown:(CPEvent)event
 {
-    // The text view receives Command-V as a key event only if no menu item has it as a key equivalent.
-    if ([CPPlatformPasteboard _isPasteKeyEvent:event])
-    {
-        [self paste:self];
-        return;
-    }
-
-    [[_window platformWindow] _propagateCurrentDOMEvent:YES];
-
-    if ([event _isActionOrCommandEvent])
-    {
-        // This is a navigation key, action key, or command shortcut.
-        // Let the Cappuccino framework's key binding system handle it.
-        [self interpretKeyEvents:[event]];
-    }
-
-    // This is a normal printable character ('a', '1', '$', 'é').
-    // We do nothing, preventing the double-insertion bug. The _CPNativeInputManager
-    // will capture it from the hidden input field and insert it correctly.
-
+    [self interpretKeyEvents:[event]];
     [_caret setPermanentlyVisible:YES];
 }
 
@@ -557,13 +540,14 @@ CPSelectByParagraph = 2;
     return YES;
 }
 
-- (void)cancelOperation:(id)sender
-{
-    [_CPNativeInputManager cancelCurrentInputSessionIfNeeded];  // handle ESC during native input
-}
-
 // MARK: -
 // MARK: Whether the text can be selected and edited
+
+- (void)setEditable:(BOOL)flag
+{
+    [super setEditable:flag];
+    [[_CPInputManager sharedInputManager] updateContext];
+}
 
 - (BOOL)isSelectable
 {

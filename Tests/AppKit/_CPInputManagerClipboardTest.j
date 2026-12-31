@@ -22,10 +22,6 @@
 
 @import "_CPInputManagerTestCase.j"
 
-/*
-    Application-defined pasteboard type, excluded from the exchange with the
-    browser's clipboard.
-*/
 var ApplicationType = @"_CPInputManagerClipboardTestType";
 
 @implementation _CPInputManagerClipboardTest : _CPInputManagerTestCase
@@ -47,9 +43,6 @@ var ApplicationType = @"_CPInputManagerClipboardTestType";
     return { strings: strings, files: [] };
 }
 
-/*
-    Delivers the paste event that the browser's Edit menu causes.
-*/
 - (void)pasteStrings:(JSObject)strings
 {
     [self deliver:@"Paste" with:{ contents: [self contentsWithStrings:strings] }];
@@ -105,9 +98,6 @@ var ApplicationType = @"_CPInputManagerClipboardTestType";
     [self assert:[CPStringPboardType] equals:[pasteboard types]];
 }
 
-/*
-    Replacing the contents would discard the application-defined types.
-*/
 - (void)testTheTextOfTheGeneralPasteboardLeavesItUnchanged
 {
     [self copyStrings:[[CPStringPboardType, @"a\nb"], [CPRTFPboardType, @"rtf"], [ApplicationType, @"value"]]];
@@ -121,6 +111,23 @@ var ApplicationType = @"_CPInputManagerClipboardTestType";
     [self pasteStrings:{ "text/plain": @"a\nb", "text/rtf": @"other rtf" }];
     [self assert:[CPStringPboardType, CPRTFPboardType] equals:[pasteboard types]];
     [self assert:@"other rtf" equals:[pasteboard stringForType:CPRTFPboardType]];
+}
+
+- (void)testTheRTFOfTheGeneralPasteboardWithoutTextLeavesItUnchanged
+{
+    [self copyStrings:[[CPStringPboardType, @""], [CPRTFPboardType, @"rtf"], [ApplicationType, @"value"]]];
+
+    var changeCount = [pasteboard changeCount];
+
+    [self pasteStrings:{ "text/rtf": @"rtf" }];
+    [self assert:changeCount equals:[pasteboard changeCount]];
+
+    [self pasteStrings:{ "text/html": @"html" }];
+    [self assert:[CPHTMLPboardType] equals:[pasteboard types]];
+
+    [self copyStrings:[[CPStringPboardType, @"a"], [CPRTFPboardType, @"rtf"]]];
+    [self pasteStrings:{ "text/rtf": @"rtf" }];
+    [self assert:[CPRTFPboardType] equals:[pasteboard types]];
 }
 
 - (void)testEmptyContentsLeaveTheGeneralPasteboardUnchanged
@@ -235,11 +242,6 @@ var ApplicationType = @"_CPInputManagerClipboardTestType";
     [self assertNull:[pasteboard stringForType:CPStringPboardType]];
 }
 
-/*
-    Command-V is the key equivalent of a menu item. The paste event has already
-    supplied the clipboard contents; reading the clipboard again could make the
-    browser ask the user for permission.
-*/
 - (void)testAPasteRequestedDuringAPasteIsSentImmediately
 {
     [application setEventHandler:function() { [application sendAction:@selector(paste:) to:nil from:nil]; }];
@@ -300,11 +302,6 @@ var ApplicationType = @"_CPInputManagerClipboardTestType";
     [self assert:[@"AllowDefault"] equals:[self effectNames]];
 }
 
-/*
-    Command-V is the key equivalent of a menu item whose action the responder
-    leaves to the browser. The browser must therefore receive the paste event as
-    well, in order to perform the paste.
-*/
 - (void)testAnActionLeftToTheBrowserLeavesItsKeyToTheBrowser
 {
     [application setEventHandler:function() { [application sendAction:@selector(paste:) to:nil from:nil]; }];

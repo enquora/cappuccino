@@ -89,10 +89,6 @@
     [self assert:[@"Cut", @"Copy", @"-", @"Select All"] equals:[self titlesOfMenu:[CPTextField defaultMenu]]];
 }
 
-/*
-    An editable field shows the default menu, aimed at itself. Under ojtest the browser's
-    Clipboard API is missing, so Cut and Copy are disabled; Select All does not need it.
-*/
 - (void)testAnEditableFieldShowsTheDefaultMenu
 {
     var field = [[CPTextField alloc] initWithFrame:CGRectMake(0.0, 0.0, 100.0, 24.0)];
@@ -103,8 +99,8 @@
 
     [self assert:[@"Cut", @"Copy", @"-", @"Select All"] equals:[self titlesOfMenu:menu]];
     [self assert:field same:[[menu itemAtIndex:3] target] message:@"the items are aimed at the field"];
-    [self assertFalse:[[menu itemAtIndex:0] isEnabled] message:@"Cut needs the Clipboard API"];
-    [self assertFalse:[[menu itemAtIndex:1] isEnabled] message:@"Copy needs the Clipboard API"];
+    [self assertFalse:[[menu itemAtIndex:0] isEnabled] message:@"Cut needs a selection"];
+    [self assertFalse:[[menu itemAtIndex:1] isEnabled] message:@"Copy needs a selection"];
     [self assertTrue:[[menu itemAtIndex:3] isEnabled] message:@"Select All is enabled"];
 }
 

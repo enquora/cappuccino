@@ -31,13 +31,15 @@
 // MARK: - Interpretation
 
 /*
-    A command takes effect immediately: the Delete key sends deleteBackward: to
-    the CPTextInputClient, which need not report the resulting change; this
-    method does, even if the command throws.
+    Interprets a key press as a command or as text. Returns NO if it is neither.
 
-    Text takes effect later: the browser delivers the letter "a" after the key
-    press, because an accent or an input method can still change it. Until then,
-    the text is reserved for the input context.
+    A command is performed during the key press. For example, the Delete key sends
+    deleteBackward: to the CPTextInputClient.
+
+    Text is unknown during the key press. The key can begin, continue, or complete
+    a composition: the E key produces "e", but "é" after Option-E. The browser
+    determines the text and delivers it in a later event. Until then, the text is
+    reserved for the input context.
 */
 - (BOOL)interpretEvent:(CPEvent)anEvent forContext:(CPTextInputContext)aContext
 {
@@ -70,6 +72,7 @@
     }
     finally
     {
+        /* Reports a change even after an exception. A command can change the text before it throws. */
         [self textDidChangeInContext:aContext];
     }
 
@@ -86,15 +89,14 @@
 }
 
 /*
-    Reserves the text of a key press for one input context, because the browser
-    delivers the text only after the key press.
+    Reserves the text of a key press for the input context of aSession.
 
     aMessage                    nil if the application created anEvent, for
-                                example to remap a key. The browser knows only
-                                the original key, so the characters of anEvent
-                                are inserted directly.
-    aSession                    nil if the input context is inactive; the text
-                                is refused.
+                                example to remap a key. The characters of anEvent
+                                are then inserted directly. The browser knows
+                                only the original key.
+    aSession                    nil if the input context is inactive. The text is
+                                then refused.
 */
 - (void)_claimEvent:(CPEvent)anEvent ofMessage:(JSObject)aMessage forSession:(JSObject)aSession
 {
@@ -121,11 +123,11 @@
 // MARK: - Decisions of the responders
 
 /*
-    Reports that no responder handled the current event. The browser then performs
-    its own shortcut, such as Command-R to reload the page.
+    Records that no responder has handled the current event. The browser then
+    performs its own shortcut, such as Command-R to reload the page.
 
-    The last responder of the responder chain sends this message, because
-    sendEvent: has no return value.
+    The method sendEvent: has no return value. The method noResponderFor: therefore
+    reports an unhandled event with this message.
 */
 - (void)noResponderForCurrentEvent
 {
@@ -134,12 +136,12 @@
 }
 
 /*
-    A responder leaves the current event or action to the browser with YES, as
-    secure text entry requires, and revokes this decision with NO.
+    Determines whether the current event or action is left to the browser. Secure
+    text entry requires YES. NO revokes an earlier YES.
 
-    The decision applies to every message in progress, because a key equivalent
-    sends an action during its key press: if the responder leaves paste: to the
-    browser, Command-V must be left to it as well.
+    The decision applies to every message in progress. For example, Command-V
+    sends paste: during its key press. If a responder leaves paste: to the browser,
+    the browser receives Command-V as well.
 */
 - (void)setLeavesCurrentEventToBrowser:(BOOL)shouldLeave
 {

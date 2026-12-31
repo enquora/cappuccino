@@ -51,7 +51,7 @@ var Statechart = nil,
     owner                       CPTextInputContext of the first responder, or the
                                 first responder itself, if it leaves text entry
                                 to the browser.
-    window                      Platform window of the view.
+    window                      CPPlatformWindow that contains the first responder.
 */
 var InputSession = function(aKind, anOwner, aWindow)
 {
@@ -135,13 +135,14 @@ var logError = function(anError)
 /*
     anApplication               Receives events and actions; provides the key
                                 window.
-    anAdapter                   Browser adapter:
+    anAdapter                   Browser adapter; nil outside a browser, for
+                                example in a unit test:
 
         performBrowserEffect    function(effect); performs a browser effect. An
                                 exception marks the effect as failed.
-        applicationEvent        function(event) -> CPEvent for an event of the
-                                statechart, or null if the application receives
-                                none.
+        applicationEvent        function(event) -> CPEvent that corresponds to an
+                                event of the statechart, or null if there is
+                                nothing to send to the application.
 */
 - (id)initWithApplication:(CPApplication)anApplication adapter:(JSObject)anAdapter
 {
@@ -180,8 +181,9 @@ var logError = function(anError)
     finally
     {
         /*
-            The kernel completes all steps before it throws an error, so the
-            current input context can have changed even then.
+            Notifies the input contexts even after an error. The kernel completes
+            all steps before it throws, and a step can change the current input
+            context.
         */
         [self _updateActivatedContext];
     }
@@ -192,9 +194,9 @@ var logError = function(anError)
     var errors = [];
 
     /*
-        The browser reports each event only once. An error must therefore not
-        prevent the remaining events: if CompositionStart were skipped, for
-        example, the input manager would refuse the text composed afterwards.
+        Handles all events, even after an error. The browser reports each event
+        only once, and later events depend on earlier ones. For example, composed
+        text is refused without a preceding CompositionStart.
     */
     events.forEach(function(anEvent)
     {
@@ -221,6 +223,9 @@ var logError = function(anError)
 
 - (void)_performBrowserEffect:(JSObject)anEffect
 {
+    if (!_adapter)
+        return;
+
     if (anEffect.name === "WriteClipboard")
         anEffect = Object.assign({}, anEffect, { contents: [self _contentsOfGeneralPasteboard] });
 
@@ -230,10 +235,11 @@ var logError = function(anError)
 // MARK: - Input context
 
 /*
-    To be sent whenever the key window, its first responder, or the editability of
-    the first responder may have changed. The sender need not establish whether it
-    has, because the message is idempotent: if nothing has changed, the input
-    context is retained, and a composition in progress continues.
+    Makes the input context of the key window's first responder the current input
+    context. If it already is, a composition in progress continues.
+
+    A change of the key window, its first responder, or the editability of the
+    first responder requires this message.
 */
 - (void)updateContext
 {
@@ -241,9 +247,11 @@ var logError = function(anError)
 }
 
 /*
-    To be sent before a view resigns as first responder, while its state is still
-    intact: a composition in progress ends with a final unmarkText to that view.
-    updateContext follows once the first responder has changed.
+    Ends the current input context. A composition in progress is completed by
+    sending unmarkText to its CPTextInputClient.
+
+    A change of the first responder requires endContext before the first responder
+    resigns, and updateContext afterwards.
 */
 - (void)endContext
 {
@@ -274,10 +282,7 @@ var logError = function(anError)
     var platformWindow = [keyWindow platformWindow],
         session = [self _currentSession];
 
-    /*
-        The same period continues. A new object would end a composition in
-        progress.
-    */
+    /* An unchanged first responder keeps its session. A composition in progress continues. */
     if (session && session.owner === owner && session.window === platformWindow)
         return session;
 
@@ -297,9 +302,9 @@ var logError = function(anError)
 }
 
 /*
-    Notifies the previous input context and then the current one, so that a
-    subclass of CPTextInputContext can, for example, hide or show a palette for
-    entering symbols.
+    Notifies the previous input context, and then the current one. A subclass of
+    CPTextInputContext can, for example, hide or show a palette for entering
+    symbols.
 
     Either method can change the first responder. The current input context is
     therefore determined again before each message.
@@ -324,8 +329,8 @@ var logError = function(anError)
 // MARK: - Changes of the text
 
 /*
-    Postpones TextViewChanged until the end of the run loop pass, so that any
-    number of changes causes the text to be read once.
+    Postpones TextViewChanged until the end of the run loop pass. The text is then
+    read only once for any number of changes.
 */
 - (void)textDidChangeInContext:(CPTextInputContext)aContext
 {
@@ -340,8 +345,8 @@ var logError = function(anError)
 }
 
 /*
-    Events remain pending while a message is in progress, because its recipient
-    can still change the text or the general pasteboard.
+    Events remain pending while a message is in progress. Its recipient can still
+    change the text or the general pasteboard.
 */
 - (void)_runLoopPassDidEnd
 {
@@ -361,7 +366,7 @@ var logError = function(anError)
         _textViewChanged = NO;
         [self handleEvent:{ name: "TextViewChanged" }];
 
-        // Another pass is required to display marked text changed by the event.
+        /* Schedules another pass to display marked text changed by the event. */
         [[CPRunLoop mainRunLoop] _scheduleNextPass];
     }
 }

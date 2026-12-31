@@ -23,11 +23,7 @@
 @import "CPText.j"
 
 @class CPFont
-@class CPPlatform
-@class CPPlatformPasteboard
 @class CPPlatformString
-
-@global CPApp
 
 @global document
 
@@ -96,6 +92,7 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
     BOOL                _isDeactivatingInput;
     BOOL                _isHandlingNativeKeyEvent;
     BOOL                _isInputChangeApproved;
+    BOOL                _isChangingInputElement;
     CPString            _stringBeforeComposition;
     CPRange             _selectedRangeBeforeComposition;
 }
@@ -485,8 +482,68 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
     if (![self _shouldChangeTextInRange:aRange replacementString:aString])
         return;
 
-    [self _setTypedString:_string.substring(0, aRange.location) + aString + _string.substring(CPMaxRange(aRange))
-            selectedRange:CPMakeRange(aRange.location + aString.length, 0)];
+    var string = _string.substring(0, aRange.location) + aString + _string.substring(CPMaxRange(aRange)),
+        insertionPoint = aRange.location + aString.length;
+
+    if (_isInputFocused && _DOMInputElement)
+    {
+        /*
+            execCommand() causes input events, as typing does. The delegate has
+            already approved this change, so the editor ignores these events.
+        */
+        _isChangingInputElement = YES;
+
+        try
+        {
+            [[self class] _replaceCharactersInRange:aRange ofInputElement:_DOMInputElement withString:aString];
+        }
+        finally
+        {
+            _isChangingInputElement = NO;
+        }
+
+        /* Takes the text from the element. Its line breaks can differ from those of aString. */
+        string = _DOMInputElement.value;
+        insertionPoint = _DOMInputElement.selectionEnd;
+    }
+
+    [self _setTypedString:string selectedRange:CPMakeRange(insertionPoint, 0)];
+}
+
+/*
+    Replaces the characters in aRange of anElement with aString and places the
+    insertion point after them.
+
+    The value of an <input> element contains no line breaks, and the value of a
+    <textarea> element contains only line feeds. The method converts aString
+    accordingly.
+
+    document.execCommand() inserts or deletes text in the element that has the
+    focus. The browser records the change in the undo history of the element, as it
+    records typing. Setting the value of the element discards this history.
+    execCommand() is deprecated, but browsers offer no replacement.
+
+    The value is set only if another element has the focus, or if the browser
+    refuses the command.
+*/
++ (void)_replaceCharactersInRange:(CPRange)aRange ofInputElement:(DOMElement)anElement withString:(CPString)aString
+{
+    var string = aString.replace(/\r\n?|\n/g, anElement.nodeName === "INPUT" ? "" : "\n"),
+        value = anElement.value,
+        newValue = value.substring(0, aRange.location) + string + value.substring(CPMaxRange(aRange)),
+        insertionPoint = aRange.location + string.length,
+        theDocument = anElement.ownerDocument;
+
+    if (newValue !== value && theDocument.activeElement === anElement)
+    {
+        anElement.setSelectionRange(aRange.location, CPMaxRange(aRange));
+        theDocument.execCommand(string ? "insertText" : "delete", false, string);
+    }
+
+    if (anElement.value !== newValue)
+        anElement.value = newValue;
+
+    anElement.setSelectionRange(insertionPoint, insertionPoint);
 }
 
 /*
@@ -556,12 +613,7 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 // MARK: - Pasteboard
 
 /*!
-    Puts the selected text on the pasteboard.
-
-    2026-12-21: A key equivalent comes with the browser's own clipboard
-    event, which puts the text on the system clipboard, so the event is let
-    through. A menu item brings no such event, so the text goes to the
-    system clipboard through the asynchronous Clipboard API.
+    Puts the selected text on the general pasteboard.
 */
 - (void)copy:(id)sender
 {
@@ -570,20 +622,15 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
     if (range.length < 1)
         return;
 
-    var string = [_string substringWithRange:range],
-        pasteboard = [CPPasteboard generalPasteboard];
+    var pasteboard = [CPPasteboard generalPasteboard];
 
     [pasteboard declareTypes:[CPStringPboardType] owner:nil];
-    [pasteboard setString:string forType:CPStringPboardType];
-
-    if ([CPPlatform isBrowser])
-        [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
-
-    [CPPlatformPasteboard _copyStringToSystemClipboard:string forActionOfSender:sender];
+    [pasteboard setString:[_string substringWithRange:range] forType:CPStringPboardType];
 }
 
 /*!
-    Puts the selected text on the pasteboard and deletes it.
+    Moves the selected text to the general pasteboard. Text that cannot be
+    edited is only copied.
 */
 - (void)cut:(id)sender
 {
@@ -594,16 +641,12 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
     if (![self isEditable] || range.length < 1)
         return;
 
-    if ([[CPApp currentEvent] _platformIsEffectingCutOrPaste])
-        [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
-    else
-        [self _replaceCharactersInRange:range withTypedString:@""];
+    [self _replaceCharactersInRange:range withTypedString:@""];
 }
 
 /*!
-    Inserts the text on the pasteboard in place of the selection. The
-    browser's own paste, from a key equivalent, inserts the text in the
-    input element, and its input event brings it back.
+    Inserts the text on the general pasteboard at the insertion point, or in
+    place of the selected text.
 
     2026-12-21: An <input> element drops line breaks, so a paste into a
     field of one line drops them here too; the editor's text and the
@@ -611,11 +654,9 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 */
 - (void)paste:(id)sender
 {
-    if (![self isEditable])
+    // The browser receives the key press and pastes into the input element itself.
+    if (![self isEditable] || _isHandlingNativeKeyEvent)
         return;
-
-    if ([[CPApp currentEvent] _platformIsEffectingCutOrPaste])
-        return [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
 
     var pasteboard = [CPPasteboard generalPasteboard];
 
@@ -967,14 +1008,16 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 
 // MARK: - Events
 
-/*!
-    Interprets a key press. A press from the browser goes on to the input
-    element, which edits its own text; the commands that the press stands
-    for, such as Return or Tab, are still interpreted here.
+- (BOOL)_usesNativeTextInput
+{
+    return YES;
+}
 
-    2026-12-21: The platform window stops every key event from reaching
-    the browser unless its receiver lets it through, as the text field did
-    for its own input element.
+/*!
+    Interprets a key press. While the input element has the focus, the key press
+    is also left to the browser, which edits the text of the element. A command
+    performed by the editor or its delegate, such as insertNewline:, revokes this
+    decision.
 */
 - (void)keyDown:(CPEvent)anEvent
 {
@@ -1545,6 +1588,9 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 */
 - (void)_inputElementWillChange:(DOMEvent)anEvent
 {
+    if (_isChangingInputElement)
+        return;
+
     _isInputChangeApproved = NO;
     [self _takeSelectionFromInputElement];
 
@@ -1572,6 +1618,9 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 */
 - (void)_inputElementDidChange:(DOMEvent)anEvent
 {
+    if (_isChangingInputElement)
+        return;
+
     var isApproved = _isInputChangeApproved || anEvent.isComposing;
 
     _isInputChangeApproved = NO;

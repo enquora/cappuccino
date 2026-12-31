@@ -22,10 +22,6 @@
 
 @import <AppKit/AppKit.j>
 
-/*
-    Tests the keyboard table of each operating system. Tables are selected
-    explicitly; results are independent of the host operating system.
-*/
 @implementation _CPKeyboardTest : OJTestCase
 {
     JSObject    mac;
@@ -92,10 +88,6 @@
 
 // MARK: - Key bindings
 
-/*
-    Loads the key bindings of aKeyboard and returns the selectors bound to aKey,
-    or an empty array.
-*/
 - (CPArray)selectorsForKey:(CPString)aKey modifierFlags:(unsigned)someFlags keyboard:(JSObject)aKeyboard
 {
     [CPKeyBinding _replaceKeyBindingsWithJSObject:aKeyboard.keyBindings];
@@ -129,6 +121,7 @@
     var keyboards = [mac, windows, linux],
         presses = [
             [@"a", CPCommandKeyMask, @"selectAll:"],
+            [@"v", CPCommandKeyMask, @"paste:"],
             [CPDeleteCharacter, 0, @"deleteBackward:"],
             [CPDeleteCharacter, CPAlternateKeyMask, @"deleteWordBackward:"],
             [CPLeftArrowFunctionKey, 0, @"moveLeft:"],
@@ -145,10 +138,6 @@
                  message:@"keyboard " + i];
 }
 
-/*
-    On macOS, every function key has a key binding, as in AppKit; delegates can
-    intercept noop:. On Windows and Linux, the browser handles function keys.
-*/
 - (void)testFunctionKeyBindingsExistOnlyOnMacOS
 {
     var presses = [
@@ -174,10 +163,6 @@
     [self assert:[@"scrollPageUp:"] equals:[self selectorsForKey:CPPageUpFunctionKey modifierFlags:0 keyboard:mac]];
 }
 
-/*
-    AppKit defines no key binding for Option-Shift-Command-V. The browser
-    dispatches a paste event for it; a key binding would paste twice.
-*/
 - (void)testTheBrowserShortcutForPlainTextPasteHasNoKeyBinding
 {
     var keyboards = [mac, windows, linux],

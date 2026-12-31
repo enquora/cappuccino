@@ -1,5 +1,5 @@
 /*
- *  CPTextView+Clipboard.j
+ *  CPTextView+Pasteboard.j
  *  AppKit
  *
  *  Created by David Richardson on 2026-12-26.
@@ -28,54 +28,47 @@
 
 @import <Foundation/CPAttributedString.j>
 
-@import "CPPasteboard.j"
-@import "CPPlatformPasteboard.j"
-@import "CPTextStorage.j"
-@import "CPTextViewCore.j"
+@import "_CPInputManager.j"
 @import "_CPRTFParser.j"
 @import "_CPRTFProducer.j"
+@import "CPPasteboard.j"
+@import "CPTextStorage.j"
+@import "CPTextViewCore.j"
 
 /*
-    This category implements the Copy, Cut and Paste commands of a text view, including the spaces that are inserted or
-    removed around a pasted word. Dragging uses a separate pasteboard and is implemented in CPTextView+Dragging.j.
+    Implements Copy, Cut, and Paste. Copy and Cut write to the general pasteboard.
+    Paste reads from it, and adjusts the spaces around a pasted word.
 
-    CPPlatformPasteboard synchronizes the general pasteboard with the system clipboard. paste: behaves the same whether
-    it is sent by a menu item, a key equivalent, a button or the application.
-
-    When the user copies or cuts with a key, the browser sends a clipboard event, and CPPlatformPasteboard sends copy:
-    and, for Cut, deleteBackward: to the first responder. A menu item or a button causes no clipboard event, so copy:
-    and cut: do all of the work themselves.
+    Dragging uses a separate pasteboard, and is implemented in
+    CPTextView+Dragging.j.
 */
-@implementation CPTextView (Clipboard)
+@implementation CPTextView (Pasteboard)
 
 // MARK: -
 // MARK: Copy and Cut
 
 /*!
     Copies the selected text to the general pasteboard. Rich text is copied with its attributes, and as plain text for
-    other applications.
+    other applications. Without a selection, the pasteboard is unchanged.
     @param sender the object requesting this
 */
 - (void)copy:(id)sender
 {
-    var text = [_textStorage attributedSubstringFromRange:CPMakeRangeCopy(_selectionRange)],
-        pasteboard = [CPPasteboard generalPasteboard];
+    if (!_selectionRange.length)
+        return;
 
-    // FIXME: If nothing is selected, the contents of the general pasteboard are replaced with an empty string.
-    [self _writeText:text toPasteboard:pasteboard];
-
-    if (_selectionRange.length)
-        [CPPlatformPasteboard _copyStringToSystemClipboard:[pasteboard stringForType:CPStringPboardType]
-                                         forActionOfSender:sender];
+    [self _writeText:[_textStorage attributedSubstringFromRange:CPMakeRangeCopy(_selectionRange)]
+        toPasteboard:[CPPasteboard generalPasteboard]];
 }
 
 /*!
-    Copies the selected text to the general pasteboard, and deletes it.
+    Moves the selected text to the general pasteboard. Without a selection, or if the text cannot be edited, the
+    pasteboard is unchanged.
     @param sender the object requesting this
 */
 - (void)cut:(id)sender
 {
-    if ([CPPlatformPasteboard _browserSendsEventForActionOfSender:sender] || !_selectionRange.length)
+    if (![self isEditable] || !_selectionRange.length)
         return;
 
     [self copy:sender];
@@ -111,33 +104,37 @@
 // MARK: Paste
 
 /*!
-    Pastes the contents of the clipboard at the insertion point, or in place of the selection. A rich text view keeps the
-    attributes of the pasted text and also accepts images.
+    Pastes the contents of the general pasteboard at the insertion point, or in place of the selection. A rich text view
+    retains the attributes of the pasted text, and accepts images if the pasteboard holds no text.
     @param sender the object requesting this
 */
 - (void)paste:(id)sender
 {
-    [CPPlatformPasteboard _updateGeneralPasteboardAndPerform:function(someImages)
-    {
-        if (![self isRichText])
-            [self _pasteString:[self _plainStringForPasting]];
-        else if ([someImages count])
-            [self _insertImagesFromItemProviders:someImages];
-        else
-            [self _pasteString:[self _stringForPasting]];
-    }];
+    if (![self isRichText])
+        return [self pasteAsPlainText:sender];
+
+    var string = [self _stringForPasting],
+        images = [[CPPasteboard generalPasteboard] dataForType:_CPItemProvidersPboardType];
+
+    /*
+        Text and an image on the pasteboard can represent the same content. For
+        example, a spreadsheet copies cells as text and also as an image of these
+        cells. Only the text is inserted, so that the content appears once and
+        remains editable.
+    */
+    if ([string length])
+        [self _pasteString:string];
+    else if (images)
+        [self _insertImagesFromItemProviders:images];
 }
 
 /*!
-    Pastes the contents of the clipboard without its attributes.
+    Pastes the text on the general pasteboard without its attributes.
     @param sender the object requesting this
 */
 - (void)pasteAsPlainText:(id)sender
 {
-    [CPPlatformPasteboard _updateGeneralPasteboardAndPerform:function()
-    {
-        [self _pasteString:[self _plainStringForPasting]];
-    }];
+    [self _pasteString:[self _plainStringForPasting]];
 }
 
 // MARK: -

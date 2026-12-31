@@ -5,9 +5,6 @@
 @import <AppKit/CPTextView.j>
 @import <OJMoq/OJMoq.j>
 
-@class CPPlatformPasteboard
-@class _CPNativeInputManager
-
 @global CPApp
 
 @implementation CPTextViewTest : OJTestCase
@@ -284,70 +281,6 @@
         [textView setString:[[CPAttributedString alloc] initWithString:@"one" + lineEnds[i] attributes:large]];
         [self assert:[20.0] equals:[self typingFontSizesAtLocations:[4]] message:message + @", empty last paragraph"];
     }
-}
-
-- (void)testPasteOfSystemClipboardText
-{
-    var font = [CPFont boldSystemFontOfSize:20.0],
-        length = [stringValue length];
-
-    [textView setRichText:YES];
-    [self assertTrue:[theWindow makeFirstResponder:textView]];
-    [[textView textStorage] addAttribute:CPFontAttributeName value:font range:CPMakeRange(0, 2)];
-
-    [textView setSelectedRange:CPMakeRange(0, 2)];
-    [textView copy:nil];
-
-    // The system clipboard still holds the copied text, so the rich text is pasted.
-    [textView setSelectedRange:CPMakeRange(length, 0)];
-    [CPPlatformPasteboard _updateGeneralPasteboardWithString:@"My" RTF:nil];
-    [textView paste:nil];
-
-    [self assert:stringValue + @"My" equals:[textView stringValue]];
-    [self assert:[font cssString] equals:[[[textView textStorage] attribute:CPFontAttributeName atIndex:length effectiveRange:nil] cssString]];
-
-    // Text copied elsewhere replaces the internal pasteboard, and is pasted as plain text.
-    [CPPlatformPasteboard _updateGeneralPasteboardWithString:@"other" RTF:nil];
-    [textView paste:nil];
-
-    [self assert:stringValue + @"Myother" equals:[textView stringValue]];
-    [self assert:@"other" equals:[[CPPasteboard generalPasteboard] stringForType:CPStringPboardType]];
-    [self assertTrue:([[CPPasteboard generalPasteboard] stringForType:_CPASPboardType] == nil) message:@"the out of date rich text is removed"];
-}
-
-/*
-    The browser copies from a hidden element of the page. The tests give the
-    text view a stand-in for that element.
-*/
-- (void)testSelectedTextReachesTheBrowserAsPlainText
-{
-    var markup = @"<img src=x onerror=alert(1)>",
-        element = { textContent: @"", innerHTML: @"" };
-
-    [textView setString:@"Text " + markup + @" &amp; more"];
-
-    [textView setSelectedRange:CPMakeRange(5, markup.length)];
-    [_CPNativeInputManager _putSelectionOfTextView:textView inElement:element];
-
-    [self assert:markup equals:element.textContent];
-    [self assert:@"" equals:element.innerHTML message:@"no text becomes HTML"];
-
-    [textView setSelectedRange:CPMakeRange(5 + markup.length, 11)];
-    [_CPNativeInputManager _putSelectionOfTextView:textView inElement:element];
-
-    [self assert:@" &amp; more" equals:element.textContent];
-    [self assert:@"" equals:element.innerHTML message:@"no text becomes HTML"];
-}
-
-- (void)testTheBrowserGetsAPlaceholderWhenNoTextIsSelected
-{
-    var element = { textContent: @"", innerHTML: @"" };
-
-    [textView setSelectedRange:CPMakeRange(3, 0)];
-    [_CPNativeInputManager _putSelectionOfTextView:textView inElement:element];
-
-    [self assertTrue:element.textContent.length > 0 message:@"the browser pastes only where it can select something"];
-    [self assert:@"" equals:element.innerHTML];
 }
 
 - (void)testRepeatedFontChangeWithoutSelectionAccumulates
@@ -3541,9 +3474,6 @@
     return titledWindow;
 }
 
-/*
-    Sends the application a key press with the name and the code that the browser gives the key.
-*/
 - (void)pressBrowserKey:(CPString)aName keyCode:(int)aKeyCode shiftKey:(BOOL)hasShift
 {
     var platformWindow = [[CPPlatformWindow alloc] _init],
@@ -3551,12 +3481,11 @@
             type: "keydown",
             key: aName,
             keyCode: aKeyCode,
-            shiftKey: hasShift,
-            preventDefault: function() {},
-            stopPropagation: function() {}
+            shiftKey: hasShift
         };
 
-    [platformWindow keyEvent:browserEvent];
+    [CPApp sendEvent:[platformWindow _applicationEventForBrowserEvent:browserEvent]];
+    [[CPRunLoop currentRunLoop] limitDateForMode:CPDefaultRunLoopMode];
 }
 
 /*

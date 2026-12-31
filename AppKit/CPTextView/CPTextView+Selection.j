@@ -56,7 +56,6 @@
 */
 - (void)setSelectedRange:(CPRange)range
 {
-    [_CPNativeInputManager cancelCurrentInputSessionIfNeeded];
     [self setSelectedRange:range affinity:0 stillSelecting:NO];
 }
 
@@ -73,10 +72,17 @@
 }
 
 /* @ignore
-    Does what the method above does. With NO for overwritesTypingAttributes, the typing attributes stay as they are.
+    Selects aRange. Updates the typing attributes only if
+    overwritesTypingAttributes is YES.
+
+    Ends a composition if the marked text does not contain aRange, for example when
+    the user clicks elsewhere in the text. The marked text becomes ordinary text.
 */
 - (void)_setSelectedRange:(CPRange)aRange affinity:(CPSelectionAffinity)anAffinity stillSelecting:(BOOL)isStillSelecting overwriteTypingAttributes:(BOOL)overwritesTypingAttributes
 {
+    if ([self hasMarkedText] && !CPEqualRanges(CPUnionRange(_markedRange, aRange), _markedRange))
+        [self unmarkText];
+
     var newRange = [self _selectionRangeForRange:aRange stillSelecting:isStillSelecting],
         formerRange = _selectionRange;
 
@@ -98,6 +104,8 @@
 
     if (!isStillSelecting)
         [self _didSelectRange:newRange afterRange:formerRange overwriteTypingAttributes:overwritesTypingAttributes];
+
+    [[self inputContext] invalidateCharacterCoordinates];
 }
 
 /* @ignore
@@ -160,14 +168,6 @@
         [self _updateColorPanelWithColor:[self _textColorAtLocation:_selectionRange.location]];
 
     [[CPNotificationCenter defaultCenter] postNotificationName:CPTextViewDidChangeSelectionNotification object:self];
-
-    /*
-        2026-12-22: Every selection took the browser's keyboard focus, so
-        selecting text in code stopped the user's typing in another view. In
-        canonical AppKit a selection leaves the first responder as it is.
-    */
-    if (aRange.length)
-        [self _takeKeyboardFocus];
 }
 
 /*!

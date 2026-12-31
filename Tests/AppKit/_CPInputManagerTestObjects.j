@@ -68,6 +68,25 @@
 
 @end
 
+/*
+    The accessor overrides the method setLeavesCurrentEventToBrowser: of
+    _CPInputManager. A test can then read the last decision of a view.
+*/
+@implementation _CPInputManagerTestDecisionRecorder : _CPInputManager
+{
+    BOOL        leavesCurrentEventToBrowser     @accessors;
+}
+
+- (id)initWithApplication:(CPApplication)anApplication adapter:(JSObject)anAdapter
+{
+    if (self = [super initWithApplication:anApplication adapter:anAdapter])
+        leavesCurrentEventToBrowser = NO;
+
+    return self;
+}
+
+@end
+
 @implementation _CPInputManagerTestPlatformWindow : CPObject
 
 - (CGPoint)convertScreenToBase:(CGPoint)aPoint
@@ -81,6 +100,12 @@
 {
     id      firstResponder      @accessors;
     id      platformWindow      @accessors;
+}
+
+- (void)makeFirstResponder:(id)aResponder
+{
+    firstResponder = aResponder;
+    [[_CPInputManager sharedInputManager] updateContext];
 }
 
 @end
@@ -113,7 +138,8 @@
 @end
 
 /*
-    Implements only the required methods of CPTextInputClient.
+    The method attributedString of CPTextInputClient is optional, and is missing
+    here. The input manager must work without it.
 */
 @implementation _CPInputManagerTestMinimalTextView : CPResponder <CPTextInputClient>
 {

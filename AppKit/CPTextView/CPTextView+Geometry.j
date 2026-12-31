@@ -72,6 +72,8 @@ var _CPLengthWithinLimits = function(aLength, aMinimum, aMaximum)
 
     _textContainerOrigin.y = _bounds.origin.y;
     _textContainerOrigin.y += _textContainerInset.height;
+
+    [[self inputContext] invalidateCharacterCoordinates];
 }
 
 /* @ignore
@@ -145,6 +147,7 @@ var _CPLengthWithinLimits = function(aLength, aMinimum, aMaximum)
 {
     _exposedRect = nil;
     [self setNeedsDisplay:YES];
+    [[self inputContext] invalidateCharacterCoordinates];
 }
 
 /*!

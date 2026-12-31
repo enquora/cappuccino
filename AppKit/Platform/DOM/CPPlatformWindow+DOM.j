@@ -121,8 +121,7 @@
 @import "CPEvent.j"
 @import "CPPasteboard.j"
 @import "CPPlatform.j"
-@import "CPPlatformPasteboard.j"
-@import "CPPlatformWindow+DOMKeys.j"
+@import "CPPlatformWindow+Input.j"
 @import "CPPlatformWindow.j"
 @import "CPText.j"
 @import "CPWindow_Constants.j"
@@ -132,9 +131,7 @@
 @class CPApplication
 @class CPColor
 @class CPDragServer
-@class _CPToolTip
 
-@global _CPRunModalLoop
 @global _CPAppearanceBeginDrawing
 @global _CPAppearanceEndDrawing
 @global _CPAppearanceForApplication
@@ -186,30 +183,6 @@ function _CPPlatformWindowCanvasColor(anAppearance)
     }
 }
 
-// Define up here so compressor knows about them.
-var CPDOMEventGetClickCount,
-    StopDOMEventPropagation,
-    StopContextMenuDOMEventPropagation;
-
-var KeyCodesToPrevent = {},
-    CharacterKeysToPrevent = {},
-    KeyCodesToAllow = {};
-
-KeyCodesToPrevent[CPKeyCodes.A] = YES;
-
-KeyCodesToAllow[CPKeyCodes.F1] = YES;
-KeyCodesToAllow[CPKeyCodes.F2] = YES;
-KeyCodesToAllow[CPKeyCodes.F3] = YES;
-KeyCodesToAllow[CPKeyCodes.F4] = YES;
-KeyCodesToAllow[CPKeyCodes.F5] = YES;
-KeyCodesToAllow[CPKeyCodes.F6] = YES;
-KeyCodesToAllow[CPKeyCodes.F7] = YES;
-KeyCodesToAllow[CPKeyCodes.F8] = YES;
-KeyCodesToAllow[CPKeyCodes.F9] = YES;
-KeyCodesToAllow[CPKeyCodes.F10] = YES;
-KeyCodesToAllow[CPKeyCodes.F11] = YES;
-KeyCodesToAllow[CPKeyCodes.F12] = YES;
-
 var supportsNativeDragAndDrop = [CPPlatform supportsDragAndDrop];
 
 var resizeTimer = nil;
@@ -245,8 +218,6 @@ var SCROLLWHEEL_LINE_PIXELS = 6.0;
             _windowLevels = [];
             _windowLayers = @{};
 
-            _platformPasteboard = [CPPlatformPasteboard new];
-
             [self registerDOMWindow];
             [self updateFromNativeContentRect];
         }
@@ -257,8 +228,6 @@ var SCROLLWHEEL_LINE_PIXELS = 6.0;
             _windowLevels = [];
             _windowLayers = @{};
         }
-
-        _charCodes = {};
 
         _momentumScrollTimer = nil;
         _touchVelocityX = 0;
@@ -331,17 +300,6 @@ var SCROLLWHEEL_LINE_PIXELS = 6.0;
 {
     var theDocument = _DOMWindow.document;
 
-    // This guy fixes an issue in Firefox where if you focus the URL field, we stop getting key events
-    _DOMFocusElement = theDocument.createElement("input");
-
-    _DOMFocusElement.style.position = "absolute";
-    _DOMFocusElement.style.zIndex = "-1000";
-    _DOMFocusElement.style.opacity = "0";
-    _DOMFocusElement.style.filter = "alpha(opacity=0)";
-    _DOMFocusElement.className = "cpdontremove";
-
-    _DOMBodyElement.appendChild(_DOMFocusElement);
-
     // Create a full screen div to protect against iframes and other elements
     // from consuming events during tracking
     // FIXME: multiple windows
@@ -397,7 +355,7 @@ var SCROLLWHEEL_LINE_PIXELS = 6.0;
     [self createDOMElements];
     [self _addLayers];
 
-    [_platformPasteboard setDOMWindow:_DOMWindow];
+    [CPPlatformWindow _textInputAdapter].attachWindow(self, _DOMWindow);
 
     var theClass = [self class],
 
@@ -408,13 +366,9 @@ var SCROLLWHEEL_LINE_PIXELS = 6.0;
         resizeEventImplementation = class_getMethodImplementation(theClass, resizeEventSelector),
         resizeEventCallback = function (anEvent) { resizeEventImplementation(self, nil, anEvent); },
 
-        keyEventSelector = @selector(keyEvent:),
-        keyEventImplementation = class_getMethodImplementation(theClass, keyEventSelector),
-        keyEventCallback = function (anEvent) { return keyEventImplementation(self, nil, anEvent); },
-
-        mouseEventSelector = @selector(mouseEvent:),
-        mouseEventImplementation = class_getMethodImplementation(theClass, mouseEventSelector),
-        mouseEventCallback = function (anEvent) { mouseEventImplementation(self, nil, anEvent); },
+        mouseMoveEventSelector = @selector(_mouseMoveEvent:),
+        mouseMoveEventImplementation = class_getMethodImplementation(theClass, mouseMoveEventSelector),
+        mouseMoveEventCallback = function (anEvent) { mouseMoveEventImplementation(self, nil, anEvent); },
 
         contextMenuEventSelector = @selector(contextMenuEvent:),
         contextMenuEventImplementation = class_getMethodImplementation(theClass, contextMenuEventSelector),
@@ -436,139 +390,66 @@ var SCROLLWHEEL_LINE_PIXELS = 6.0;
         onBlurEventImplementation = class_getMethodImplementation(theClass, onBlurEventSelector),
         onBlurEventCallback = function (anEvent) { onBlurEventImplementation(self, nil, anEvent); };
 
-    if (theDocument.addEventListener)
+    if ([CPPlatform supportsDragAndDrop])
     {
-        if ([CPPlatform supportsDragAndDrop])
-        {
-            theDocument.addEventListener("dragstart", dragEventCallback, NO);
-            theDocument.addEventListener("drag", dragEventCallback, NO);
-            theDocument.addEventListener("dragend", dragEventCallback, NO);
-            theDocument.addEventListener("dragover", dragEventCallback, NO);
-            theDocument.addEventListener("dragleave", dragEventCallback, NO);
-            theDocument.addEventListener("drop", dragEventCallback, NO);
-        }
-
-        theDocument.addEventListener("mouseup", mouseEventCallback, NO);
-        theDocument.addEventListener("mousedown", mouseEventCallback, NO);
-        theDocument.addEventListener("mousemove", mouseEventCallback, NO);
-        theDocument.addEventListener("contextmenu", contextMenuEventCallback, NO);
-
-        theDocument.addEventListener("keyup", keyEventCallback, NO);
-        theDocument.addEventListener("keydown", keyEventCallback, NO);
-        // "keypress" listener removed as it's deprecated and no longer used in the new logic.
-
-        theDocument.addEventListener("touchstart", touchEventCallback, {passive: false});
-        theDocument.addEventListener("touchend", touchEventCallback, {passive: false});
-        theDocument.addEventListener("touchmove", touchEventCallback, {passive: false});
-        theDocument.addEventListener("touchcancel", touchEventCallback, {passive: false});
-
-        _DOMWindow.addEventListener("DOMMouseScroll", scrollEventCallback, { passive: false });
-        _DOMWindow.addEventListener("wheel", scrollEventCallback, { passive: false });
-        _DOMWindow.addEventListener("mousewheel", scrollEventCallback, { passive: false });
-
-        _DOMWindow.addEventListener("resize", resizeEventCallback, NO);
-
-        _DOMWindow.addEventListener("blur", onBlurEventCallback, NO);
-        _DOMWindow.addEventListener("focus", onFocusEventCallback, NO);
-
-        _DOMWindow.addEventListener("pagehide", function()
-        {
-            _DOMWindow.removeEventListener("pagehide", arguments.callee, NO);
-
-            [self blurEvent:nil];
-            [self _notifyPlatformWindowWillClose];
-            [self updateFromNativeContentRect];
-            [self _removeLayers];
-
-            theDocument.removeEventListener("mouseup", mouseEventCallback, NO);
-            theDocument.removeEventListener("mousedown", mouseEventCallback, NO);
-            theDocument.removeEventListener("mousemove", mouseEventCallback, NO);
-            theDocument.removeEventListener("contextmenu", contextMenuEventCallback, NO);
-
-            theDocument.removeEventListener("keyup", keyEventCallback, NO);
-            theDocument.removeEventListener("keydown", keyEventCallback, NO);
-
-            theDocument.removeEventListener("touchstart", touchEventCallback, NO);
-            theDocument.removeEventListener("touchend", touchEventCallback, NO);
-            theDocument.removeEventListener("touchmove", touchEventCallback, NO);
-
-            _DOMWindow.removeEventListener("resize", resizeEventCallback, NO);
-
-            _DOMWindow.removeEventListener("blur", onBlurEventCallback, NO);
-            _DOMWindow.removeEventListener("focus", onFocusEventCallback, NO);
-
-            //FIXME: does firefox really need a different value?
-            _DOMWindow.removeEventListener("DOMMouseScroll", scrollEventCallback, { passive: false });
-            _DOMWindow.removeEventListener("wheel", scrollEventCallback, { passive: false });
-            _DOMWindow.removeEventListener("mousewheel", scrollEventCallback, { passive: false });
-
-            [PlatformWindows removeObject:self];
-
-            [_platformPasteboard setDOMWindow:nil];
-
-            self._DOMWindow = nil;
-        }, NO);
+        theDocument.addEventListener("dragstart", dragEventCallback, NO);
+        theDocument.addEventListener("drag", dragEventCallback, NO);
+        theDocument.addEventListener("dragend", dragEventCallback, NO);
+        theDocument.addEventListener("dragover", dragEventCallback, NO);
+        theDocument.addEventListener("dragleave", dragEventCallback, NO);
+        theDocument.addEventListener("drop", dragEventCallback, NO);
     }
-    else
+
+    theDocument.addEventListener("mousemove", mouseMoveEventCallback, NO);
+    theDocument.addEventListener("contextmenu", contextMenuEventCallback, NO);
+
+    theDocument.addEventListener("touchstart", touchEventCallback, {passive: false});
+    theDocument.addEventListener("touchend", touchEventCallback, {passive: false});
+    theDocument.addEventListener("touchmove", touchEventCallback, {passive: false});
+    theDocument.addEventListener("touchcancel", touchEventCallback, {passive: false});
+
+    _DOMWindow.addEventListener("DOMMouseScroll", scrollEventCallback, { passive: false });
+    _DOMWindow.addEventListener("wheel", scrollEventCallback, { passive: false });
+    _DOMWindow.addEventListener("mousewheel", scrollEventCallback, { passive: false });
+
+    _DOMWindow.addEventListener("resize", resizeEventCallback, NO);
+
+    _DOMWindow.addEventListener("blur", onBlurEventCallback, NO);
+    _DOMWindow.addEventListener("focus", onFocusEventCallback, NO);
+
+    _DOMWindow.addEventListener("pagehide", function()
     {
-        theDocument.attachEvent("onmouseup", mouseEventCallback);
-        theDocument.attachEvent("onmousedown", mouseEventCallback);
-        theDocument.attachEvent("onmousemove", mouseEventCallback);
-        theDocument.attachEvent("ondblclick", mouseEventCallback);
-        theDocument.attachEvent("oncontextmenu", contextMenuEventCallback);
+        _DOMWindow.removeEventListener("pagehide", arguments.callee, NO);
 
-        theDocument.attachEvent("onkeyup", keyEventCallback);
-        theDocument.attachEvent("onkeydown", keyEventCallback);
-        // "onkeypress" listener removed.
+        [self blurEvent:nil];
+        [self _notifyPlatformWindowWillClose];
+        [self updateFromNativeContentRect];
+        [self _removeLayers];
 
-        _DOMWindow.attachEvent("onresize", resizeEventCallback);
+        theDocument.removeEventListener("mousemove", mouseMoveEventCallback, NO);
+        theDocument.removeEventListener("contextmenu", contextMenuEventCallback, NO);
 
-        _DOMWindow.attachEvent("onfocus", onFocusEventCallback);
-        _DOMWindow.attachEvent("onblur", onBlurEventCallback);
+        theDocument.removeEventListener("touchstart", touchEventCallback, NO);
+        theDocument.removeEventListener("touchend", touchEventCallback, NO);
+        theDocument.removeEventListener("touchmove", touchEventCallback, NO);
+        theDocument.removeEventListener("touchcancel", touchEventCallback, NO);
 
-        _DOMWindow.onmousewheel = scrollEventCallback;
-        theDocument.onmousewheel = scrollEventCallback;
+        _DOMWindow.removeEventListener("resize", resizeEventCallback, NO);
 
-        _DOMBodyElement.ondrag = function () { return NO; };
-        _DOMBodyElement.onselectstart = function () { return _DOMWindow.event.srcElement === _platformPasteboard._DOMPasteboardElement; };
+        _DOMWindow.removeEventListener("blur", onBlurEventCallback, NO);
+        _DOMWindow.removeEventListener("focus", onFocusEventCallback, NO);
 
-        _DOMWindow.attachEvent("onunload", function()
-        {
-            _DOMWindow.detachEvent("unload", arguments.callee);
+        //FIXME: does firefox really need a different value?
+        _DOMWindow.removeEventListener("DOMMouseScroll", scrollEventCallback, { passive: false });
+        _DOMWindow.removeEventListener("wheel", scrollEventCallback, { passive: false });
+        _DOMWindow.removeEventListener("mousewheel", scrollEventCallback, { passive: false });
 
-            [self blurEvent:nil];
-            [self _notifyPlatformWindowWillClose];
-            [self updateFromNativeContentRect];
-            [self _removeLayers];
+        [PlatformWindows removeObject:self];
 
-            theDocument.detachEvent("onmouseup", mouseEventCallback);
-            theDocument.detachEvent("onmousedown", mouseEventCallback);
-            theDocument.detachEvent("onmousemove", mouseEventCallback);
-            theDocument.detachEvent("ondblclick", mouseEventCallback);
-            theDocument.detachEvent("oncontextmenu", contextMenuEventCallback);
+        [CPPlatformWindow _textInputAdapter].detachWindow(self);
 
-            theDocument.detachEvent("onkeyup", keyEventCallback);
-            theDocument.detachEvent("onkeydown", keyEventCallback);
-
-            _DOMWindow.detachEvent("onresize", resizeEventCallback);
-
-            _DOMWindow.detachEvent("onfocus", onBlurEventCallback);
-            _DOMWindow.detachEvent("onblur", onFocusEventCallback);
-
-            _DOMWindow.onmousewheel = NULL;
-
-            theDocument.onmousewheel = NULL;
-
-            _DOMBodyElement.ondrag = NULL;
-            _DOMBodyElement.onselectstart = NULL;
-
-            [PlatformWindows removeObject:self];
-
-            [_platformPasteboard setDOMWindow:nil];
-
-            self._DOMWindow = nil;
-        }, NO);
-    }
+        self._DOMWindow = nil;
+    }, NO);
 }
 
 /*
@@ -752,57 +633,6 @@ var SCROLLWHEEL_LINE_PIXELS = 6.0;
     [[CPRunLoop currentRunLoop] limitDateForMode:CPDefaultRunLoopMode];
 }
 
-- (void)keyEvent:(DOMEvent)aDOMEvent
-{
-    var keyCode = aDOMEvent.keyCode,
-        isARepeat = !!aDOMEvent.repeat || _charCodes[keyCode] != nil,
-        event = [_CPPlatformKeyTranslation keyEventFromDOMEvent:aDOMEvent
-                                                       keyboard:_CPCurrentKeyboard()
-                                                       location:_lastMouseEventLocation || CGPointMakeZero()
-                                                      timestamp:[CPEvent currentTimestamp]
-                                                   windowNumber:[[CPApp keyWindow] windowNumber]
-                                                      isARepeat:isARepeat && aDOMEvent.type === "keydown"];
-
-    if ([event type] === CPKeyDown)
-        _charCodes[keyCode] = YES;
-    else if ([event type] === CPKeyUp)
-        _charCodes[keyCode] = nil;
-
-    // With a few exceptions, all key events are blocked from propagating to
-    // the browser. The logic here allows browser shortcuts (Cmd/Ctrl keys)
-    // and function keys (F1-F12) to pass through, unless explicitly blacklisted.
-
-    StopDOMEventPropagation = YES;
-    var keyCodeForPropagationCheck = keyCode || 0;
-    var charForPropagationCheck = String.fromCharCode(keyCodeForPropagationCheck).toLowerCase();
-
-    if (!(CharacterKeysToPrevent[charForPropagationCheck] || KeyCodesToPrevent[keyCodeForPropagationCheck]))
-    {
-        if (([event modifierFlags] & (CPControlKeyMask | CPCommandKeyMask)) || KeyCodesToAllow[keyCodeForPropagationCheck])
-            StopDOMEventPropagation = NO;
-    }
-
-    [_platformPasteboard windowMaySendKeyEvent:event];
-
-    if (![_platformPasteboard windowShouldSuppressKeyEvent])
-    {
-        [CPApp sendEvent:event];
-        [_platformPasteboard windowDidSendKeyEvent:event];
-    }
-
-    var didStop = NO;
-
-    if ([_platformPasteboard windowShouldStopPropagation] || (StopDOMEventPropagation && ![_platformPasteboard windowShouldNotStopPropagation]))
-    {
-        didStop = YES;
-        _CPDOMEventStop(aDOMEvent, self);
-    }
-
-    [[CPRunLoop currentRunLoop] limitDateForMode:CPDefaultRunLoopMode];
-
-    return !didStop;
-}
-
 - (void)scrollEvent:(DOMEvent)aDOMEvent
 {
     if (PreventScroll)
@@ -857,9 +687,6 @@ var SCROLLWHEEL_LINE_PIXELS = 6.0;
     _DOMScrollingElement.style.top = (location.y - 15) + @"px";
     _DOMScrollingElement.style.left = (location.x - 15) + @"px";
 
-    // We let the browser handle the scrolling
-    StopDOMEventPropagation = NO;
-
     var theWindow = [self hitTest:location];
 
     if (!theWindow)
@@ -903,10 +730,6 @@ var SCROLLWHEEL_LINE_PIXELS = 6.0;
         // as sending a scroll event with no deltas doesn't do anything.
         if (event._deltaX || event._deltaY)
             [CPApp sendEvent:event];
-
-        // We set StopDOMEventPropagation = NO on line 1008
-        //if (StopDOMEventPropagation)
-        //    _CPDOMEventStop(aDOMEvent, self);
 
         // Reset the DOM elements scroll offset
         _DOMScrollingElement.scrollLeft = 150;
@@ -1116,6 +939,10 @@ var SCROLLWHEEL_LINE_PIXELS = 6.0;
     }
 }
 
+/*
+    Scrolls with two fingers on a touch screen. _mouseEventForTouchEvent: handles
+    touches with one finger.
+*/
 - (void)touchEvent:(DOMEvent)aDOMEvent
 {
     // Handle gesture state and momentum start/stop.
@@ -1145,293 +972,64 @@ var SCROLLWHEEL_LINE_PIXELS = 6.0;
         }
     }
 
-    var newEvent = {},
-        touch = aDOMEvent.touches.length ? aDOMEvent.touches[0] : aDOMEvent.changedTouches[0];
-
-    newEvent.timestamp = [CPEvent currentTimestamp];
-    newEvent.target = aDOMEvent.target;
-    newEvent.shiftKey = newEvent.ctrlKey = newEvent.altKey = newEvent.metaKey = false;
-    newEvent.clientX = touch.clientX;
-    newEvent.clientY = _DOMWindow.document.body.scrollTop + touch.clientY;
-    newEvent.preventDefault = function() { if (aDOMEvent.preventDefault) aDOMEvent.preventDefault() };
-    newEvent.stopPropagation = function() { if (aDOMEvent.stopPropagation) aDOMEvent.stopPropagation() };
-
-    // Single-finger event -> simulate a simple mouse-click
-    if (aDOMEvent.touches && (aDOMEvent.touches.length == 1 || (aDOMEvent.touches.length == 0 && aDOMEvent.changedTouches.length == 1)))
-    {
-        switch (aDOMEvent.type)
-        {
-            case CPDOMEventTouchStart:
-                newEvent.type = CPDOMEventMouseDown;
-                break;
-            case CPDOMEventTouchEnd:
-                newEvent.type = CPDOMEventMouseUp;
-                break;
-            case CPDOMEventTouchMove:
-                newEvent.type = CPDOMEventMouseMoved;
-                break;
-            case CPDOMEventTouchCancel:
-                newEvent.type = CPDOMEventMouseUp;
-                break;
-        }
-        newEvent._isFromTouch = true; // Identify the event as touch-originated for tolerant click counting
-        [self mouseEvent:newEvent];
+    if (aDOMEvent.touches.length < 2)
         return;
-    }
-    else
-    {
-        // Two-fingers -> simulate scrolling events
-        if (_isTwoFingerScrolling && aDOMEvent.touches && aDOMEvent.touches.length == 2)
-        {
-            if (aDOMEvent.preventDefault)
-                aDOMEvent.preventDefault();
 
-            if (aDOMEvent.stopPropagation)
-                aDOMEvent.stopPropagation();
+    aDOMEvent.preventDefault();
 
-            switch (aDOMEvent.type)
-            {
-                case CPDOMEventTouchStart:
-                    touchStartingPointX = touch.pageX;
-                    touchStartingPointY = touch.pageY;
-                    _lastTouchMoveTimestamp = aDOMEvent.timeStamp;
-                    _touchVelocityX = 0;
-                    _touchVelocityY = 0;
-                    break;
-                case CPDOMEventTouchMove:
-                    var now = aDOMEvent.timeStamp;
-                    var deltaTime = now - _lastTouchMoveTimestamp;
-
-                    if (deltaTime > 0)
-                    {
-                        var deltaX = touchStartingPointX - touch.pageX;
-                        var deltaY = touchStartingPointY - touch.pageY;
-
-                        // Calculate velocity for momentum, smoothing it with an exponential moving average.
-                        var currentVelocityX = deltaX / deltaTime;
-                        var currentVelocityY = deltaY / deltaTime;
-                        _touchVelocityX = 0.8 * currentVelocityX + 0.2 * _touchVelocityX;
-                        _touchVelocityY = 0.8 * currentVelocityY + 0.2 * _touchVelocityY;
-
-                        // Send the raw delta for immediate, direct-manipulation feedback.
-                        newEvent._hasPreciseScrollingDeltas = YES;
-                        newEvent.deltaX = deltaX;
-                        newEvent.deltaY = deltaY;
-                        newEvent.type = CPDOMEventScrollWheel;
-                        [self scrollEvent:newEvent];
-                    }
-
-                    touchStartingPointX = touch.pageX;
-                    touchStartingPointY = touch.pageY;
-                    _lastTouchMoveTimestamp = now;
-                    return;
-            }
-        }
-
-        // Preventively cancel other touch cases (e.g., 3+ fingers)
-        if (aDOMEvent.preventDefault)
-            aDOMEvent.preventDefault();
-
-        if (aDOMEvent.stopPropagation)
-            aDOMEvent.stopPropagation();
-    }
-}
-
-- (void)mouseEvent:(DOMEvent)aDOMEvent
-{
-    var type = _overriddenEventType || aDOMEvent.type;
-
-    // IE's event order is down, up, up, dblclick, so we have create these events artificially.
-    if (type === @"dblclick")
-    {
-        _overriddenEventType = CPDOMEventMouseDown;
-        [self mouseEvent:aDOMEvent];
-
-        _overriddenEventType = CPDOMEventMouseUp;
-        [self mouseEvent:aDOMEvent];
-
-        _overriddenEventType = nil;
-
+    if (!_isTwoFingerScrolling || aDOMEvent.touches.length !== 2)
         return;
-    }
 
-    var event,
-        location = CGPointMake(aDOMEvent.clientX, aDOMEvent.clientY),
-        timestamp = [CPEvent currentTimestamp],
-        sourceElement = (aDOMEvent.target || aDOMEvent.srcElement),
-        windowNumber = 0,
-        keyboard = _CPCurrentKeyboard(),
-        modifierFlags = [_CPPlatformKeyTranslation modifierFlagsFromDOMEvent:aDOMEvent keyboard:keyboard];
+    var touch = aDOMEvent.touches[0];
 
-    StopDOMEventPropagation = YES;
-
-    if (_mouseDownWindow)
-        windowNumber = [_mouseDownWindow windowNumber];
-    else
+    if (aDOMEvent.type === CPDOMEventTouchStart)
     {
-        var theWindow = [self _mouseHitTest:location];
-
-        if ((aDOMEvent.type === CPDOMEventMouseDown) && theWindow)
-            _mouseDownWindow = theWindow;
-
-        windowNumber = [theWindow windowNumber];
+        touchStartingPointX = touch.pageX;
+        touchStartingPointY = touch.pageY;
+        _lastTouchMoveTimestamp = aDOMEvent.timeStamp;
+        _touchVelocityX = 0;
+        _touchVelocityY = 0;
     }
-
-    if (windowNumber)
-        location = [CPApp._windows[windowNumber] convertPlatformWindowToBase:location];
-
-    if (type === "mouseup")
+    else if (aDOMEvent.type === CPDOMEventTouchMove)
     {
-        if (_mouseIsDown)
+        var now = aDOMEvent.timeStamp,
+            deltaTime = now - _lastTouchMoveTimestamp;
+
+        if (deltaTime > 0)
         {
-            if (aDOMEvent.button !== _firstMouseDownButton)
-                return;
+            var deltaX = touchStartingPointX - touch.pageX,
+                deltaY = touchStartingPointY - touch.pageY,
 
-            var clickCount = CPDOMEventGetClickCount(_lastMouseUp, timestamp, location, aDOMEvent._isFromTouch);
-            event = _CPEventFromNativeMouseEvent(aDOMEvent, _mouseDownIsRightClick ? CPRightMouseUp : CPLeftMouseUp, location, modifierFlags, timestamp, windowNumber, nil, -1, clickCount, 0, nil);
+                // Calculate velocity for momentum, smoothing it with an exponential moving average.
+                currentVelocityX = deltaX / deltaTime,
+                currentVelocityY = deltaY / deltaTime;
 
-            _mouseIsDown = NO;
-            _lastMouseUp = event;
-            _mouseDownWindow = nil;
-            _mouseDownIsRightClick = NO;
-            _firstMouseDownButton = -1;
+            _touchVelocityX = 0.8 * currentVelocityX + 0.2 * _touchVelocityX;
+            _touchVelocityY = 0.8 * currentVelocityY + 0.2 * _touchVelocityY;
+
+            // Send the raw delta for immediate, direct-manipulation feedback.
+            [self scrollEvent:{
+                type: CPDOMEventScrollWheel,
+                target: aDOMEvent.target,
+                shiftKey: NO, ctrlKey: NO, altKey: NO, metaKey: NO,
+                clientX: touch.clientX,
+                clientY: _DOMWindow.document.body.scrollTop + touch.clientY,
+                deltaX: deltaX,
+                deltaY: deltaY,
+                preventDefault: function() { aDOMEvent.preventDefault(); }
+            }];
         }
 
-        if (_DOMEventMode)
-        {
-            _DOMEventMode = NO;
-            return;
-        }
+        touchStartingPointX = touch.pageX;
+        touchStartingPointY = touch.pageY;
+        _lastTouchMoveTimestamp = now;
     }
-
-    else if (type === "mousedown")
-    {
-        // If we receive a click event, then we invalidate any scheduled
-        // or visible tooltips
-        [_CPToolTip invalidateCurrentToolTipIfNeeded];
-
-        var button = aDOMEvent.button;
-
-        _mouseDownIsRightClick = [_CPPlatformKeyTranslation isSecondaryClick:aDOMEvent keyboard:keyboard];
-
-        // If mouse is already down, that means that a second mouse button is pushed. This could interfere in mouse events treatment. Just ignore it.
-        // BUT we have to track which button will be first released.
-        if (_mouseIsDown)
-        {
-            _mouseDownIsRightClick = !_mouseDownIsRightClick;
-            return;
-        }
-
-        _firstMouseDownButton = button;
-
-        if ((sourceElement.tagName === "INPUT" || sourceElement.tagName === "TEXTAREA") && sourceElement != _DOMFocusElement)
-        {
-            if ([CPPlatform supportsDragAndDrop])
-            {
-                _DOMBodyElement.setAttribute("draggable", "false");
-                _DOMBodyElement.style["-khtml-user-drag"] = "none";
-            }
-
-            _DOMEventMode = YES;
-            _mouseIsDown = YES;
-
-            /*
-                The view under the point decides whether the browser's context menu shows, as on
-                the main path below. This branch left the flag as the previous event had set it.
-            */
-            StopContextMenuDOMEventPropagation = YES;
-
-            var clickCount = CPDOMEventGetClickCount(_lastMouseDown, timestamp, location, aDOMEvent._isFromTouch);
-
-            // Fake a down and up event so that event tracking mode will work correctly
-            [CPApp sendEvent:[CPEvent mouseEventWithType:_mouseDownIsRightClick ? CPRightMouseDown : CPLeftMouseDown location:location modifierFlags:modifierFlags
-                    timestamp:timestamp windowNumber:windowNumber context:nil eventNumber:-1
-                    clickCount:clickCount pressure:0]];
-
-            [CPApp sendEvent:[CPEvent mouseEventWithType:_mouseDownIsRightClick ? CPRightMouseUp : CPLeftMouseUp location:location modifierFlags:modifierFlags
-                    timestamp:timestamp windowNumber:windowNumber context:nil eventNumber:-1
-                    clickCount:clickCount pressure:0]];
-
-            /*
-                The events above can order in a window, such as a context menu, and mark views for
-                layout and display. This branch returned without the run loop pass that ends every
-                other mouse event, so the menu's frame appeared at once and its items only at the
-                next event or timer.
-            */
-            [[CPRunLoop currentRunLoop] limitDateForMode:CPDefaultRunLoopMode];
-
-            return;
-        }
-        else if ([CPPlatform supportsDragAndDrop])
-        {
-            _DOMBodyElement.setAttribute("draggable", "true");
-            _DOMBodyElement.style["-khtml-user-drag"] = "element";
-        }
-
-        StopContextMenuDOMEventPropagation = YES;
-
-        var clickCount = CPDOMEventGetClickCount(_lastMouseDown, timestamp, location, aDOMEvent._isFromTouch);
-        event = _CPEventFromNativeMouseEvent(aDOMEvent, _mouseDownIsRightClick ? CPRightMouseDown : CPLeftMouseDown, location, modifierFlags, timestamp, windowNumber, nil, -1, clickCount, 0, nil);
-
-        _mouseIsDown = YES;
-        _lastMouseDown = event;
-    }
-
-    else // if (type === "mousemove" || type === "drag")
-    {
-        if (_DOMEventMode)
-            return;
-
-        // _lastMouseEventLocation might be nil on the very first mousemove event. Just send in the current location
-        // in this case - this will result in a delta x and delta y of 0 which seems natural for the first event.
-        event = _CPEventFromNativeMouseEvent(aDOMEvent, _mouseIsDown ? (_mouseDownIsRightClick ? CPRightMouseDragged : CPLeftMouseDragged) : CPMouseMoved, location, modifierFlags, timestamp, windowNumber, nil, -1, 1, 0, _lastMouseEventLocation || location);
-    }
-
-    var isDragging = [[CPDragServer sharedDragServer] isDragging];
-
-    if (event && (!isDragging || !supportsNativeDragAndDrop))
-    {
-        event._DOMEvent = aDOMEvent;
-
-        [CPApp sendEvent:event];
-    }
-
-    var didStop = NO;
-    if (StopDOMEventPropagation && (!supportsNativeDragAndDrop || type !== "mousedown" && !isDragging))
-    {
-        didStop = YES;
-        _CPDOMEventStop(aDOMEvent, self);
-    }
-
-    // If there are any tracking event listeners (listening for CPLeftMouseDraggedMask)
-    // then show the event guard so we don't lose events to iframes
-    var hasTrackingEventListener = NO;
-
-    for (var i = 0; i < CPApp._eventListeners.length; i++)
-    {
-        var listener = CPApp._eventListeners[i];
-
-        if (listener._callback !== _CPRunModalLoop && (listener._mask & CPLeftMouseDraggedMask))
-        {
-            hasTrackingEventListener = YES;
-            break;
-        }
-    }
-
-    _lastMouseEventLocation = location;
-
-    _DOMEventGuard.style.display = hasTrackingEventListener ? "" : "none";
-
-    [[CPRunLoop currentRunLoop] limitDateForMode:CPDefaultRunLoopMode];
-    return !didStop;
 }
 
 - (void)contextMenuEvent:(DOMEvent)aDOMEvent
 {
-    if (StopContextMenuDOMEventPropagation)
-        _CPDOMEventStop(aDOMEvent, self);
-
-    return !StopContextMenuDOMEventPropagation;
+    if (_preventsContextMenu)
+        aDOMEvent.preventDefault();
 }
 
 - (CPArray)orderedWindowsAtLevel:(int)aLevel
@@ -1675,30 +1273,6 @@ var SCROLLWHEEL_LINE_PIXELS = 6.0;
     return nil;
 }
 
-/* @ignore */
-- (void)_propagateCurrentDOMEvent:(BOOL)aFlag
-{
-    StopDOMEventPropagation = !aFlag;
-}
-
-- (BOOL)_willPropagateCurrentDOMEvent
-{
-    return !StopDOMEventPropagation;
-}
-
-- (void)_propagateContextMenuDOMEvent:(BOOL)aFlag
-{
-    if (aFlag && CPBrowserIsEngine(CPGeckoBrowserEngine))
-        StopDOMEventPropagation = !aFlag;
-
-    StopContextMenuDOMEventPropagation = !aFlag;
-}
-
-- (BOOL)_willPropagateContextMenuDOMEvent
-{
-    return StopContextMenuDOMEventPropagation;
-}
-
 - (CPWindow)_mouseHitTest:(CGPoint)location
 {
     return [self _hitTest:location withTest:@selector(_isValidMousePoint:)]
@@ -1774,62 +1348,6 @@ var SCROLLWHEEL_LINE_PIXELS = 6.0;
     }
 }
 
-/*!
-    When using command (mac) or control (windows), keys are propagated to the browser by default.
-    To prevent a character key from propagating (to prevent its default action, and instead use it
-    in your own application), use these methods. These methods are additive -- the list builds until you clear it.
-
-    @param characters a list of characters to stop propagating keypresses to the browser.
-*/
-+ (void)preventCharacterKeysFromPropagating:(CPArray)characters
-{
-    for (var i = characters.length; i > 0; i--)
-        CharacterKeysToPrevent["" + characters[i - 1].toLowerCase()] = YES;
-}
-
-/*!
-    @param character a character to stop propagating keypresses to the browser.
-*/
-+ (void)preventCharacterKeyFromPropagating:(CPString)character
-{
-    CharacterKeysToPrevent[character.toLowerCase()] = YES;
-}
-
-/*!
-    Clear the list of characters for which we are not sending keypresses to the browser.
-*/
-+ (void)clearCharacterKeysToPreventFromPropagating
-{
-    CharacterKeysToPrevent = {};
-}
-
-/*!
-    Prevent these keyCodes from sending their keypresses to the browser.
-    @param keyCodes an array of keycodes to prevent propagation.
-*/
-+ (void)preventKeyCodesFromPropagating:(CPArray)keyCodes
-{
-    for (var i = keyCodes.length; i > 0; i--)
-        KeyCodesToPrevent[keyCodes[i - 1]] = YES;
-}
-
-/*!
-    Prevent this keyCode from sending its key events to the browser.
-    @param keyCode a keycode to prevent propagation.
-*/
-+ (void)preventKeyCodeFromPropagating:(CPString)keyCode
-{
-    KeyCodesToPrevent[keyCode] = YES;
-}
-
-/*!
-    Clear the list of keyCodes for which we are not sending keypresses to the browser.
-*/
-+ (void)clearKeyCodesToPreventFromPropagating
-{
-    KeyCodesToPrevent = {};
-}
-
 - (void)_notifyPlatformWindowWillClose
 {
     [[CPNotificationCenter defaultCenter] postNotificationName:_CPPlatformWindowWillCloseNotification
@@ -1838,71 +1356,6 @@ var SCROLLWHEEL_LINE_PIXELS = 6.0;
 }
 
 @end
-
-var CPEventClass = [CPEvent class];
-
-var _CPEventFromNativeMouseEvent = function(aNativeEvent, anEventType, aPoint, modifierFlags, aTimestamp, aWindowNumber, aGraphicsContext, anEventNumber, aClickCount, aPressure, aMouseDragStart)
-{
-    aNativeEvent.isa = CPEventClass;
-
-    aNativeEvent._type = anEventType;
-    aNativeEvent._location = aPoint;
-    aNativeEvent._modifierFlags = modifierFlags;
-    aNativeEvent._timestamp = aTimestamp;
-    aNativeEvent._windowNumber = aWindowNumber;
-    aNativeEvent._window = nil;
-    aNativeEvent._context = aGraphicsContext;
-    aNativeEvent._eventNumber = anEventNumber;
-    aNativeEvent._clickCount = aClickCount;
-    aNativeEvent._pressure = aPressure;
-    if ((anEventType == CPLeftMouseDragged) || (anEventType == CPRightMouseDragged) || (anEventType == CPMouseMoved))
-    {
-        aNativeEvent._deltaX = aPoint.x - aMouseDragStart.x;
-        aNativeEvent._deltaY = aPoint.y - aMouseDragStart.y;
-    }
-    else
-    {
-        aNativeEvent._deltaX = 0;
-        aNativeEvent._deltaY = 0;
-    }
-
-
-    return aNativeEvent;
-};
-
-var CLICK_SPACE_DELTA       = 5.0,
-    // Define a more generous time delta for touch events to make double-tapping easier.
-    TOUCH_CLICK_TIME_DELTA  = 0.80; // Increased from 0.55s to 0.80s
-
-CPDOMEventGetClickCount = function(aComparisonEvent, aTimestamp, aLocation, isFromTouch)
-{
-    if (!aComparisonEvent)
-        return 1;
-
-    // For touch events, allow a larger pixel delta to accommodate "fat fingers"
-    // and a longer time delta to accommodate less precise tapping.
-    var spaceDelta = isFromTouch ? 25.0 : CLICK_SPACE_DELTA;
-    var timeDelta = isFromTouch ? TOUCH_CLICK_TIME_DELTA : [CPEvent doubleClickInterval];
-    var comparisonLocation = [aComparisonEvent locationInWindow];
-
-    return (aTimestamp - [aComparisonEvent timestamp] < timeDelta &&
-        ABS(comparisonLocation.x - aLocation.x) < spaceDelta &&
-        ABS(comparisonLocation.y - aLocation.y) < spaceDelta) ? [aComparisonEvent clickCount] + 1 : 1;
-};
-
-// Global.
-_CPDOMEventStop = function(aDOMEvent, aPlatformWindow)
-{
-    if (aDOMEvent.preventDefault) // W3C Model
-        aDOMEvent.preventDefault();
-    else // IE Model
-        aDOMEvent.returnValue = false;
-
-    if (aDOMEvent.stopPropagation) // W3C Model
-        aDOMEvent.stopPropagation();
-    else // IE Model
-        aDOMEvent.cancelBubble = true;
-};
 
 function CPWindowObjectList()
 {
