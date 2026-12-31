@@ -91,6 +91,11 @@ CPTokenFieldDeleteButtonType     = 1;
     CPScrollView                _tokenScrollView;
     int                         _shouldScrollTo;
 
+    /*
+        A range of tokens. With the tokens Anna and Ben, {0, 1} selects Anna, and
+        {1, 0} is the insertion point between them, where typed text becomes a token.
+        The input element holds the selection within the typed text.
+    */
     CPRange                     _selectedRange;
 
     _CPAutocompleteMenu         _autocompleteMenu;
@@ -578,9 +583,14 @@ CPTokenFieldDeleteButtonType     = 1;
 {
     _mouseDownEvent = anEvent;
 
-    [self _selectToken:nil byExtendingSelection:NO];
-
+    [self _placeInsertionPointForClick];
     [super mouseDown:anEvent];
+}
+
+- (void)_placeInsertionPointForClick
+{
+    if (![self _editorValue])
+        [self _selectToken:nil byExtendingSelection:NO];
 }
 
 - (void)mouseUp:(CPEvent)anEvent
@@ -597,6 +607,8 @@ CPTokenFieldDeleteButtonType     = 1;
 {
     if (_mouseDownEvent && CGPointEqualToPoint([_mouseDownEvent locationInWindow], [anEvent locationInWindow]))
     {
+        /* Inserts the typed text as a token at _selectedRange, before the selection changes the range. */
+        [self _autocomplete];
         [self _selectToken:aToken byExtendingSelection:[anEvent modifierFlags] & CPShiftKeyMask];
         [[self window] makeFirstResponder:self];
         // Snap to the token if it's only half visible due to mouse wheel scrolling.
@@ -639,7 +651,7 @@ CPTokenFieldDeleteButtonType     = 1;
         [objectValue addObject:[token representedObject]];
     }
 
-    if (CPDOMAvailable && [self _editorValue])
+    if ([self _editorValue])
     {
         var token = [self _representedObjectForEditingString:[self _editorValue]];
         [objectValue insertObject:token atIndex:_selectedRange.location];
@@ -870,9 +882,9 @@ CPTokenFieldDeleteButtonType     = 1;
 
 - (CPString)_editorValue
 {
-    if (![self hasThemeState:CPThemeStateEditing])
-        return @"";
-    return [self _inputElement].value;
+    var element = [self hasThemeState:CPThemeStateEditing] ? [self _inputElement] : nil;
+
+    return element ? element.value : @"";
 }
 
 /*

@@ -463,6 +463,67 @@
     [self assert:@"17px" equals:style.lineHeight];
 }
 
+// MARK: -
+// MARK: Clicks
+
+- (CPTokenField)fieldWithTypedText:(CPString)aString atIndex:(CPInteger)anIndex
+{
+    var field = [[_CPTokenFieldTestField alloc] initWithFrame:CGRectMake(10.0, 10.0, 200.0, 28.0)];
+
+    [field setEditable:YES];
+    [field setObjectValue:[@"one", @"two"]];
+    [[_theWindow contentView] addSubview:field];
+
+    field._testInputElement = _CPInputElementForTest("TEXTAREA", aString, CPMakeRange(0, 0));
+    field._selectedRange = CPMakeRange(anIndex, 0);
+    [field setThemeState:CPThemeStateEditing];
+
+    return field;
+}
+
+- (void)clickToken:(CPView)aToken
+{
+    var location = CGPointMake(20.0, 20.0);
+
+    [aToken mouseDown:[CPEvent mouseEventWithType:CPLeftMouseDown location:location modifierFlags:0 timestamp:0 windowNumber:[_theWindow windowNumber] context:nil eventNumber:0 clickCount:1 pressure:0]];
+    [aToken mouseUp:[CPEvent mouseEventWithType:CPLeftMouseUp location:location modifierFlags:0 timestamp:0 windowNumber:[_theWindow windowNumber] context:nil eventNumber:0 clickCount:1 pressure:0]];
+}
+
+- (void)testAClickOnATokenTurnsTheTypedTextIntoATokenAtItsOwnPlace
+{
+    var expectations = [
+            { index: 2, tokens: [@"one", @"two", @"new"], selection: @"{1, 1}" },
+            { index: 1, tokens: [@"one", @"new", @"two"], selection: @"{2, 1}" }
+        ];
+
+    expectations.forEach(function(anExpectation)
+    {
+        var field = [self fieldWithTypedText:@"new" atIndex:anExpectation.index];
+
+        [self clickToken:[field _tokens][1]];
+
+        [self assert:anExpectation.tokens equals:[field objectValue]];
+        [self assert:@"" equals:field._testInputElement.value];
+        [self assert:anExpectation.selection equals:CPStringFromRange(field._selectedRange) message:@"the clicked token"];
+    });
+}
+
+- (void)testTheInsertionPointForAClickStaysInTheTypedText
+{
+    var field = [self fieldWithTypedText:@"new" atIndex:1];
+
+    [field _placeInsertionPointForClick];
+    [self assert:@"{1, 0}" equals:CPStringFromRange(field._selectedRange)];
+}
+
+- (void)testTheInsertionPointForAClickIsAfterTheTokensWithoutTypedText
+{
+    var field = [self fieldWithTypedText:@"" atIndex:1];
+
+    [field _placeInsertionPointForClick];
+    [self assert:@"{2, 0}" equals:CPStringFromRange(field._selectedRange)];
+}
+
 @end
 
 /*
