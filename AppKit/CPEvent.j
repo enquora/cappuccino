@@ -52,6 +52,21 @@ var _CPEventPeriodicEventPeriod         = 0,
     _CPEventStartupMilliseconds         = new Date().getTime(),
     _CPEventDoubleClickInterval         = (typeof document != "undefined" && document.addEventListener) ? 0.55 : 1.0;
 
+var IsTextCharacter = function(aCharacter)
+{
+    return aCharacter >= CPSpaceFunctionKey &&
+           aCharacter !== CPDeleteCharacter &&
+           !(aCharacter >= CPUpArrowFunctionKey && aCharacter <= CPModeSwitchFunctionKey);
+};
+
+var IsSymbol = function(aCharacter)
+{
+    return IsTextCharacter(aCharacter) &&
+           aCharacter !== CPSpaceFunctionKey &&
+           !(aCharacter >= "0" && aCharacter <= "9") &&
+           aCharacter.toUpperCase() === aCharacter.toLowerCase();
+};
+
 /*!
     @ingroup appkit
     @class CPEvent
@@ -71,6 +86,7 @@ var _CPEventPeriodicEventPeriod         = 0,
     Number              _windowNumber;
     CPString            _characters;
     CPString            _charactersIgnoringModifiers;
+    CPString            _characterWithoutShift;
     BOOL                _isARepeat;
     unsigned            _keyCode;
     DOMEvent            _DOMEvent;
@@ -543,15 +559,23 @@ var _CPEventPeriodicEventPeriod         = 0,
     if (_CPEventUpperCaseRegex.test(aKeyEquivalent))
         aKeyEquivalentModifierMask |= CPShiftKeyMask;
 
-    if ((_modifierFlags & (CPShiftKeyMask | CPAlternateKeyMask | CPCommandKeyMask | CPControlKeyMask)) !== aKeyEquivalentModifierMask)
-        return NO;
-
     /*
         A key equivalent specifies the character of the key without Option. On
         macOS, Option changes the character that a key produces, or suppresses
         it for a dead key.
     */
-    var character = _charactersIgnoringModifiers;
+    var character = _charactersIgnoringModifiers,
+        modifierFlags = _modifierFlags & (CPShiftKeyMask | CPAlternateKeyMask | CPCommandKeyMask | CPControlKeyMask);
+
+    /*
+        Two key equivalents specify the same key press if Shift selects a symbol:
+        "{" without CPShiftKeyMask, and "[" with CPShiftKeyMask.
+    */
+    if (modifierFlags !== aKeyEquivalentModifierMask)
+        return modifierFlags === (aKeyEquivalentModifierMask | CPShiftKeyMask) && IsSymbol(aKeyEquivalent) && character === aKeyEquivalent;
+
+    if (_characterWithoutShift && _characterWithoutShift === aKeyEquivalent)
+        return YES;
 
     // Treat \r and \n as the same key equivalent. See issue #710.
     if (character === CPNewlineCharacter || character === CPCarriageReturnCharacter)
@@ -626,9 +650,7 @@ var _CPEventPeriodicEventPeriod         = 0,
 
     for (var i = 0; i < count; i++)
     {
-        var c = _characters.charAt(i);
-
-        if (c < CPSpaceFunctionKey || c === CPDeleteCharacter || (c >= CPUpArrowFunctionKey && c <= CPModeSwitchFunctionKey))
+        if (!IsTextCharacter(_characters.charAt(i)))
             return NO;
     }
 

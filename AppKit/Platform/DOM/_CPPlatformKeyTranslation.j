@@ -62,6 +62,21 @@ var FirefoxKeyCodeVariances = {
         "ScrollLock":   CPScrollLockFunctionKey,
         "Pause":        CPPauseFunctionKey,
         "ContextMenu":  CPMenuFunctionKey
+    },
+
+    /* The symbols of a U.S. keyboard, without and with Shift, by KeyboardEvent.code. */
+    SymbolsOfKeys = {
+        "Backquote":    ["`", "~"],
+        "Minus":        ["-", "_"],
+        "Equal":        ["=", "+"],
+        "BracketLeft":  ["[", "{"],
+        "BracketRight": ["]", "}"],
+        "Backslash":    ["\\", "|"],
+        "Semicolon":    [";", ":"],
+        "Quote":        ["'", "\""],
+        "Comma":        [",", "<"],
+        "Period":       [".", ">"],
+        "Slash":        ["/", "?"]
     };
 
 /*
@@ -135,7 +150,7 @@ for (var number = 1; number <= 35; number++)
     }
     else
     {
-        var characterOfKey = [self _characterOfKeyWithCode:keyCode modifierFlags:modifierFlags];
+        var characterOfKey = [self _characterOfKeyWithCode:keyCode modifierFlags:modifierFlags] || [self _symbolRestoringShiftOfDOMEvent:aDOMEvent];
 
         characters = _CPPlatformKeys.isNamedKey(aDOMEvent) ? CharactersOfNamedKeys[name] || @"" : name;
         charactersIgnoringModifiers = characterOfKey || characters.toLowerCase();
@@ -155,6 +170,7 @@ for (var number = 1; number <= 35; number++)
                               isActionKey:isActionKey];
 
     event._DOMEvent = aDOMEvent;
+    event._characterWithoutShift = [self _characterWithoutShiftOfDOMEvent:aDOMEvent keyCode:keyCode];
 
     return event;
 }
@@ -177,6 +193,41 @@ for (var number = 1; number <= 35; number++)
         return nil;
 
     return String.fromCharCode(aKeyCode).toLowerCase();
+}
+
+/*
+    Returns the symbol that a key produces with Shift if the browser reports the
+    symbol without Shift, although Shift is held down; nil for any other key press.
+
+    A browser can ignore Shift while Command is held down and report "[" for
+    Command-Shift-[. The key equivalent of a menu item is Command-{.
+
+    Browsers do not report the keyboard layout. The symbol is replaced only if
+    the key produces the same symbol without Shift as on a U.S. keyboard.
+*/
++ (CPString)_symbolRestoringShiftOfDOMEvent:(DOMEvent)aDOMEvent
+{
+    var symbols = SymbolsOfKeys[aDOMEvent.code];
+
+    return aDOMEvent.shiftKey && symbols && symbols[0] === _CPPlatformKeys.nameOfKey(aDOMEvent) ? symbols[1] : nil;
+}
+
+/*
+    Returns the digit or symbol that a key pressed with Shift produces without
+    Shift; nil for any other key press, and for a symbol that is not on the same
+    key of a U.S. keyboard.
+*/
++ (CPString)_characterWithoutShiftOfDOMEvent:(DOMEvent)aDOMEvent keyCode:(int)aKeyCode
+{
+    if (!aDOMEvent.shiftKey)
+        return nil;
+
+    if (aKeyCode >= CPKeyCodes.ZERO && aKeyCode <= CPKeyCodes.NINE)
+        return String.fromCharCode(aKeyCode);
+
+    var symbols = SymbolsOfKeys[aDOMEvent.code];
+
+    return symbols && symbols.indexOf(_CPPlatformKeys.nameOfKey(aDOMEvent)) !== -1 ? symbols[0] : nil;
 }
 
 @end

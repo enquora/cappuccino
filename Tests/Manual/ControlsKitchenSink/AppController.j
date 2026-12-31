@@ -283,10 +283,10 @@ var KitchenSinkWindowAutosaveName = @"KitchenSinkWindow",
     addItem(fontMenu, @"Paste Style", @selector(pasteFont:), @"v", CPCommandKeyMask | CPAlternateKeyMask);
 
     var textMenu = addSubmenu(formatMenu, @"Text");
-    addItem(textMenu, @"Align Left", @selector(alignLeft:), @"{");
-    addItem(textMenu, @"Center", @selector(alignCenter:), @"|");
+    addItem(textMenu, @"Align Left", @selector(alignLeft:), @"[", CPCommandKeyMask | CPControlKeyMask);
+    addItem(textMenu, @"Center", @selector(alignCenter:), @"\\", CPCommandKeyMask | CPControlKeyMask);
     addItem(textMenu, @"Justify", @selector(alignJustified:));
-    addItem(textMenu, @"Align Right", @selector(alignRight:), @"}");
+    addItem(textMenu, @"Align Right", @selector(alignRight:), @"]", CPCommandKeyMask | CPControlKeyMask);
     addSeparator(textMenu);
 
     var directionMenu = addSubmenu(textMenu, @"Writing Direction"),

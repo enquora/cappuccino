@@ -107,6 +107,36 @@
     [self assertTrue:[controlKey _triggersKeyEquivalent:@"k" withModifierMask:CPControlKeyMask]];
 }
 
+- (void)testAKeyEquivalentWithASymbolRespondsToTheSymbolTypedWithShift
+{
+    var symbols = [@"{", @"|", @"}", @"+", @":", @"?", @"§"];
+
+    for (var i = 0; i < symbols.length; i++)
+    {
+        var symbol = symbols[i],
+            press = [self keyEventWithCharacters:symbol modifierFlags:CPCommandKeyMask | CPShiftKeyMask];
+
+        [self assertTrue:[press _triggersKeyEquivalent:symbol withModifierMask:CPCommandKeyMask] message:symbol];
+        [self assertTrue:[press _triggersKeyEquivalent:symbol withModifierMask:CPCommandKeyMask | CPShiftKeyMask] message:symbol];
+        [self assertFalse:[press _triggersKeyEquivalent:symbol withModifierMask:CPCommandKeyMask | CPAlternateKeyMask] message:symbol];
+        [self assertFalse:[press _triggersKeyEquivalent:symbol withModifierMask:0] message:symbol];
+    }
+}
+
+- (void)testShiftDistinguishesTheKeyEquivalentsOfLettersDigitsAndNamedKeys
+{
+    var keys = [@"s", @"é", @"1", @" ", CPTabCharacter, CPCarriageReturnCharacter, CPDeleteCharacter, CPEscapeFunctionKey,
+                CPLeftArrowFunctionKey, CPF5FunctionKey];
+
+    for (var i = 0; i < keys.length; i++)
+    {
+        var press = [self keyEventWithCharacters:keys[i] modifierFlags:CPCommandKeyMask | CPShiftKeyMask];
+
+        [self assertFalse:[press _triggersKeyEquivalent:keys[i] withModifierMask:CPCommandKeyMask] message:@"key " + i];
+        [self assertTrue:[press _triggersKeyEquivalent:keys[i] withModifierMask:CPCommandKeyMask | CPShiftKeyMask] message:@"key " + i];
+    }
+}
+
 - (void)testAKeyWithControlOrCommandTypesNoText
 {
     [self assertTrue:[[self keyEventWithCharacters:@"a" modifierFlags:0] _hasText]];

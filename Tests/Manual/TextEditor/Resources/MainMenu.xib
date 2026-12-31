@@ -587,12 +587,14 @@
                                 <modifierMask key="keyEquivalentModifierMask"/>
                                 <menu key="submenu" title="Text" id="1NJ-Te-K8y">
                                     <items>
-                                        <menuItem title="Align Left" keyEquivalent="{" id="OB2-9q-iX5">
+                                        <menuItem title="Align Left" keyEquivalent="[" id="OB2-9q-iX5">
+                                            <modifierMask key="keyEquivalentModifierMask" control="YES" command="YES"/>
                                             <connections>
                                                 <action selector="alignLeft:" target="-1" id="8He-8g-1I8"/>
                                             </connections>
                                         </menuItem>
-                                        <menuItem title="Center" keyEquivalent="|" id="3qV-nS-9Wl">
+                                        <menuItem title="Center" keyEquivalent="\" id="3qV-nS-9Wl">
+                                            <modifierMask key="keyEquivalentModifierMask" control="YES" command="YES"/>
                                             <connections>
                                                 <action selector="alignCenter:" target="-1" id="TQb-Qm-MfI"/>
                                             </connections>
@@ -603,7 +605,8 @@
                                                 <action selector="alignJustified:" target="-1" id="LhQ-mS-oV5"/>
                                             </connections>
                                         </menuItem>
-                                        <menuItem title="Align Right" keyEquivalent="}" id="YnN-v9-whE">
+                                        <menuItem title="Align Right" keyEquivalent="]" id="YnN-v9-whE">
+                                            <modifierMask key="keyEquivalentModifierMask" control="YES" command="YES"/>
                                             <connections>
                                                 <action selector="alignRight:" target="-1" id="ugn-7x-dax"/>
                                             </connections>

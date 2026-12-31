@@ -204,6 +204,72 @@
              message:@"press " + i];
 }
 
+- (CPEvent)eventWithKey:(CPString)aKey code:(CPString)aCode modifiers:(CPArray)someModifiers
+{
+    var browserEvent = [self browserEventWithKey:aKey keyCode:0 modifiers:someModifiers];
+
+    browserEvent.code = aCode;
+
+    return [self eventFromBrowserEvent:browserEvent keyboard:mac];
+}
+
+- (void)testASymbolReportedWithoutShiftIsReplacedByTheSymbolWithShift
+{
+    var presses = [
+        [@"[", @"BracketLeft", ["Meta", "Shift"], @"{"],
+        [@"{", @"BracketLeft", ["Meta", "Shift"], @"{"],
+        [@"[", @"BracketLeft", ["Meta"], @"["],
+        [@"\\", @"Backslash", ["Meta", "Shift"], @"|"],
+        [@"=", @"Equal", ["Meta", "Shift"], @"+"],
+        [@"/", @"Slash", ["Meta", "Shift"], @"?"],
+        [@"ü", @"BracketLeft", ["Meta", "Shift"], @"ü"],
+        [@"-", @"NumpadSubtract", ["Meta", "Shift"], @"-"]
+    ];
+
+    for (var i = 0; i < presses.length; i++)
+        [self assert:presses[i][3]
+              equals:[[self eventWithKey:presses[i][0] code:presses[i][1] modifiers:presses[i][2]] charactersIgnoringModifiers]
+             message:@"press " + i];
+}
+
+- (void)testAKeyEquivalentWithASymbolRespondsToEitherReportOfTheBrowser
+{
+    var keys = [
+        [@"BracketLeft", @"[", @"{"],
+        [@"Comma", @",", @"<"],
+        [@"Period", @".", @">"]
+    ];
+
+    for (var i = 0; i < keys.length; i++)
+    {
+        var symbolWithoutShift = keys[i][1],
+            symbolWithShift = keys[i][2],
+            reports = [symbolWithoutShift, symbolWithShift];
+
+        for (var j = 0; j < reports.length; j++)
+        {
+            var press = [self eventWithKey:reports[j] code:keys[i][0] modifiers:["Meta", "Shift"]];
+
+            [self assertTrue:[press _triggersKeyEquivalent:symbolWithShift withModifierMask:CPCommandKeyMask] message:reports[j]];
+            [self assertTrue:[press _triggersKeyEquivalent:symbolWithoutShift withModifierMask:CPCommandKeyMask | CPShiftKeyMask] message:reports[j]];
+            [self assertFalse:[press _triggersKeyEquivalent:symbolWithoutShift withModifierMask:CPCommandKeyMask] message:reports[j]];
+        }
+    }
+}
+
+- (void)testAKeyEquivalentWithADigitAndShiftRespondsToEitherReportOfTheBrowser
+{
+    var reports = [@"0", @")"];
+
+    for (var i = 0; i < reports.length; i++)
+    {
+        var press = [self eventWithKey:reports[i] keyCode:CPKeyCodes.ZERO modifiers:["Meta", "Shift"] keyboard:mac];
+
+        [self assertTrue:[press _triggersKeyEquivalent:@"0" withModifierMask:CPCommandKeyMask | CPShiftKeyMask] message:reports[i]];
+        [self assertFalse:[press _triggersKeyEquivalent:@"0" withModifierMask:CPCommandKeyMask] message:reports[i]];
+    }
+}
+
 /*
     A single key can produce a letter with a combining mark, or a character
     outside the Basic Multilingual Plane (two UTF-16 code units).
