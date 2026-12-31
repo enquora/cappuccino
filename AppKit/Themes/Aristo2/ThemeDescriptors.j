@@ -1178,6 +1178,7 @@ function ButtonBarImageAction()
 
             // Bezeled token field with tokens
             [@"content-inset", CGInsetMake(4.0, 8.0, 4.0, 8.0), CPThemeStateBezeled],
+            [@"content-inset", CGInsetMake(4.0, 8.0, 4.0, 8.0), [CPThemeStateBezeled, CPThemeStateEditing]],
 
             // Bezeled token field with no tokens
             [@"content-inset", CGInsetMake(8.0, 8.0, 7.0, 8.0), [CPThemeStateBezeled, CPTextFieldStatePlaceholder]]

@@ -118,6 +118,34 @@
              message:@"a view above the scroll view would receive the presses in the typed text"];
 }
 
+- (void)testTheTokensStayInPlaceWhenEditingBegins
+{
+    var bounds = CGRectMake(0.0, 0.0, 100.0, 28.0);
+
+    [@"Aristo", @"Aristo2", @"Aristo3"].forEach(function(aThemeName)
+    {
+        var theme = BuiltThemeNamed(aThemeName);
+
+        [self assertNotNull:theme message:aThemeName];
+
+        [YES, NO].forEach(function(isBezeled)
+        {
+            var field = [[CPTokenField alloc] initWithFrame:bounds];
+
+            [field setTheme:theme];
+            [field setBezeled:isBezeled];
+            [field setObjectValue:[@"one"]];
+
+            var contentRect = [field contentRectForBounds:bounds];
+
+            [field setThemeState:CPThemeStateEditing];
+            [self assert:CPStringFromRect(contentRect)
+                  equals:CPStringFromRect([field contentRectForBounds:bounds])
+                 message:aThemeName + (isBezeled ? @", bezeled" : @", not bezeled")];
+        });
+    });
+}
+
 // MARK: -
 // MARK: Test objectValue and stringValue
 
@@ -461,6 +489,24 @@
     [self assert:@"120px" equals:style.width];
     [self assert:@"17px" equals:style.height];
     [self assert:@"17px" equals:style.lineHeight];
+}
+
+- (void)testTheInputElementFitsInTheViewThatHoldsTheTokens
+{
+    var field = [self fieldWithTypedText:@"new" atIndex:2],
+        font = [CPFont fontWithName:@"CPTokenFieldTest" size:12.0];
+
+    font._lineHeight = 40.0;
+    [field setValue:font forThemeAttribute:@"font"];
+    [_theWindow makeFirstResponder:field];
+    [field setNeedsLayout];
+    [field layoutIfNeeded];
+
+    var style = field._testInputElement.style,
+        documentView = [field._tokenScrollView documentView];
+
+    [self assert:@"40px" equals:style.height];
+    [self assertTrue:parseFloat(style.top) + 40.0 <= CGRectGetHeight([documentView bounds])];
 }
 
 // MARK: -

@@ -3934,12 +3934,14 @@ function A3FocusRingCSS(someProperties)
 
      // Non-bezeled token field with tokens
      [@"content-inset", CGInsetMake(6.0, 8.0, 4.0, 8.0)],
+     [@"content-inset", CGInsetMake(6.0, 8.0, 4.0, 8.0), CPThemeStateEditing],
 
      // Non-bezeled token field with no tokens
      [@"content-inset", CGInsetMake(7.0, 8.0, 6.0, 8.0), CPTextFieldStatePlaceholder],
 
      // Bezeled token field with tokens
      [@"content-inset", CGInsetMake(3.0, 5.0, 3.0, 3.0), CPThemeStateBezeled],
+     [@"content-inset", CGInsetMake(3.0, 5.0, 3.0, 3.0), [CPThemeStateBezeled, CPThemeStateEditing]],
 
      // Bezeled token field with no tokens
      [@"content-inset", CGInsetMake(3.0, 5.0, 3.0, 3.0), [CPThemeStateBezeled, CPTextFieldStatePlaceholder]]

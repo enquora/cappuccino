@@ -481,13 +481,7 @@ CPTokenFieldDeleteButtonType     = 1;
 
             [[CPRunLoop mainRunLoop] performBlock:function()
             {
-                // This will prevent to jump to the focused element
-                var previousScrollingOrigin = [self _scrollToVisibleRectAndReturnPreviousOrigin];
-
-                element.focus();
-
-                [self _restorePreviousScrollingOrigin:previousScrollingOrigin];
-
+                element.focus({ preventScroll: YES });
                 CPTokenFieldInputOwner = self;
             } argument:nil order:0 modes:[CPDefaultRunLoopMode]];
 
@@ -1419,13 +1413,17 @@ CPTokenFieldDeleteButtonType     = 1;
     {
         var inputElement = [self _inputElement];
         inputElement.style.display = "block";
-        if (document.activeElement !== inputElement)
-            inputElement.focus();
+        if (inputElement.ownerDocument.activeElement !== inputElement)
+            inputElement.focus({ preventScroll: YES });
     }
 
-    // Trim off any excess height downwards (in case we shrank).
     var scrollHeight = offset.y + tokenHeight;
-    if (CGRectGetHeight([contentView bounds]) > scrollHeight)
+
+    /* Includes the input element, so that the browser has nothing to scroll while the user types. */
+    if (isEditing && _inputFrame)
+        scrollHeight = MAX(scrollHeight, CGRectGetMaxY(_inputFrame) + editorInset.top);
+
+    if (CGRectGetHeight([contentView bounds]) !== scrollHeight)
         [contentView setFrameSize:CGSizeMake(visibleWidth, scrollHeight)];
 
     if (_shouldScrollTo !== CPScrollDestinationNone)
