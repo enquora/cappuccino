@@ -143,7 +143,7 @@
 
 - (void)draggingUpdated:(CPDraggingInfo)info
 {
-    var location = [self _characterIndexAtWindowPoint:[info draggingLocation]];
+    var location = [self _insertionLocationAtWindowPoint:[info draggingLocation]];
 
     _movingSelection = CPMakeRange(location, 0);
 

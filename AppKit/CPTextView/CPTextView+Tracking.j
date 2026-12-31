@@ -50,11 +50,12 @@
 
     [_caret hide];
 
-    var location = [self _characterIndexAtWindowPoint:[event locationInWindow]],
-        extendsSelection = [event modifierFlags] & CPShiftKeyMask,
+    var extendsSelection = [event modifierFlags] & CPShiftKeyMask,
         granularities = [CPNotFound, CPSelectByCharacter, CPSelectByWord, CPSelectByParagraph];
 
     [self setSelectionGranularity:granularities[[event clickCount]]];
+
+    var location = [self _selectionLocationAtWindowPoint:[event locationInWindow]];
 
     if (!extendsSelection && [self selectionGranularity] == CPSelectByCharacter && [self _isDraggableTextAtLocation:location])
         [self _dragSelectedTextFromLocation:location withEvent:event];
@@ -105,7 +106,7 @@
     if (_movingSelection)
         return;
 
-    var location = [self _characterIndexAtWindowPoint:[event locationInWindow]];
+    var location = [self _selectionLocationAtWindowPoint:[event locationInWindow]];
 
     [self setSelectedRange:_MakeRangeFromAbs(location, _startTrackingLocation) affinity:0 stillSelecting:YES];
     [self scrollRangeToVisible:CPMakeRange(location, 0)];
@@ -138,26 +139,54 @@
 }
 
 /* @ignore
+    Returns the location that the pointer selects from or to: the character under the pointer for words, and otherwise
+    the nearest insertion point. The insertion point nearest to the second half of a letter belongs to the next
+    character, which can be a space.
+
+    A point after the text is on no character. Its location is the end of the text.
+*/
+- (int)_selectionLocationAtWindowPoint:(CGPoint)aPoint
+{
+    var location = [self _insertionLocationAtWindowPoint:aPoint];
+
+    if ([self selectionGranularity] !== CPSelectByWord)
+        return location;
+
+    var fraction = [],
+        index = [self _characterIndexAtWindowPoint:aPoint fractionOfDistanceThroughCharacter:fraction],
+        isAfterText = fraction[0] === 1.0 && location === [_layoutManager numberOfCharacters];
+
+    return isAfterText ? location : index;
+}
+
+/* @ignore
     Returns the location in the text that is nearest to a point in the coordinate system of the window. On the second
     half of a character, that is the location after it.
 */
-- (int)_characterIndexAtWindowPoint:(CGPoint)aPoint
+- (int)_insertionLocationAtWindowPoint:(CGPoint)aPoint
 {
     var fraction = [],
-        point = [self convertPoint:aPoint fromView:nil];
+        index = [self _characterIndexAtWindowPoint:aPoint fractionOfDistanceThroughCharacter:fraction];
+
+    return fraction[0] > 0.5 ? [_textStorage _locationOfCharacterFromLocation:index direction:1] : index;
+}
+
+/* @ignore
+    Returns the index of the character that is nearest to a point in the coordinate system of the window, or the length
+    of the text if there is none.
+    @param aFraction returns how much of the character lies before the point, from 0 to 1
+*/
+- (int)_characterIndexAtWindowPoint:(CGPoint)aPoint fractionOfDistanceThroughCharacter:(FloatArray)aFraction
+{
+    var point = [self convertPoint:aPoint fromView:nil];
 
     // The layout manager works in the coordinate system of the text container.
     point.x -= _textContainerOrigin.x;
     point.y -= _textContainerOrigin.y;
 
-    var index = [_layoutManager glyphIndexForPoint:point inTextContainer:_textContainer fractionOfDistanceThroughGlyph:fraction];
+    var index = [_layoutManager glyphIndexForPoint:point inTextContainer:_textContainer fractionOfDistanceThroughGlyph:aFraction];
 
-    if (index === CPNotFound)
-        index = [_layoutManager numberOfCharacters];
-    else if (fraction[0] > 0.5)
-        index = [_textStorage _locationOfCharacterFromLocation:index direction:1];
-
-    return index;
+    return index === CPNotFound ? [_layoutManager numberOfCharacters] : index;
 }
 
 // MARK: -

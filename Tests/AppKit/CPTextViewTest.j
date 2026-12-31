@@ -4429,6 +4429,11 @@
 */
 - (CPString)selectionAfterPressingAtDistances:(CPArray)someDistances
 {
+    return [self selectionAfterPressingAtDistances:someDistances clickCount:1];
+}
+
+- (CPString)selectionAfterPressingAtDistances:(CPArray)someDistances clickCount:(int)aClickCount
+{
     var origin = [textView textContainerOrigin],
         padding = [[textView textContainer] lineFragmentPadding],
         types = [CPLeftMouseDown, CPLeftMouseDragged, CPLeftMouseUp],
@@ -4448,11 +4453,47 @@
                                                  windowNumber:[theWindow windowNumber]
                                                       context:nil
                                                   eventNumber:0
-                                                   clickCount:1
+                                                   clickCount:aClickCount
                                                      pressure:0]];
     }
 
     return CPStringFromRange([textView selectedRange]);
+}
+
+- (void)testADoubleClickSelectsTheWordUnderThePointer
+{
+    var distances = [2, 28, 32, 38, 42, 68, 78],
+        expected = [@"{0, 3}", @"{0, 3}", @"{3, 1}", @"{3, 1}", @"{4, 3}", @"{4, 3}", @"{4, 4}"];
+
+    [self showString:@"one two."];
+
+    for (var i = 0; i < distances.length; i++)
+        [self assert:expected[i] equals:[self selectionAfterPressingAtDistances:[distances[i]] clickCount:2] message:@"at " + distances[i]];
+}
+
+- (void)testADragAfterADoubleClickSelectsToTheWordUnderThePointer
+{
+    [self showString:@"one two six"];
+
+    [self assert:@"{0, 7}" equals:[self selectionAfterPressingAtDistances:[2, 68] clickCount:2]];
+    [self assert:@"{0, 11}" equals:[self selectionAfterPressingAtDistances:[88, 28] clickCount:2] message:@"backward"];
+}
+
+/*
+    The first line is "one two ", 80 points wide.
+*/
+- (void)testADoubleClickBesideAWrappedLineSelectsInThatLine
+{
+    [self showFourLinesInWidth:100.0];
+
+    [self assert:@"{7, 1}" equals:[self selectionAfterPressingAtDistances:[90] clickCount:2]];
+}
+
+- (void)testADoubleClickAfterTheTextPlacesTheInsertionPoint
+{
+    [self showString:@"one\n"];
+
+    [self assert:@"{4, 0}" equals:[self selectionAfterPressingAt:[4] modifierFlags:0 clickCount:2]];
 }
 
 /*
