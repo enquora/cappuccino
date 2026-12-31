@@ -103,6 +103,21 @@
     }
 }
 
+- (void)testTheBackgroundIsBelowTheTokens
+{
+    [_tokenField setFrame:CGRectMake(10.0, 10.0, 100.0, 28.0)];
+    [_tokenField setValue:[CPColor colorWithCSSDictionary:@{ @"background-color": @"white" }] forThemeAttribute:@"bezel-color"];
+    [_tokenField setNeedsLayout];
+    [_tokenField layoutIfNeeded];
+
+    var subviews = [_tokenField subviews],
+        backgroundIndex = [subviews indexOfObjectIdenticalTo:_tokenField._ephemeralSubviewsForNames["background-view"]];
+
+    [self assertTrue:backgroundIndex !== CPNotFound message:@"precondition: the bezel is based on CSS"];
+    [self assertTrue:backgroundIndex < [subviews indexOfObjectIdenticalTo:_tokenField._tokenScrollView]
+             message:@"a view above the scroll view would receive the presses in the typed text"];
+}
+
 // MARK: -
 // MARK: Test objectValue and stringValue
 

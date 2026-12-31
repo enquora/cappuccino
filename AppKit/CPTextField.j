@@ -2989,7 +2989,7 @@ CPTextFieldStatePlaceholder = CPThemeState("placeholder");
                                relativeToEphemeralSubviewNamed:nil],
             backgroundView = [self layoutEphemeralSubviewNamed:@"background-view"
                                                     positioned:CPWindowBelow
-                               relativeToEphemeralSubviewNamed:@"content-view"];
+                               relativeToEphemeralSubviewNamed:nil];
 
         [backgroundView setBackgroundColor:([self drawsBackground] ? [self backgroundColor] : [CPColor clearColor])];
     }
