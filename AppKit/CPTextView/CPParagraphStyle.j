@@ -33,7 +33,8 @@ CPCenterTabStopType = 2;
 CPDecimalTabStopType = 3;
 
 // Standard Tab Interval (28pts is roughly 4 spaces in standard fonts)
-var kDefaultTabInterval = 28.0;
+var kDefaultTabInterval = 28.0,
+    CPTextTabDecimalSeparator = nil;
 
 // MARK: - CPTextTab Implementation
 
@@ -66,6 +67,25 @@ var kDefaultTabInterval = 28.0;
 - (CPTabStopType)tabStopType
 {
     return _alignment;
+}
+
+/*
+    Returns the decimal separator for the user's locale, such as a period or a
+    comma, which a decimal tab stop aligns. Returns nil for all other tab stops.
+*/
+- (CPString)_columnTerminator
+{
+    if ([self tabStopType] !== CPDecimalTabStopType)
+        return nil;
+
+    if (!CPTextTabDecimalSeparator)
+    {
+        var formatted = (1.5).toLocaleString();
+
+        CPTextTabDecimalSeparator = formatted.length === 3 ? formatted.charAt(1) : @".";
+    }
+
+    return CPTextTabDecimalSeparator;
 }
 
 - (BOOL)isEqual:(id)other

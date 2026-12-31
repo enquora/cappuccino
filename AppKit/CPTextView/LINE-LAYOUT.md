@@ -142,6 +142,8 @@ fragments remain valid after an edit.
 | `CPSimpleTypesetter` | Paragraph layout using greedy line breaking | Reference to the active `Layout` |
 | `Layout` | Execution context for a single typesetter invocation: layout manager, text container, and position of the next line | Mutable, confined to one invocation |
 | `Paragraph` | Analysis results for one paragraph | Immutable |
+| `LineMeasurement` | Accumulated advancements and end position of the characters in a line | Mutable, confined to one line |
+| `LineBreaker` | Greedy selection of the line ranges of one paragraph | Immutable |
 | `Line` | Computed placement for one line range | Immutable |
 | Line break rules | Evaluation of break opportunities across a string | Stateless (pure JavaScript functions and lookup tables) |
 | `CPLayoutManager` | Line fragment storage, validity tracking, and delegate messaging | Cached lines and dirty bounds since last layout |
@@ -150,9 +152,9 @@ fragments remain valid after an edit.
 | `CPTextAttachment` | Custom inline object bounds within a proposed line fragment | Attachment content and bounds |
 | `CPParagraphStyle` | Paragraph-level typographic attributes; tab stops are maintained sorted by location | Style properties |
 
-`Layout`, `Paragraph`, and `Line` denote the private classes `_CPTypesetterLayout`,
-`_CPTypesetterParagraph`, and `_CPTypesetterLine`. Objects communicate exclusively via
-messages; no object accesses the instance variables of another.
+`Layout`, `Paragraph`, `LineMeasurement`, `LineBreaker`, and `Line` denote private classes,
+whose names begin with `_CPTypesetter`, such as `_CPTypesetterParagraph`. Objects communicate
+exclusively via messages; no object accesses the instance variables of another.
 
 ## 3. Analysis
 
@@ -278,21 +280,29 @@ Let a line start at index `a`, and let `z` be the index immediately following th
 character at or after `a` whose control action terminates a line, or the end of the
 paragraph if none exists.
 
-A candidate range **fits** if its width does not exceed the available room. Under
-`CPLineBreakByWordWrapping`, trailing white space at the end of the range is excluded from
-this width check and hangs past the trailing margin. Under `CPLineBreakByCharWrapping`,
-all characters count toward the width.
+A range `[a, i)` **fits** if no range `[a, j)` that ends at a character boundary `j` with
+`a < j <= i` is wider than the room. The width depends on the line break mode: under
+`CPLineBreakByWordWrapping`, it excludes trailing white space and a line end, which hang
+past the trailing margin; under `CPLineBreakByCharWrapping`, all characters count toward it.
+If the first character of the line is wider than the room, its width replaces the room.
+
+A width exceeds the room if it is greater by more than 0.001 points. Sums of fractional
+widths carry rounding errors: in JavaScript, `0.1 + 0.1 + 0.1` is greater than `0.3`. The
+tolerance keeps text that fills the room exactly on one line.
+
+This definition has two consequences. The first character of a line always fits, so that
+every line contains at least one character. A range that extends past the first overflowing
+character never fits, so that a line is measured only up to that character.
 
 The line occupies `[a, e)`, where `e` is chosen by the first matching rule:
 
 1. `z`, if the effective line break mode is non-wrapping.
-2. `z`, if `[a, z)` fits within the room.
+2. `z`, if `[a, z)` fits.
 3. Under `CPLineBreakByWordWrapping`, the greatest permitted break opportunity `i` in
-   `(a, z)` such that `[a, j)` fits for every break opportunity `j` with `a < j <= i`. An
-   opportunity `i` is permitted if `shouldBreakLineByWordBeforeCharacterAtIndex:` returns
-   `YES`; candidates are queried in descending index order until one is permitted.
-4. The greatest character boundary `i` in `(a, z)` such that `[a, i)` fits, or the end of
-   the character at `a` if even this single character overflows.
+   `(a, z)` such that `[a, i)` fits. An opportunity `i` is permitted if
+   `shouldBreakLineByWordBeforeCharacterAtIndex:` returns `YES`; candidates are queried in
+   descending index order until one is permitted.
+4. The greatest character boundary `i` in `(a, z)` such that `[a, i)` fits.
 
 A line terminated by rule 3 or rule 4 is **wrapped**.
 
@@ -303,7 +313,10 @@ Invariants resulting from these rules:
 - A word following a tab or attachment moves to the next line intact unless it exceeds an
   entire line's room, in which case it begins on a fresh line before breaking mid-word.
 - An oversized attachment remains on the current line if it is the first character on that
-  line.
+  line. Under word wrapping, white space and a line end after it remain there as well.
+
+In a cursive script such as Arabic, a letter can join the preceding one and make the text
+narrower. A line can then end one opportunity early, since the shorter range did not fit.
 
 ## 5. Placement
 
@@ -450,11 +463,10 @@ layout context. Outside a layout pass, they evaluate to `nil` or empty ranges.
    or `CRLF` pair.
 3. **Line termination:** Any character whose control action terminates a line appears
    exclusively as the final character of its line fragment.
-4. **Fit:** The range of a wrapped line fits within the available room, unless the line
-   contains only a single character.
+4. **Fit:** The range of a wrapped line fits, as defined in Section 4.
 5. **Greedy breaking:** A line wrapped at a break opportunity terminates at the last
-   permitted opportunity before the first opportunity that overflows. This law binds
-   `CPSimpleTypesetter` and may be relaxed by subclasses.
+   permitted opportunity whose range fits. This law binds `CPSimpleTypesetter` and may be
+   relaxed by subclasses.
 6. **Paragraph locality:** The lines of a paragraph depend exclusively on that paragraph's
    text and attributes, the room and line break mode of each line, whether a line is first
    in its container, and the return values of overridden or delegate methods (which must

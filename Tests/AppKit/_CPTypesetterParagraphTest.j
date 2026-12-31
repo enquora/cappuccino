@@ -307,6 +307,35 @@
     [self assertTrue:[paragraph isAttachmentAtIndex:1]];
 }
 
+- (void)testCharactersThatEndALine
+{
+    var paragraph = [self paragraphWithString:"a\t\u0001\u000B\u000C\u0085\u2028\r\n"];
+
+    [self assert:[NO, NO, NO, YES, YES, YES, YES, YES, YES]
+          equals:[self valuesInParagraph:paragraph function:function(anIndex) { return [paragraph endsLineAtIndex:anIndex]; }]];
+}
+
+- (void)testStringsOfCharacters
+{
+    [self useString:"\ne\u0301x"];
+
+    var paragraph = [self paragraphAtLocation:1];
+
+    [self assert:["e\u0301", "e\u0301", "x"]
+          equals:[self valuesInParagraph:paragraph function:function(anIndex) { return [paragraph stringForCharacterAtIndex:anIndex]; }]];
+}
+
+/*
+    The second paragraph consists of a Hebrew letter.
+*/
+- (void)testEachParagraphHasAWritingDirection
+{
+    [self useString:"a\n\u05D0"];
+
+    [self assert:CPWritingDirectionLeftToRight equals:[[self paragraphAtLocation:0] writingDirection]];
+    [self assert:CPWritingDirectionRightToLeft equals:[[self paragraphAtLocation:2] writingDirection]];
+}
+
 // MARK: Advancements
 
 - (void)testAdvancementsIncludeKerning

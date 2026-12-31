@@ -53,23 +53,7 @@ CPTypesetterContainerBreakAction  = 1 << 5;
 var CPTypesetterEllipsis = @"…",
     CPTypesetterMinimumTabWidth = 5.0,
     CPSystemTypesetterFactory,
-    _sharedSimpleTypesetter,
-    _CPTypesetterCachedDecimalSeparator = nil;
-
-/*
-    Returns the decimal separator of the user's locale, which a decimal tab stop aligns on.
-*/
-var _CPTypesetterDecimalSeparator = function()
-{
-    if (!_CPTypesetterCachedDecimalSeparator)
-    {
-        var formatted = (1.5).toLocaleString();
-
-        _CPTypesetterCachedDecimalSeparator = formatted.length === 3 ? formatted.charAt(1) : @".";
-    }
-
-    return _CPTypesetterCachedDecimalSeparator;
-};
+    _sharedSimpleTypesetter;
 
 @implementation CPTypesetter : CPObject
 
@@ -805,16 +789,16 @@ var _CPTypesetterDecimalSeparator = function()
 /* @ignore
     Returns how much of the text after a tab stands before its tab stop.
 
-    As in Cocoa, the first decimal separator of the user's locale starts at a decimal tab stop. Text without one ends
-    at the stop, like text at a right tab stop.
+    The first decimal separator for the user's locale starts at a decimal tab stop. Text without one ends at the stop,
+    like text at a right tab stop.
     @param anIndex the beginning of the text. It ends before the next tab or line end.
 */
 - (float)_widthBeforeTabStop:(CPTextTab)aTab ofTextAtIndex:(unsigned)anIndex
 {
     var alignment = [aTab alignment],
-        isDecimal = [aTab tabStopType] === CPDecimalTabStopType;
+        terminator = [aTab _columnTerminator];
 
-    if (!isDecimal && alignment !== CPCenterTextAlignment && alignment !== CPRightTextAlignment)
+    if (!terminator && alignment !== CPCenterTextAlignment && alignment !== CPRightTextAlignment)
         return 0.0;
 
     var end = anIndex,
@@ -824,7 +808,7 @@ var _CPTypesetterDecimalSeparator = function()
         end++;
 
     var text = _string.substring(anIndex, end),
-        separatorIndex = isDecimal ? text.indexOf(_CPTypesetterDecimalSeparator()) : CPNotFound;
+        separatorIndex = terminator ? text.indexOf(terminator) : CPNotFound;
 
     if (separatorIndex !== CPNotFound)
         text = text.substring(0, separatorIndex);

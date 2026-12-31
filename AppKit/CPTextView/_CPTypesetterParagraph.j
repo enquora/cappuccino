@@ -137,10 +137,11 @@ var Segment = function(aLocation, aMeasuringLocation, aFont, aSpacing)
 */
 @implementation _CPTypesetterParagraph : CPObject
 {
-    CPRange     _range;
-    CPRange     _separatorRange;
-    CPString    _string;        // text of the paragraph
-    CPArray     _characters;    // for each code unit of _string, the Character that contains it
+    CPRange             _range;
+    CPRange             _separatorRange;
+    CPWritingDirection  _writingDirection   @accessors(readonly, property=writingDirection);    // never natural
+    CPString            _string;            // text of the paragraph
+    CPArray             _characters;        // for each code unit of _string, the Character that contains it
 }
 
 /*
@@ -174,6 +175,8 @@ var Segment = function(aLocation, aMeasuringLocation, aFont, aSpacing)
 {
     if (self = [super init])
     {
+        _writingDirection = [aTextStorage _writingDirectionOfParagraphAtIndex:aLocation];
+
         [self _readCharactersOfString:[aTextStorage string] fromIndex:aLocation typesetter:aTypesetter];
         [self _measureTextWithAttributesOfTextStorage:aTextStorage];
         [self _findBreakOpportunities];
@@ -210,6 +213,13 @@ var Segment = function(aLocation, aMeasuringLocation, aFont, aSpacing)
     return CPMakeRangeCopy([self _characterAtIndex:anIndex].range);
 }
 
+- (CPString)stringForCharacterAtIndex:(unsigned)anIndex
+{
+    var range = [self _characterAtIndex:anIndex].range;
+
+    return _string.substr(range.location - _range.location, range.length);
+}
+
 /*
     Returns the action of a control character, or 0 for any other character.
 */
@@ -230,6 +240,19 @@ var Segment = function(aLocation, aMeasuringLocation, aFont, aSpacing)
 
 // MARK: -
 // MARK: Lines
+
+/*
+    Returns whether the character at anIndex is a line terminator, as determined by
+    its control character action.
+*/
+- (BOOL)endsLineAtIndex:(unsigned)anIndex
+{
+    var action = [self actionAtIndex:anIndex];
+
+    return action === CPControlCharacterActionLineBreak ||
+           action === CPControlCharacterActionParagraphBreak ||
+           action === CPControlCharacterActionContainerBreak;
+}
 
 /*
     Returns whether a line can end before the character that begins at anIndex.
