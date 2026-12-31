@@ -150,7 +150,8 @@ fragments remain valid after an edit.
 | `CPTextAttachment` | Custom inline object bounds within a proposed line fragment | Attachment content and bounds |
 | `CPParagraphStyle` | Paragraph-level typographic attributes; tab stops are maintained sorted by location | Style properties |
 
-`Layout`, `Paragraph`, and `Line` are private classes. Objects communicate exclusively via
+`Layout`, `Paragraph`, and `Line` denote the private classes `_CPTypesetterLayout`,
+`_CPTypesetterParagraph`, and `_CPTypesetterLine`. Objects communicate exclusively via
 messages; no object accesses the instance variables of another.
 
 ## 3. Analysis
@@ -165,7 +166,8 @@ the glyphs of a font, each code unit is assigned one glyph index, equal to its o
 2. **Character:** A line end or a composed character sequence, AppKit's term for the code
    points that a reader sees as one character. A character spans one or more UTF-16 code
    units; its initial glyph index carries the character's entire advancement, and
-   subsequent glyph indexes carry zero advancement.
+   subsequent glyph indexes carry zero advancement. An attachment is always a character of
+   its own; an accent after it does not join it.
 3. **Control character:** A line end, `U+0009`, or any code point in Unicode general
    category `Cc`. The general category is a property of each code point that distinguishes
    letters, digits, marks, spaces (`Zs`), and control codes (`Cc`), among others. The
@@ -179,7 +181,8 @@ the glyphs of a font, each code unit is assigned one glyph index, equal to its o
 | `U+0009` | `HorizontalTab` | Advances to the next applicable tab stop. **Tab** denotes any character assigned this action |
 | Any other control character | `ZeroAdvancement` | Assigned zero width and omitted from rendering |
 
-The action `Whitespace` assigns a control character the width of the rectangle returned by
+The actions that terminate a line assign zero width. The action `Whitespace` assigns a
+control character the width of the rectangle returned by
 `boundingBoxForControlGlyphAtIndex:…` while omitting it from rendering.
 
 4. **Paragraph:** A range beginning at index 0 or immediately after a `ParagraphBreak`, and
@@ -187,17 +190,19 @@ The action `Whitespace` assigns a control character the width of the rectangle r
    comprises its content and its trailing separator (which is empty if the text ends without
    a `ParagraphBreak`).
 5. **White space:** Tabs and all characters in Unicode general category `Zs` except the
-   non-breaking spaces `U+00A0`, `U+2007`, and `U+202F`.
+   non-breaking spaces `U+00A0`, `U+2007`, and `U+202F`. A space with an accent drawn over it
+   is visible, and therefore not white space.
 
 ### Widths
 
 6. **Segment:** The atomic unit of text measurement. A segment is a contiguous run of
    characters sharing identical attributes, free of control characters and attachments.
    Runs with differing attributes render in separate DOM elements, across which browsers
-   apply no kerning. Homogeneous runs are further partitioned into segments of at most 64
-   characters to bound measurement cost. To preserve kerning across partition boundaries,
-   each sub-segment is measured prepended with its preceding character, whose standalone
-   width is then subtracted.
+   apply no kerning. Homogeneous runs are further partitioned after each space, so that the
+   measured width of a word can be reused wherever the word occurs, and after 64 characters
+   without a space, to bound measurement cost. To preserve kerning across partition
+   boundaries, each sub-segment is measured prepended with its preceding character, whose
+   standalone width is then subtracted.
 7. **Advancement of a character in a segment:** The measured width of the segment prefix up
    to and including the character, minus the measured width of the prefix preceding it.
 8. **Advancement of a tab:** Determined by the tab's distance `x` from the leading margin,
@@ -214,9 +219,11 @@ The action `Whitespace` assigns a control character the width of the rectangle r
    `attachmentBoundsForTextContainer:proposedLineFragment:glyphPosition:characterIndex:`.
    Because this message supplies the proposed line fragment and glyph position,
    attachments may size themselves dynamically relative to their line.
-10. **Width of a range:** The sum of the advancements of its characters, with measurement
-    segments starting at the range's lower bound. Tabs and attachments are the sole
-    characters whose advancements are position-dependent.
+10. **Width of a range:** The sum of the advancements of its characters. A segment that
+    contains the range's lower bound is cut there, and measured without its preceding
+    character: the browser draws each line separately and applies no kerning between two
+    lines. Tabs, attachments, and control characters with the action `Whitespace` are the
+    sole characters whose advancements are position-dependent.
 
 ### Break opportunities
 
