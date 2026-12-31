@@ -77,7 +77,7 @@ var PrimaryPlatformWindow   = NULL;
     CPTimeInterval          _lastMouseUp;
     CPTimeInterval          _lastMouseDown;
 
-    BOOL                    _DOMEventMode;              // YES while the browser tracks the mouse in a text field.
+    BOOL                    _DOMEventMode;              // YES from a press on an <input> or <textarea> to its release.
     BOOL                    _preventsContextMenu;       // YES if the browser's context menu is prevented.
 
     CPWindow                _currentKeyWindow;

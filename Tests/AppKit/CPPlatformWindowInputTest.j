@@ -337,7 +337,7 @@
 
 // MARK: - Elements with native text input
 
-- (void)testAPressOnAnInputElementIsLeftToTheBrowser
+- (void)testEventsOfAnInputElementAreSentAndLeftToTheBrowser
 {
     [@"INPUT", @"TEXTAREA"].forEach(function(aTagName)
     {
@@ -346,22 +346,44 @@
         element.tagName = aTagName;
 
         var press = [self dispatch:@"mousedown" with:{ target: element }],
-            events = [application sentEvents];
+            drag = [self dispatch:@"mousemove" with:{ target: element }],
+            dragOutside = [self dispatch:@"mousemove" with:{}],
+            releaseOutside = [self dispatch:@"mouseup" with:{}];
 
-        [self assert:[CPLeftMouseDown, CPLeftMouseUp] equals:[self takeTypes] message:aTagName];
-        [self assertTrue:!events[0]._DOMEvent && !events[1]._DOMEvent message:aTagName];
-        [self assertFalse:press.isDefaultPrevented message:aTagName];
+        [self assert:[CPLeftMouseDown, CPLeftMouseDragged, CPLeftMouseDragged, CPLeftMouseUp]
+              equals:[self takeTypes]
+             message:aTagName];
 
-        var drag = [self dispatch:@"mousemove" with:{ target: element }],
-            release = [self dispatch:@"mouseup" with:{ target: element }];
+        [press, drag, dragOutside, releaseOutside].forEach(function(anEvent, anIndex)
+        {
+            [self assertFalse:anEvent.isDefaultPrevented message:aTagName + " " + anIndex];
+        });
 
-        [self assert:[] equals:[self takeTypes] message:aTagName];
-        [self assertFalse:drag.isDefaultPrevented || release.isDefaultPrevented message:aTagName];
-
-        [self dispatch:@"mousedown" with:{}];
+        press = [self dispatch:@"mousedown" with:{}];
         [self dispatch:@"mouseup" with:{}];
-        [self assert:[CPLeftMouseDown, CPLeftMouseUp] equals:[self takeTypes] message:@"after " + aTagName];
+        [self assertTrue:press.isDefaultPrevented message:@"after " + aTagName];
+        [self takeTypes];
     });
+}
+
+- (void)testAViewCanRevokeADragLeftToTheBrowser
+{
+    var element = page.createElement();
+
+    element.tagName = @"INPUT";
+
+    [self dispatch:@"mousedown" with:{ target: element }];
+    [application setEventHandler:function() { [platformWindow _propagateCurrentDOMEvent:NO]; }];
+
+    var drag = [self dispatch:@"mousemove" with:{ target: element }];
+
+    [application setEventHandler:nil];
+
+    var nextDrag = [self dispatch:@"mousemove" with:{ target: element }];
+
+    [self dispatch:@"mouseup" with:{ target: element }];
+    [self assertTrue:drag.isDefaultPrevented];
+    [self assertFalse:nextDrag.isDefaultPrevented message:@"the decision applies to one event"];
 }
 
 // MARK: - Touch

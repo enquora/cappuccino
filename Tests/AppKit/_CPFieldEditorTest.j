@@ -439,10 +439,57 @@
     [self assert:@"{0, 13}" equals:CPStringFromRange([measuringEditor selectedRange])];
 }
 
-/*
-    The platform window leaves a press on an input element to the browser.
-    The press it sends the application has no browser event.
-*/
+- (CPEvent)pressOnInputElement:(JSObject)anElement atX:(float)aX modifierFlags:(unsigned)flags
+{
+    var press = [CPEvent mouseEventWithType:CPLeftMouseDown location:CGPointMake(aX, 5.0) modifierFlags:flags timestamp:0 windowNumber:[theWindow windowNumber] context:nil eventNumber:0 clickCount:1 pressure:0];
+
+    press._DOMEvent = { target: anElement };
+
+    return press;
+}
+
+- (void)testADragFromTheInputElementIsTrackedByTheEditor
+{
+    var measuringEditor = [self measuringEditor],
+        element = [self installInputElementInEditor:measuringEditor],
+        inputManager = [[_CPInputManagerTestDecisionRecorder alloc] initWithApplication:CPApp adapter:nil],
+        drag = [self mouseEvent:CPLeftMouseDragged atX:80.0];
+
+    [_CPInputManager setSharedInputManager:inputManager];
+
+    [measuringEditor mouseDown:[self pressOnInputElement:element atX:30.0 modifierFlags:0]];
+    [self assertTrue:[inputManager leavesCurrentEventToBrowser] message:@"press"];
+    [self assert:@"{0, 0}" equals:CPStringFromRange([measuringEditor selectedRange]) message:@"set by the browser"];
+
+    element.setSelectionRange(3, 3);
+    drag._DOMEvent = { target: {} };
+    [measuringEditor mouseDragged:drag];
+
+    [self assertFalse:[inputManager leavesCurrentEventToBrowser] message:@"drag outside the element"];
+    [self assert:@"{3, 5}" equals:CPStringFromRange([measuringEditor selectedRange])];
+
+    [_CPInputManager setSharedInputManager:nil];
+}
+
+- (void)testADragOfSelectedTextOrAfterAShiftPressIsLeftToTheBrowser
+{
+    var measuringEditor = [self measuringEditor],
+        element = [self installInputElementInEditor:measuringEditor],
+        presses = [
+            [self pressOnInputElement:element atX:40.0 modifierFlags:0],
+            [self pressOnInputElement:element atX:70.0 modifierFlags:CPShiftKeyMask]
+        ];
+
+    element.setSelectionRange(2, 5);
+
+    presses.forEach(function(aPress, anIndex)
+    {
+        [measuringEditor mouseDown:aPress];
+        [measuringEditor mouseDragged:[self mouseEvent:CPLeftMouseDragged atX:90.0]];
+        [self assert:@"{2, 3}" equals:CPStringFromRange([measuringEditor selectedRange]) message:anIndex];
+    });
+}
+
 - (void)testAPressOnTheFocusedInputElementIsLeftToTheBrowser
 {
     var measuringEditor = [self measuringEditor],
@@ -451,7 +498,7 @@
     element.selectionStart = 2;
     element.selectionEnd = 5;
 
-    [measuringEditor mouseDown:[self mouseEvent:CPLeftMouseDown atX:70.0]];
+    [measuringEditor mouseDown:[self pressOnInputElement:element atX:70.0 modifierFlags:0]];
     [measuringEditor mouseUp:[self mouseEvent:CPLeftMouseUp atX:70.0]];
 
     [self assertTrue:CPEqualRanges(CPMakeRange(2, 3), [measuringEditor selectedRange]) message:@"the browser extends this selection with Shift"];
@@ -485,6 +532,57 @@
 
         element.scrollLeft = 40;
         [self assert:70.0 equals:[measuringEditor _offsetOfX:30.0 inLineOfWidth:160.0] message:@"scrolled"];
+    });
+}
+
+- (void)testADragScrollsTheTextToThePointer
+{
+    var measuringEditor = [self measuringEditor],
+        scrollPositions = [
+            [150.0, 50.0],
+            [300.0, 200.0],
+            [250.0, 200.0],
+            [120.0, 120.0],
+            [0.0, 0.0]
+        ];
+
+    [measuringEditor setString:@"012345678901234567890123456789"];
+
+    var element = [self installInputElementInEditor:measuringEditor],
+        press = [self mouseEvent:CPLeftMouseDown atX:50.0];
+
+    element.scrollLeft = 0;
+    press._DOMEvent = { target: {} };
+    [measuringEditor mouseDown:press];
+
+    scrollPositions.forEach(function(aScrollPosition)
+    {
+        [measuringEditor mouseDragged:[self mouseEvent:CPLeftMouseDragged atX:aScrollPosition[0]]];
+        [self assert:aScrollPosition[1] equals:element.scrollLeft message:@"to " + aScrollPosition[0]];
+    });
+}
+
+- (void)testWrappedTextIsScrolledToARange
+{
+    var measuringEditor = [self measuringEditor],
+        scrollPositions = [
+            [CPMakeRange(3, 0), 60.0],
+            [CPMakeRange(1, 2), 20.0],
+            [CPMakeRange(5, 0), 80.0],
+            [CPMakeRange(0, 0), 0.0]
+        ];
+
+    [measuringEditor _setWrapsLines:YES];
+    [measuringEditor setString:@"abcde"];
+
+    var element = [self installInputElementInEditor:measuringEditor];
+
+    element.scrollTop = 0;
+
+    scrollPositions.forEach(function(aScrollPosition)
+    {
+        [measuringEditor scrollRangeToVisible:aScrollPosition[0]];
+        [self assert:aScrollPosition[1] equals:element.scrollTop message:CPStringFromRange(aScrollPosition[0])];
     });
 }
 
@@ -1324,14 +1422,29 @@
 @end
 
 /*
-    A field editor whose characters are all 10 points wide, starting at the
-    left edge of the window. Text cannot be measured without a DOM.
+    Replaces the measurement of text, which requires a DOM. Characters are 10
+    points wide. Wrapped text has one character in each line, 20 points high.
 */
 @implementation _CPFieldEditorTestMeasuringEditor : _CPFieldEditor
 
 - (CPInteger)_characterIndexForEvent:(CPEvent)anEvent
 {
     return MIN(ROUND([anEvent locationInWindow].x / 10.0), [self string].length);
+}
+
+- (float)_widthOfTextToIndex:(CPInteger)anIndex
+{
+    return anIndex * 10.0;
+}
+
+- (CPArray)_characterFrames
+{
+    var scrollTop = _DOMInputElement.scrollTop;
+
+    return [self string].split("").map(function(aCharacter, anIndex)
+    {
+        return CGRectMake(0.0, anIndex * 20.0 - scrollTop, 10.0, 20.0);
+    });
 }
 
 @end

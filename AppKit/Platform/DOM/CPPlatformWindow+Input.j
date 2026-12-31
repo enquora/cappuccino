@@ -197,9 +197,8 @@ var ClickCount = function(aPreviousEvent, aTimestamp, aLocation, isTouch)
 // MARK: - Application events
 
 /*
-    Returns nil if the input manager must not send an event to the application.
-    One example is a press on the <input> or <textarea> element of a text field.
-    The method _sendPressAndReleaseForEvent: has already sent it.
+    Returns nil if the input manager must not send an event to the application. One
+    example is the press of a second mouse button while the first is held down.
 */
 - (CPEvent)_applicationEventForBrowserEvent:(DOMEvent)aDOMEvent
 {
@@ -292,18 +291,14 @@ var ClickCount = function(aPreviousEvent, aTimestamp, aLocation, isTouch)
                        previousClickEvent:_lastMouseDown];
 
     _lastMouseDown = event;
+    _DOMEventMode = isInputElement;
     [self _setDraggable:!isInputElement];
 
-    if (isInputElement)
-    {
-        _DOMEventMode = YES;
-        [self _sendPressAndReleaseForEvent:event];
-
-        return nil;
-    }
-
-    /* Leaves the press to the browser. A native drag begins with the browser's default action. */
-    if ([CPPlatform supportsDragAndDrop])
+    /*
+        Leaves the press to the browser. Its default action starts a native drag, or
+        places the insertion point in an <input> or <textarea> element.
+    */
+    if (isInputElement || [CPPlatform supportsDragAndDrop])
         [self _propagateCurrentDOMEvent:YES];
 
     return event;
@@ -314,10 +309,12 @@ var ClickCount = function(aPreviousEvent, aTimestamp, aLocation, isTouch)
     if (!_mouseIsDown || aDOMEvent.button !== _firstMouseDownButton)
         return nil;
 
-    var isTrackedByBrowser = _DOMEventMode,
-        event = [self _mouseEventWithType:_mouseDownIsRightClick ? CPRightMouseUp : CPLeftMouseUp
+    var event = [self _mouseEventWithType:_mouseDownIsRightClick ? CPRightMouseUp : CPLeftMouseUp
                              browserEvent:aDOMEvent
                        previousClickEvent:_lastMouseUp];
+
+    if (_DOMEventMode)
+        [self _propagateCurrentDOMEvent:YES];
 
     _mouseIsDown = NO;
     _mouseDownIsRightClick = NO;
@@ -326,13 +323,13 @@ var ClickCount = function(aPreviousEvent, aTimestamp, aLocation, isTouch)
     _lastMouseUp = event;
     _DOMEventMode = NO;
 
-    return isTrackedByBrowser ? nil : event;
+    return event;
 }
 
 - (CPEvent)_movementEventForBrowserEvent:(DOMEvent)aDOMEvent
 {
     if (_DOMEventMode)
-        return nil;
+        [self _propagateCurrentDOMEvent:YES];
 
     var type = CPMouseMoved,
         previousLocation = _lastMouseEventLocation;
@@ -379,33 +376,6 @@ var ClickCount = function(aPreviousEvent, aTimestamp, aLocation, isTouch)
     _lastMouseEventLocation = location;
 
     return event;
-}
-
-/*
-    Sends a press on an <input> or <textarea> element to the application, followed
-    immediately by its release. A text field displays such an element during
-    editing or selection of its text. The element belongs to _CPFieldEditor or
-    CPTokenField.
-
-    The browser tracks the mouse in the element, positions the insertion point, and
-    selects text. _CPFieldEditor must therefore leave its selection unchanged. It
-    recognizes the press by the missing _DOMEvent of the CPEvent.
-*/
-- (void)_sendPressAndReleaseForEvent:(CPEvent)aPressEvent
-{
-    var types = [aPressEvent type] === CPRightMouseDown ? [CPRightMouseDown, CPRightMouseUp] :
-                                                          [CPLeftMouseDown, CPLeftMouseUp];
-
-    for (var i = 0; i < types.length; i++)
-        [CPApp sendEvent:[CPEvent mouseEventWithType:types[i]
-                                            location:[aPressEvent locationInWindow]
-                                       modifierFlags:[aPressEvent modifierFlags]
-                                           timestamp:[aPressEvent timestamp]
-                                        windowNumber:[aPressEvent windowNumber]
-                                             context:nil
-                                         eventNumber:-1
-                                          clickCount:[aPressEvent clickCount]
-                                            pressure:0]];
 }
 
 /*

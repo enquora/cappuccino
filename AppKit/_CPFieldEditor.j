@@ -20,6 +20,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
+@import "CPCompatibility.j"
 @import "CPText.j"
 
 @class CPAttributedString
@@ -66,6 +67,15 @@
 */
 
 var _CPFieldEditorTextMovementKey = @"CPTextMovement";
+
+/*
+    Returns the scroll position nearest to aPosition that shows the text from aStart
+    to anEnd, or its beginning if it is longer than aVisibleLength.
+*/
+var NearestScrollPosition = function(aPosition, aStart, anEnd, aVisibleLength)
+{
+    return MIN(aStart, MAX(aPosition, anEnd - aVisibleLength));
+};
 
 @implementation _CPFieldEditor : CPText
 {
@@ -775,6 +785,31 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 
 - (void)scrollRangeToVisible:(CPRange)aRange
 {
+    if (!_DOMInputElement)
+        return;
+
+    var visibleSize = [self bounds].size;
+
+    if (!_wrapsLines)
+    {
+        _DOMInputElement.scrollLeft = NearestScrollPosition(_DOMInputElement.scrollLeft,
+                                                            [self _widthOfTextToIndex:aRange.location],
+                                                            [self _widthOfTextToIndex:CPMaxRange(aRange)],
+                                                            visibleSize.width);
+        return;
+    }
+
+    var frames = [self _characterFrames],
+        lastIndex = frames.length - 1,
+        firstFrame = frames[MIN(aRange.location, lastIndex)],
+        lastFrame = frames[MIN(MAX(aRange.location, CPMaxRange(aRange) - 1), lastIndex)],
+        scrollTop = _DOMInputElement.scrollTop;
+
+    if (firstFrame && lastFrame)
+        _DOMInputElement.scrollTop = NearestScrollPosition(scrollTop,
+                                                           scrollTop + CGRectGetMinY(firstFrame),
+                                                           scrollTop + CGRectGetMaxY(lastFrame),
+                                                           visibleSize.height);
 }
 
 // MARK: - Ending editing
@@ -1058,32 +1093,67 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
 */
 - (void)mouseDown:(CPEvent)anEvent
 {
+    var isNativeEvent = [self _isNativeEvent:anEvent],
+        index = [self _characterIndexForEvent:anEvent];
+
     _rangeSelectedByPress = nil;
-
-    if ([self _isNativeEvent:anEvent])
-        return [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
-
     _clickCountOfPress = [anEvent clickCount];
-    _rangeSelectedByPress = [self _rangeSelectedByEvent:anEvent clickCount:_clickCountOfPress];
 
-    if (_rangeSelectedByPress)
+    if (index !== CPNotFound && !(isNativeEvent && [self _browserTracksDragAfterPress:anEvent atIndex:index]))
+        _rangeSelectedByPress = [self _rangeSelectedAtIndex:index clickCount:_clickCountOfPress];
+
+    if (isNativeEvent)
+        [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
+    else if (_rangeSelectedByPress)
         [self setSelectedRange:_rangeSelectedByPress];
+}
+
+/*
+    Returns YES for a Shift-press, which moves one end of the existing selection,
+    and for a press on selected text, which starts a drag of that text. The editor
+    implements neither.
+*/
+- (BOOL)_browserTracksDragAfterPress:(CPEvent)aPress atIndex:(CPInteger)anIndex
+{
+    if ([aPress modifierFlags] & CPShiftKeyMask)
+        return YES;
+
+    var selectedRange = [self selectedRange];
+
+    return [aPress clickCount] < 2 && selectedRange.length > 0 &&
+           anIndex >= selectedRange.location && anIndex <= CPMaxRange(selectedRange);
 }
 
 - (void)mouseDragged:(CPEvent)anEvent
 {
     if (!_rangeSelectedByPress)
-    {
-        if ([self _isNativeEvent:anEvent])
-            [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
-
         return;
-    }
 
-    var range = [self _rangeSelectedByEvent:anEvent clickCount:_clickCountOfPress];
+    var index = [self _characterIndexForEvent:anEvent];
 
-    if (range)
-        [self setSelectedRange:CPUnionRange(_rangeSelectedByPress, range)];
+    if (index === CPNotFound)
+        return;
+
+    /*
+        Prevents the browser from selecting text during the drag. Safari stops
+        extending the selection when the pointer leaves the input element.
+    */
+    [[[self window] platformWindow] _propagateCurrentDOMEvent:NO];
+
+    var range = CPUnionRange(_rangeSelectedByPress, [self _rangeSelectedAtIndex:index clickCount:_clickCountOfPress]),
+        isBackward = range.location < _rangeSelectedByPress.location;
+
+    [self setSelectedRange:range];
+
+    /*
+        Declares the start of the range as the moving end of the selection, to which
+        Firefox scrolls. A direction is wrong in other browsers: Shift-Right would
+        move the start instead of extending the selection at its end.
+    */
+    if (isBackward && _isInputFocused && CPBrowserIsEngine(CPGeckoBrowserEngine))
+        _DOMInputElement.selectionDirection = "backward";
+
+    [self scrollRangeToVisible:CPMakeRange(index, 0)];
 }
 
 - (void)mouseUp:(CPEvent)anEvent
@@ -1094,15 +1164,10 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
         [[[self window] platformWindow] _propagateCurrentDOMEvent:YES];
 }
 
-- (CPRange)_rangeSelectedByEvent:(CPEvent)anEvent clickCount:(CPInteger)aClickCount
+- (CPRange)_rangeSelectedAtIndex:(CPInteger)anIndex clickCount:(CPInteger)aClickCount
 {
-    var index = [self _characterIndexForEvent:anEvent];
-
-    if (index === CPNotFound)
-        return nil;
-
     if (aClickCount < 2)
-        return CPMakeRange(index, 0);
+        return CPMakeRange(anIndex, 0);
 
     /*
         Uses _shownString, which contains bullets in place of a password. The words
@@ -1111,35 +1176,28 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
     var text = [[CPAttributedString alloc] initWithString:[self _shownString]];
 
     if (aClickCount > 2)
-        return [text _paragraphRangeForIndex:index];
+        return [text _paragraphRangeForIndex:anIndex];
 
     /*
         Moves the index from the end of a word to its last letter. A press on the
         right half of that letter is closer to the insertion point after the word,
         and yields the index of the character that follows.
     */
-    if (index > 0 && [text _isWordCharacterAtIndex:index - 1] && ![text _isWordCharacterAtIndex:index])
-        index--;
+    if (anIndex > 0 && [text _isWordCharacterAtIndex:anIndex - 1] && ![text _isWordCharacterAtIndex:anIndex])
+        anIndex--;
 
-    return [text _rangeOfWordsInRange:CPMakeRange(index, 0)];
+    return [text _rangeOfWordsInRange:CPMakeRange(anIndex, 0)];
 }
 
 /*
-    Returns YES if the browser handles anEvent itself, because it is aimed
-    at the input element while that has the focus.
-
-    2026-12-21: Problem: Shift and a press did not extend the selection.
-    Cause: the platform window leaves a press on an input element to the
-    browser, and sends the application a press of its own making, which has
-    no browser event. The editor took that for a press beside the element
-    and moved the selection to the pointer, just before the browser extended
-    it from there.
+    Returns YES if the target of anEvent is the input element, and the element has
+    the browser's focus.
 */
 - (BOOL)_isNativeEvent:(CPEvent)anEvent
 {
     var domEvent = anEvent._DOMEvent;
 
-    return _isInputFocused && (!domEvent || domEvent.target === _DOMInputElement);
+    return _isInputFocused && !!domEvent && domEvent.target === _DOMInputElement;
 }
 
 /*
@@ -1185,6 +1243,11 @@ var _CPFieldEditorTextMovementKey = @"CPTextMovement";
         x -= margin;
 
     return x + scrollOffset;
+}
+
+- (float)_widthOfTextToIndex:(CPInteger)anIndex
+{
+    return [[[self _shownString] substringToIndex:anIndex] sizeWithFont:_font].width;
 }
 
 /*
