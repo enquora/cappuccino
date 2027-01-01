@@ -724,6 +724,19 @@ var CPTextStorageDelegate_textStorageWillProcessEditing_                        
 @end
 
 /*
+    Maps aLocation across the replacement of aRange by aLength characters so it
+    stays adjacent to the same character; locations inside aRange map to the end
+    of the replacement.
+*/
+function _CPLocationAfterReplacement(aLocation, aRange, aLength)
+{
+    if (aLocation >= CPMaxRange(aRange))
+        return aLocation + aLength - aRange.length;
+
+    return aLocation > aRange.location ? aRange.location + aLength : aLocation;
+}
+
+/*
     Finds the characters that decide in which direction a paragraph is written. Its four groups are:
 
     1. the beginning of an isolate, which is a part of the text with a direction of its own

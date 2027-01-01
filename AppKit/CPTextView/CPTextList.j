@@ -256,6 +256,32 @@ var _CPTextListRomanString = function(anItemNumber)
     return _markerFormat.replace(CPTextListPlaceholderPattern, marker);
 }
 
+/*
+    Returns a list item's marker without surrounding tabs. With
+    CPTextListPrependEnclosingMarker, prepends the enclosing item's marker to
+    the item's own, for example "2.1.".
+
+    someLists           The item's lists, outermost first.
+    itemNumbers         The number of the current item of each list, by the list's
+                        UID; a list without an item so far has its starting number.
+*/
++ (CPString)_markerForTextLists:(CPArray)someLists itemNumbers:(JSObject)itemNumbers
+{
+    var marker = @"";
+
+    for (var level = 0; level < someLists.length; level++)
+    {
+        var list = someLists[level],
+            identifier = [list UID],
+            itemNumber = itemNumbers.hasOwnProperty(identifier) ? itemNumbers[identifier] : [list startingItemNumber],
+            markerOfLevel = [list markerForItemNumber:itemNumber];
+
+        marker = ([list listOptions] & CPTextListPrependEnclosingMarker) ? marker + markerOfLevel : markerOfLevel;
+    }
+
+    return marker;
+}
+
 - (CPString)description
 {
     return [super description] + " markerFormat=" + _markerFormat + " startingItemNumber=" + _startingItemNumber;
@@ -379,6 +405,102 @@ var CPTextListMarkerFormatKey       = @"CPTextListMarkerFormat",
             itemNumber++;
 
     return MAX(itemNumber, [aList startingItemNumber]);
+}
+
+/*
+    Expands aParagraphsRange to the enclosing paragraph boundaries outside
+    any list; list item numbering depends on all preceding items and governs
+    all following items.
+*/
+- (CPRange)_rangeByAddingAdjacentTextListsToRange:(CPRange)aParagraphsRange
+{
+    var start = aParagraphsRange.location,
+        end = CPMaxRange(aParagraphsRange),
+        length = [self length];
+
+    while (start > 0 && [self _textListsOfParagraphAtIndex:start].length)
+        start = [self _paragraphRangeForIndex:start - 1].location;
+
+    while (end < length && [self _textListsOfParagraphAtIndex:end].length)
+        end = CPMaxRange([self _paragraphRangeForIndex:end]);
+
+    return CPMakeRange(start, end - start);
+}
+
+/*
+    Computes the required marker for each item in aParagraphsRange to preserve
+    contiguous list numbering. Returns an entry for each existing marker with
+    its range and replacement string, including both tabs. Counts items without
+    a marker without returning entries. Starts counting at the first paragraph,
+    which must be outside any list or the first item of its list.
+*/
+- (CPArray)_textListMarkersInRange:(CPRange)aParagraphsRange
+{
+    var paragraphRanges = [self _paragraphRangesInRange:aParagraphsRange],
+        markers = [],
+        outermostList = nil,
+        itemNumbers = {};
+
+    for (var i = 0; i < paragraphRanges.length; i++)
+    {
+        var lists = [self _textListsOfParagraphAtIndex:paragraphRanges[i].location];
+
+        // Nested lists continue their count across the items of the outermost list, but not beyond it.
+        if (![lists containsObjectIdenticalTo:outermostList])
+        {
+            outermostList = lists[0];
+            itemNumbers = {};
+        }
+
+        if (!lists.length)
+            continue;
+
+        var list = lists[lists.length - 1],
+            identifier = [list UID];
+
+        itemNumbers[identifier] = itemNumbers.hasOwnProperty(identifier) ? itemNumbers[identifier] + 1 : [list startingItemNumber];
+
+        var markerRange = [self _textListMarkerRangeInParagraphRange:paragraphRanges[i]];
+
+        if (markerRange)
+            markers.push({
+                    range: markerRange,
+                    marker: "\t" + [CPTextList _markerForTextLists:lists itemNumbers:itemNumbers] + "\t"
+                });
+    }
+
+    return markers;
+}
+
+/*
+    Returns the range of an item's marker from its leading tab through its
+    trailing tab, or nil for items without a marker and for paragraphs outside
+    any list, whose leading tabs are literal text.
+*/
+- (CPRange)_textListMarkerRangeInParagraphRange:(CPRange)aParagraphRange
+{
+    var string = [self string],
+        start = aParagraphRange.location;
+
+    if (![self _textListsOfParagraphAtIndex:start].length || string.charAt(start) !== "\t")
+        return nil;
+
+    for (var i = start + 1; i < CPMaxRange(aParagraphRange); i++)
+        if (string.charAt(i) === "\t")
+            return CPMakeRange(start, i - start + 1);
+
+    return nil;
+}
+
+/*
+    Advances past an item's marker to the start of its text, returning the
+    location after the marker or the paragraph start if no marker is present.
+*/
+- (unsigned)_startOfTextInParagraphRange:(CPRange)aParagraphRange
+{
+    var markerRange = [self _textListMarkerRangeInParagraphRange:aParagraphRange];
+
+    return markerRange ? CPMaxRange(markerRange) : aParagraphRange.location;
 }
 
 @end

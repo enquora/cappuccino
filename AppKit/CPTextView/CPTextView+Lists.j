@@ -79,18 +79,6 @@ var _CPTextViewLocationAfterListChanges = function(aLocation, someChanges)
 };
 
 /*
-    Returns where a location is after aLength characters have replaced those in aRange. A location inside the range
-    goes to its new end.
-*/
-var _CPTextViewLocationAfterReplacement = function(aLocation, aRange, aLength)
-{
-    if (aLocation >= CPMaxRange(aRange))
-        return aLocation + aLength - aRange.length;
-
-    return aLocation > aRange.location ? aRange.location + aLength : aLocation;
-};
-
-/*
     Lists. As in Cocoa, the markers of a list are ordinary text at the start of each item: a tab, the marker and another
     tab. The paragraph style of an item has its text lists, outermost first, and the indents and tab stops that place
     the marker and the text. After every change of the text, the markers of the lists around it are numbered again.
@@ -254,10 +242,12 @@ var _CPTextViewLocationAfterReplacement = function(aLocation, aRange, aLength)
     }];
 }
 
-/* @ignore
-    Gives each paragraph in aParagraphsRange the style that aFunction returns for its present style and its present
-    lists. A paragraph has a marker afterwards if its new style has lists. The selection keeps its place in the text
-    behind the markers. The range starts with the paragraph in which the selection starts.
+/*
+    Updates paragraph styles and list membership together: assigns a marker to
+    each paragraph in aParagraphsRange whose resulting style includes lists, and
+    removes markers otherwise. Passes each paragraph's current style and lists to
+    aFunction to obtain the replacement style. Preserves the selection's
+    characters; the selection must begin within the first paragraph.
 */
 - (void)_changeStylesAndMarkersOfParagraphsInRange:(CPRange)aParagraphsRange usingFunction:(Function)aFunction
 {
@@ -271,7 +261,7 @@ var _CPTextViewLocationAfterReplacement = function(aLocation, aRange, aLength)
     for (var i = 0; i < paragraphRanges.length; i++)
     {
         var paragraphRange = paragraphRanges[i],
-            textStart = [self _startOfTextInParagraphRange:paragraphRange],
+            textStart = [_textStorage _startOfTextInParagraphRange:paragraphRange],
             text = [_textStorage attributedSubstringFromRange:CPMakeRange(textStart, CPMaxRange(paragraphRange) - textStart)],
             attributes = [self _attributesForTextListMarkerInParagraphRange:paragraphRange],
             newStyle = aFunction([attributes objectForKey:CPParagraphStyleAttributeName], [_textStorage _textListsOfParagraphAtIndex:paragraphRange.location]);
@@ -356,15 +346,15 @@ var _CPTextViewLocationAfterReplacement = function(aLocation, aRange, aLength)
 // MARK: -
 // MARK: Return, Tab and Delete
 
-/* @ignore
-    Return in an item of a list starts the next item, with the same paragraph style. Return in an empty item ends the
-    list there, or returns a nested item to the enclosing list. Returns \c NO if the selection does not start in an
-    item that has a marker.
+/*
+    Continues the list with a new item of the same paragraph style, or ends it if
+    the present item is empty: a nested item then returns to the enclosing list.
+    Returns NO if the selection does not start in an item with a marker.
 */
 - (BOOL)_insertNewlineInTextList
 {
     var paragraphRange = [_textStorage _paragraphRangeForIndex:_selectionRange.location],
-        markerRange = [self isRichText] ? [self _textListMarkerRangeInParagraphRange:paragraphRange] : nil;
+        markerRange = [self isRichText] ? [_textStorage _textListMarkerRangeInParagraphRange:paragraphRange] : nil;
 
     if (!markerRange)
         return NO;
@@ -380,15 +370,11 @@ var _CPTextViewLocationAfterReplacement = function(aLocation, aRange, aLength)
     return YES;
 }
 
-/* @ignore
-    Replaces the selection, which starts in the item in aParagraphRange, with a line break and a new marker. The text
-    of the item starts at aTextStart.
-
-    2026-12-23: Problem: Return before a marker added a line without a marker, and the first number shown was 2. With a
-    whole item selected, up to the start of the next, Return left a second marker in the next item. Cause: the insertion
-    point was expected after the marker, and every line break got a new marker after it. In canonical AppKit, Return
-    before a marker does the same as Return at the start of the item's text. Inside a marker it splits the marker, and
-    what remains of it is text.
+/*
+    Splits the item in aParagraphRange at the selection, replacing the selection
+    with a line terminator and a new marker. When the selection starts before
+    aTextStart, the part of the existing marker that follows the selection
+    remains after the line terminator, and the item also receives a new marker.
 */
 - (void)_breakTextListItemInParagraphRange:(CPRange)aParagraphRange textStart:(unsigned)aTextStart
 {
@@ -401,7 +387,7 @@ var _CPTextViewLocationAfterReplacement = function(aLocation, aRange, aLength)
 
     var newMarker = [[CPAttributedString alloc] initWithString:CPTextViewNewTextListMarker attributes:attributes];
 
-    // The line before the break has lost its marker, or the end of it. What is left behind the first tab becomes text.
+    // Characters of the former marker after its leading tab become ordinary text.
     if (start < aTextStart)
     {
         var restStart = aParagraphRange.location + 1;
@@ -413,9 +399,9 @@ var _CPTextViewLocationAfterReplacement = function(aLocation, aRange, aLength)
 
     [newText appendAttributedString:[[CPAttributedString alloc] initWithString:@"\n" attributes:attributes]];
 
-    // A selection that ends where a paragraph starts leaves that paragraph and its marker alone.
+    // A paragraph that starts at the end of the selection keeps its marker, and would otherwise have two.
     var nextParagraphRange = [_textStorage _paragraphRangeForIndex:end],
-        nextTextStart = [self _startOfTextInParagraphRange:nextParagraphRange],
+        nextTextStart = [_textStorage _startOfTextInParagraphRange:nextParagraphRange],
         keepsNextParagraph = end === nextParagraphRange.location && end < [_textStorage length];
 
     if (!keepsNextParagraph)
@@ -478,20 +464,18 @@ var _CPTextViewLocationAfterReplacement = function(aLocation, aRange, aLength)
     return YES;
 }
 
-/* @ignore
-    Returns YES if the insertion point is at the start of the text of an item, or in front of it, in or before the
-    marker.
-
-    2026-12-23: Problem: Delete before a marker joined the item to the line above, with the marker left between them.
-    Inside a marker, it deleted one character of the marker. Cause: only the start of the text counted as the start of
-    the item. In canonical AppKit, Delete removes the whole marker from all of these places, and the lines stay apart.
+/*
+    Reports whether Tab and Delete target the list item rather than its text:
+    the insertion point lies at the text start, or at or within the marker.
+    Delete would otherwise delete individual marker characters or join the item
+    to the preceding paragraph with the marker retained between them.
 */
 - (BOOL)_isAtStartOfTextListItem
 {
     if (_selectionRange.length || ![self isRichText])
         return NO;
 
-    var markerRange = [self _textListMarkerRangeInParagraphRange:[_textStorage _paragraphRangeForIndex:_selectionRange.location]];
+    var markerRange = [_textStorage _textListMarkerRangeInParagraphRange:[_textStorage _paragraphRangeForIndex:_selectionRange.location]];
 
     return !!markerRange && _selectionRange.location <= CPMaxRange(markerRange);
 }
@@ -536,68 +520,34 @@ var _CPTextViewLocationAfterReplacement = function(aLocation, aRange, aLength)
         [self _replaceTextListMarkers:replacements];
 }
 
-/* @ignore
-    Returns a replacement for each marker in aListRange that does not show the number of its item, see
-    -_replaceTextListMarkers:. The items are counted in one pass, with a number for each list.
+/*
+    Returns a replacement entry for each marker in aListRange that differs from
+    its item's required marker, formatted for _replaceTextListMarkers:
 */
 - (CPArray)_textListMarkerReplacementsInRange:(CPRange)aListRange
 {
     var string = [_textStorage string],
-        paragraphRanges = [_textStorage _paragraphRangesInRange:aListRange],
-        itemNumbers = {},
         replacements = [];
 
-    for (var i = 0; i < paragraphRanges.length; i++)
+    [_textStorage _textListMarkersInRange:aListRange].forEach(function(aMarker)
     {
-        var lists = [_textStorage _textListsOfParagraphAtIndex:paragraphRanges[i].location],
-            list = [lists lastObject],
-            identifier = [list UID];
+        var range = aMarker.range;
 
-        itemNumbers[identifier] = itemNumbers.hasOwnProperty(identifier) ? itemNumbers[identifier] + 1 : [list startingItemNumber];
-
-        var marker = "\t" + [self _markerForTextLists:lists itemNumbers:itemNumbers] + "\t",
-            range = [self _textListMarkerRangeInParagraphRange:paragraphRanges[i]];
-
-        if (range && string.substr(range.location, range.length) !== marker)
+        if (string.substr(range.location, range.length) !== aMarker.marker)
             replacements.push({
                     range: range,
-                    marker: [[CPAttributedString alloc] initWithString:marker attributes:[_textStorage attributesAtIndex:range.location effectiveRange:nil]]
+                    marker: [[CPAttributedString alloc] initWithString:aMarker.marker attributes:[_textStorage attributesAtIndex:range.location effectiveRange:nil]]
                 });
-    }
+    });
 
     return replacements;
 }
 
-/* @ignore
-    Returns the marker of an item of someLists, without the tabs around it. The object itemNumbers holds the number of
-    the present item of each list, by the UID of the list. A list that has had no item of its own yet takes its first
-    number. As in Cocoa, a list with the option CPTextListPrependEnclosingMarker puts the marker of the enclosing item
-    before its own.
-*/
-- (CPString)_markerForTextLists:(CPArray)someLists itemNumbers:(JSObject)itemNumbers
-{
-    var marker = @"";
-
-    for (var level = 0; level < someLists.length; level++)
-    {
-        var list = someLists[level],
-            identifier = [list UID],
-            itemNumber = itemNumbers.hasOwnProperty(identifier) ? itemNumbers[identifier] : [list startingItemNumber],
-            markerOfLevel = [list markerForItemNumber:itemNumber];
-
-        marker = ([list listOptions] & CPTextListPrependEnclosingMarker) ? marker + markerOfLevel : markerOfLevel;
-    }
-
-    return marker;
-}
-
-/* @ignore
-    Replaces markers and registers the reverse, so that undoing it registers redo. Each replacement has the range of a
-    marker before any of them is replaced, and the new marker as an attributed string. They are in the order of the
-    text. The selection keeps its place in the text.
-
-    2026-12-23: Problem: Undo in a list left stray characters in the text. Cause: a change was registered for undo with
-    its length before the markers were filled in. Filling them in is now a step of its own, which Undo reverses first.
+/*
+    Renumbers lists as a distinct undo step while preserving the selection's
+    characters. Undo must invert this step first; the prior step's range applies
+    only to the pre-renumbering text. Each entry pairs an existing marker's
+    range with its replacement attributed string, ordered ascending.
 */
 - (void)_replaceTextListMarkers:(CPArray)someReplacements
 {
@@ -618,8 +568,8 @@ var _CPTextViewLocationAfterReplacement = function(aLocation, aRange, aLength)
 
         [_textStorage replaceCharactersInRange:CPMakeRangeCopy(range) withAttributedString:marker];
 
-        selectionStart = _CPTextViewLocationAfterReplacement(selectionStart, range, [marker length]);
-        selectionEnd = _CPTextViewLocationAfterReplacement(selectionEnd, range, [marker length]);
+        selectionStart = _CPLocationAfterReplacement(selectionStart, range, [marker length]);
+        selectionEnd = _CPLocationAfterReplacement(selectionEnd, range, [marker length]);
     }
 
     [_textStorage endEditing];
@@ -658,46 +608,18 @@ var _CPTextViewLocationAfterReplacement = function(aLocation, aRange, aLength)
     return [_textStorage _textListsOfParagraphAtIndex:[_textStorage _paragraphRangeForIndex:_selectionRange.location].location];
 }
 
-/* @ignore
-    Returns the range of the marker at the start of an item: a tab, the marker and another tab. Returns \c nil if the
-    paragraph is not an item of a list, or if its text does not start with a marker.
-*/
-- (CPRange)_textListMarkerRangeInParagraphRange:(CPRange)aParagraphRange
-{
-    var string = [_textStorage string],
-        start = aParagraphRange.location;
-
-    if (![[_textStorage _textListsOfParagraphAtIndex:start] count] || string.charAt(start) !== "\t")
-        return nil;
-
-    for (var i = start + 1; i < CPMaxRange(aParagraphRange); i++)
-        if (string.charAt(i) === "\t")
-            return CPMakeRange(start, i - start + 1);
-
-    return nil;
-}
-
-/* @ignore
-    Returns where the text of a paragraph starts: behind the marker, if it has one.
-*/
-- (unsigned)_startOfTextInParagraphRange:(CPRange)aParagraphRange
-{
-    var markerRange = [self _textListMarkerRangeInParagraphRange:aParagraphRange];
-
-    return markerRange ? CPMaxRange(markerRange) : aParagraphRange.location;
-}
-
-/* @ignore
-    Returns a copy of the attributes that the marker of a paragraph should have, with the paragraph style. They are
-    those of the first letter of its text. In a paragraph without text they are those of its marker or its line end,
-    and in an empty paragraph at the end of the text, those of the text typed next.
+/*
+    Returns a copy of the attributes for a new marker, so that the marker matches
+    the font and color of its item: those of the item's first letter, or without
+    text, those of its present marker or line terminator. The empty paragraph at
+    the end of the text has no characters, and yields the typing attributes.
 */
 - (CPDictionary)_attributesForTextListMarkerInParagraphRange:(CPRange)aParagraphRange
 {
     if (!aParagraphRange.length)
         return [_typingAttributes mutableCopy];
 
-    var textStart = [self _startOfTextInParagraphRange:aParagraphRange],
+    var textStart = [_textStorage _startOfTextInParagraphRange:aParagraphRange],
         hasText = textStart < CPMaxRange(aParagraphRange) && ![_textStorage _isParagraphEndAtIndex:textStart];
 
     return [[_textStorage attributesAtIndex:hasText ? textStart : aParagraphRange.location effectiveRange:nil] mutableCopy];
