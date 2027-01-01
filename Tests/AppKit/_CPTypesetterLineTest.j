@@ -27,39 +27,12 @@
 @import <AppKit/CPTypesetter.j>
 
 /*
-    Lays out the given line ranges, which may end before a line is full; nil fills each line with as much text as fits.
+    Enables tests of lines that CPSimpleTypesetter would not produce, replacing
+    its line breaking with given ranges; nil restores it.
 */
 @implementation _CPTypesetterLineTestTypesetter : CPSimpleTypesetter
 {
-    CPArray     _lineRanges             @accessors(property=lineRanges);
-    int         _maximumNumberOfLines   @accessors(property=maximumNumberOfLines);
-    unsigned    _nextGlyphIndex         @accessors(readonly, property=nextGlyphIndex);
-    unsigned    _paragraphStart;
-}
-
-- (id)init
-{
-    if (self = [super init])
-        _maximumNumberOfLines = -1;
-
-    return self;
-}
-
-- (void)layoutGlyphsInLayoutManager:(CPLayoutManager)layoutManager
-        startingAtGlyphIndex:(unsigned)glyphIndex
-        maxNumberOfLineFragments:(unsigned)maxNumLines
-        nextGlyphIndex:(UIntegerReference)nextGlyph
-{
-    var nextIndex = CPNotFound;
-
-    _paragraphStart = glyphIndex;
-
-    [super layoutGlyphsInLayoutManager:layoutManager
-                  startingAtGlyphIndex:glyphIndex
-              maxNumberOfLineFragments:_maximumNumberOfLines
-                        nextGlyphIndex:@ref(nextIndex)];
-
-    _nextGlyphIndex = nextIndex;
+    CPArray _lineRanges @accessors(property=lineRanges);
 }
 
 - (unsigned)layoutParagraphAtPoint:(CGPoint)lineFragmentOrigin
@@ -67,9 +40,9 @@
     if (!_lineRanges)
         return [super layoutParagraphAtPoint:lineFragmentOrigin];
 
-    var paragraphRange = [[[self layoutManager] textStorage] _paragraphRangeForIndex:_paragraphStart];
-
     [self beginParagraph];
+
+    var paragraphRange = [[_layout paragraph] range];
 
     _lineRanges.forEach(function(aRange)
     {
@@ -82,15 +55,34 @@
 
     [self endParagraph];
 
-    _paragraphStart = CPMaxRange(paragraphRange);
-
-    return _paragraphStart;
+    return [_layout nextGlyphIndex];
 }
 
 @end
 
 /*
-    Nests a layout pass for a second layout manager in each line it places for the first.
+    Enables a test that CPTypesetter forwards
+    layoutCharactersInRange:forLayoutManager:maximumNumberOfLineFragments:, which
+    CPLayoutManager sends, to the glyph-based method, implementing only the latter.
+*/
+@implementation _CPTypesetterLineTestGlyphBasedTypesetter : CPTypesetter
+
+- (void)layoutGlyphsInLayoutManager:(CPLayoutManager)layoutManager
+        startingAtGlyphIndex:(unsigned)glyphIndex
+        maxNumberOfLineFragments:(unsigned)maxNumLines
+        nextGlyphIndex:(UIntegerReference)nextGlyph
+{
+    [[CPSimpleTypesetter sharedInstance] layoutGlyphsInLayoutManager:layoutManager
+                                                startingAtGlyphIndex:glyphIndex
+                                            maxNumberOfLineFragments:maxNumLines
+                                                      nextGlyphIndex:nextGlyph];
+}
+
+@end
+
+/*
+    Enables a test that a nested layout pass leaves the outer one intact, laying
+    out a second text within each line of the first.
 */
 @implementation _CPTypesetterLineTestNestingTypesetter : CPSimpleTypesetter
 {
@@ -397,9 +389,11 @@
 
 // MARK: Text containers
 
-- (void)testAFormFeedContinuesTheTextInTheNextTextContainer
+- (void)testAContainerBreakContinuesTheTextInTheNextTextContainer
 {
     containerHeights = [1e7, 1e7];
+
+    // Ends the first text container with U+000C, the ASCII "form feed", which advanced a printer to the next page.
     [self layOutString:@"a\u000Cb\nc" style:[self styleWithIndentsAndSpacing]];
 
     [self assert:[@"{0, 2} 0 0 11 25", @"{2, 2} 1 0 18 45", @"{4, 1} 1 18 14 25"] equals:[self descriptionsOfLines]];
@@ -433,8 +427,9 @@
 }
 
 /*
-    The first text container holds two lines and the empty line after them, unless a form feed moves the empty line to
-    the second one.
+    Verifies that the empty line after the text moves to the second text
+    container when a line is added above it, and back when that line is removed,
+    but stays there after a container break.
 */
 - (void)testTheEmptyLineAfterTheTextMovesBetweenTextContainers
 {
@@ -464,18 +459,84 @@
 
 - (void)testALayoutEndsAfterItsMaximumNumberOfLines
 {
-    [typesetter setMaximumNumberOfLines:1];
+    var nextIndex = CPNotFound;
+
     [self layOutString:@"a\nb\nc\n" style:[self styleWithAlignment:CPLeftTextAlignment]];
 
-    [self assert:2 equals:[typesetter nextGlyphIndex]];
+    // Leaves only the first of the three lines, since storing a line discards those after it.
+    [typesetter layoutGlyphsInLayoutManager:layoutManager startingAtGlyphIndex:0 maxNumberOfLineFragments:1 nextGlyphIndex:@ref(nextIndex)];
+
+    [self assert:2 equals:nextIndex];
     [self assert:2 equals:[layoutManager firstUnlaidCharacterIndex]];
     [self assertNull:[layoutManager extraLineFragmentTextContainer]];
 
-    [typesetter setMaximumNumberOfLines:-1];
-    [self layOutString:@"a\nb\nc\n" style:[self styleWithAlignment:CPLeftTextAlignment]];
+    [typesetter layoutGlyphsInLayoutManager:layoutManager startingAtGlyphIndex:2 maxNumberOfLineFragments:-1 nextGlyphIndex:@ref(nextIndex)];
 
-    [self assert:6 equals:[typesetter nextGlyphIndex]];
+    [self assert:6 equals:nextIndex];
+    [self assert:[@"{0, 2} 0 0 11 5", @"{2, 2} 0 11 11 5", @"{4, 2} 0 22 11 5"] equals:[self descriptionsOfLines]];
     [self assert:[[layoutManager textContainers] firstObject] same:[layoutManager extraLineFragmentTextContainer]];
+}
+
+/*
+    Verifies that a layout pass starting after a container break (U+000C) begins
+    in the next text container, although the preceding one has room left.
+*/
+- (void)testALayoutContinuesAfterAContainerBreakInTheNextTextContainer
+{
+    containerHeights = [1e7, 1e7];
+    [self layOutString:@"a\u000Cb" style:[self styleWithAlignment:CPLeftTextAlignment]];
+
+    [typesetter layoutGlyphsInLayoutManager:layoutManager startingAtGlyphIndex:0 maxNumberOfLineFragments:1 nextGlyphIndex:nil];
+    [typesetter layoutGlyphsInLayoutManager:layoutManager startingAtGlyphIndex:2 maxNumberOfLineFragments:-1 nextGlyphIndex:nil];
+
+    [self assert:[@"{0, 2} 0 0 11 5", @"{2, 1} 1 0 11 5"] equals:[self descriptionsOfLines]];
+}
+
+/*
+    Verifies that a layout request covers entire paragraphs, even if it names a
+    single character or a maximum number of lines.
+*/
+- (void)testARangeOfCharactersIsLaidOutInEntireParagraphs
+{
+    var layOut = function(aRange, aMaximum)
+        {
+            return CPStringFromRange([typesetter layoutCharactersInRange:aRange forLayoutManager:layoutManager maximumNumberOfLineFragments:aMaximum]);
+        };
+
+    // Divides the second paragraph into two lines with U+2028 (line separator), which does not end a paragraph.
+    [self layOutString:@"a\nb\u2028c\nd" style:[self styleWithAlignment:CPLeftTextAlignment]];
+
+    [self assert:@"{2, 4}" equals:layOut(CPMakeRange(4, 1), -1)];
+    [self assert:6 equals:[layoutManager firstUnlaidCharacterIndex]];
+
+    [self assert:@"{0, 2}" equals:layOut(CPMakeRange(0, 7), 1) message:@"a maximum of one line"];
+    [self assert:@"{0, 6}" equals:layOut(CPMakeRange(0, 7), 2) message:@"a maximum of two lines"];
+    [self assert:@"{0, 7}" equals:layOut(CPMakeRange(0, 7), -1)];
+}
+
+- (void)testATypesetterCanImplementOnlyTheGlyphBasedMethod
+{
+    typesetter = [[_CPTypesetterLineTestGlyphBasedTypesetter alloc] init];
+
+    [self layOutString:@"a\nb\nc" style:[self styleWithIndentsAndSpacing]];
+    [self assert:[@"{0, 2} 0 0 18 25", @"{2, 2} 0 18 21 25", @"{4, 1} 0 39 14 25"] equals:[self descriptionsOfLines]];
+
+    [self replaceCharactersInRange:CPMakeRange(3, 0) withString:@"\n"];
+    [self replaceCharactersInRange:CPMakeRange(3, 1) withString:@""];
+}
+
+- (void)testEveryLineBeginsWhereThePrecedingOneEnds
+{
+    // Leaves out the space, then leaves out the first letter, then begins with an empty line.
+    var lineRanges = [[CPMakeRange(0, 2), CPMakeRange(3, 2)], [CPMakeRange(1, 4)], [CPMakeRange(0, 0), CPMakeRange(0, 5)]];
+
+    for (var i = 0; i < lineRanges.length; i++)
+    {
+        [typesetter setLineRanges:lineRanges[i]];
+
+        [self assertThrows:function() { [self layOutString:@"aa aa" style:[self styleWithAlignment:CPLeftTextAlignment]]; }];
+        [self assert:0 equals:[layoutManager firstUnlaidCharacterIndex] message:@"lines " + i];
+    }
 }
 
 /*

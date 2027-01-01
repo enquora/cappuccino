@@ -26,6 +26,8 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
+@import <Foundation/CPException.j>
+
 @import "CPLayoutManagerCore.j"
 
 @global CPTextStorageEditedCharacters
@@ -33,15 +35,13 @@
 @class CPTextContainer
 
 /*
-    When the text is laid out, and which lines are kept.
+    Confines each layout to the paragraphs that contain or adjoin a change, and
+    reuses the other lines of the preceding layout.
 
-    A change makes its line invalid, the line above it, and all lines below. If the change reverses the writing
-    direction of its paragraph, all lines of the paragraph become invalid. The next layout begins with the first
-    invalid line. It ends with the text, or as soon as the rest of the text looks as it did before. The old lines of
-    that rest are moved to their new place and kept.
-
-    The invalid lines are therefore always the last ones. They stay among the lines until the typesetter stores the
-    first new one, because the typesetter takes from them where the layout begins.
+    Accumulates changes until the next layout without adjusting any line, keeping
+    only the lengths of the unchanged text before and after them. Until then,
+    only the lines within the unchanged prefix count as valid, since later ones
+    have ranges in the former text.
 */
 @implementation CPLayoutManager (Layout)
 
@@ -103,7 +103,7 @@
 */
 - (void)_ensureLayout
 {
-    if (!_hasInvalidLayout || _isValidatingLayoutAndGlyphs || ![_textContainers count] || [_textStorage _isEditing])
+    if (!_hasInvalidLayout || _isValidatingLayoutAndGlyphs || !_textStorage || ![_textContainers count] || [_textStorage _isEditing])
         return;
 
     [self _layOutAllText];
@@ -116,26 +116,22 @@
 */
 - (unsigned)firstUnlaidCharacterIndex
 {
-    var count = [self _numberOfLaidOutLineFragments];
-
-    return count ? MIN(CPMaxRange([_lineFragments[count - 1] range]), [self numberOfCharacters]) : 0;
+    return MIN([self _endOfValidLineFragments], [self numberOfCharacters]);
 }
 
-/* @ignore
-    Returns how many line fragments are laid out. Those whose layout is invalid stay in place until the next
-    layout, at the end of the list, and do not count.
+/*
+    Returns the end of the last valid line: after an invalidation, the start of
+    the paragraph that contains the last character of the unchanged prefix,
+    since a line feed inserted after a carriage return joins its separator.
 */
-- (unsigned)_numberOfLaidOutLineFragments
+- (unsigned)_endOfValidLineFragments
 {
-    var count = _lineFragments.length;
+    var end = _lineFragments.length ? CPMaxRange([[_lineFragments lastObject] range]) : 0;
 
-    if (_hasInvalidLayout)
-    {
-        while (count > 0 && [_lineFragments[count - 1] isInvalid])
-            count--;
-    }
+    if (!_hasInvalidLayout || !end)
+        return end;
 
-    return count;
+    return [_textStorage _paragraphRangeForIndex:MAX(0, MIN(_unchangedPrefixLength, end) - 1)].location;
 }
 
 // MARK: -
@@ -162,56 +158,19 @@
 */
 - (void)invalidateLayoutForCharacterRange:(CPRange)aRange actualCharacterRange:(CPRangePointer)actualCharRange
 {
-    /*
-        A layout ends at the first line that looks as it did before, and the lines below it are moved. That is
-        not enough inside an invalid range, where a line further down can have changed as well.
-    */
-    _invalidCharacterRange = _hasInvalidLayout ? CPUnionRange(_invalidCharacterRange, aRange) : CPMakeRangeCopy(aRange);
+    var length = [self numberOfCharacters];
+
+    _unchangedPrefixLength = MIN(_unchangedPrefixLength, MAX(0, aRange.location));
+    _unchangedSuffixLength = MIN(_unchangedSuffixLength, MAX(0, length - CPMaxRange(aRange)));
     _hasInvalidLayout = YES;
 
     [[self _textViews] makeObjectsPerformSelector:@selector(setNeedsLayout)];
 
-    var range = [self _invalidateLineFragmentsFromLocation:aRange.location];
+    var start = [self firstUnlaidCharacterIndex];
 
-    // Without lines, all of the text up to the end of the range has no layout.
-    if (!range)
-        range = CPMakeRange(0, aRange.length);
-
-    else if (CPMaxRange(range) < CPMaxRange(aRange))
-        range = CPUnionRange(range, aRange);
-
-    _CPReturnRangeByReference(range, actualCharRange);
+    _CPReturnRangeByReference(CPMakeRange(start, length - start), actualCharRange);
 
     [self _sendDelegateDidInvalidateLayout];
-}
-
-/* @ignore
-    Marks the line with the character at aLocation as invalid, the line above it, because a word can move up there, and
-    all lines below. If the character has no line, only the last line becomes invalid.
-
-    If the paragraph is now written in the other direction, the lines from its first one on become invalid.
-    @return the range of these lines, or \c nil if there are no lines
-*/
-- (CPRange)_invalidateLineFragmentsFromLocation:(unsigned)aLocation
-{
-    // Without lines, there may be no text storage either.
-    if (!_lineFragments.length)
-        return nil;
-
-    var index = [_lineFragments _indexOfObjectWithGlyphAtIndex:aLocation],
-        firstIndex = index === CPNotFound ? _lineFragments.length - 1 : index - 1,
-        // The text before aLocation has not changed, so the paragraph still begins with the same line.
-        paragraphIndex = [_lineFragments _indexOfObjectWithGlyphAtIndex:[_textStorage _paragraphRangeForIndex:aLocation].location];
-
-    if (paragraphIndex !== CPNotFound &&
-        [_lineFragments[paragraphIndex] writingDirection] !== [_textStorage _writingDirectionOfParagraphAtIndex:aLocation])
-        firstIndex = MIN(firstIndex, paragraphIndex);
-
-    var invalidLineFragments = _lineFragments.slice(MAX(0, firstIndex));
-
-    [invalidLineFragments makeObjectsPerformSelector:@selector(invalidate)];
-
-    return [self _rangeOfLineFragments:invalidLineFragments];
 }
 
 - (void)invalidateDisplayForGlyphRange:(CPRange)range
@@ -228,7 +187,9 @@
 
 - (void)textStorage:(CPTextStorage)textStorage edited:(unsigned)mask range:(CPRange)charRange changeInLength:(int)delta invalidatedRange:(CPRange)invalidatedRange
 {
-    var actualRange = CPMakeRange(CPNotFound, 0);
+    // Prevents lines already stored from keeping the character ranges of the former text.
+    if (_isValidatingLayoutAndGlyphs)
+        [CPException raise:CPInternalInconsistencyException reason:@"The text must not change during its layout."];
 
     // charRange can also hold characters of which only the attributes have changed.
     if (mask & CPTextStorageEditedCharacters)
@@ -243,44 +204,42 @@
         });
     }
 
-    // Lines whose layout was already invalid are laid out as well. Their characters can have other indexes now,
-    // so the whole text is taken.
-    if (_hasInvalidLayout)
-        invalidatedRange = CPMakeRange(0, [_textStorage length]);
+    // Includes characters of which only the attributes were fixed, which charRange omits.
+    [self invalidateLayoutForCharacterRange:invalidatedRange actualCharacterRange:nil];
 
-    // Lines after this range are moved and not laid out again. The characters whose attributes were
-    // fixed are only in the second range.
-    [self invalidateLayoutForCharacterRange:invalidatedRange actualCharacterRange:actualRange];
-    [self invalidateDisplayForGlyphRange:actualRange];
-    [self _validateLayoutAndGlyphs];
+    // Covers the former text as well, which can be longer than the present one.
+    var start = [self firstUnlaidCharacterIndex],
+        end = MAX(_laidOutTextLength, [_textStorage length]);
 
-    /*
-        2026-12-25: Problem: after a change of a text with several text views, all but the first one kept their
-        height, and could be too short for their text. Cause: only the first text view was fitted to its text.
-    */
+    // Redraws the area of the old lines too, invalidating it before the layout discards their rectangles.
+    [self invalidateDisplayForGlyphRange:CPMakeRange(start, end - start)];
+    start = MIN(start, [self _validateLayoutAndGlyphs]);
+
     [[self _textViews] makeObjectsPerformSelector:@selector(sizeToFit)];
-
-    /*
-        2026-12-24: Problem: a line added through the text storage was laid out but not drawn, if the
-        text view kept its size and its selection. Cause: only the lines that stood there before the
-        change were marked for drawing. The lines that the change has made are now marked as well.
-    */
-    [self invalidateDisplayForGlyphRange:CPMakeRange(actualRange.location, MAX(0, [_textStorage length] - actualRange.location))];
+    [self invalidateDisplayForGlyphRange:CPMakeRange(start, end - start)];
 }
 
-/* @ignore
-    Removes all lines, also from the text views. The next layout then begins with the first character,
-    and keeps no line of the old layout. The sender lays the text out again once the text objects are
-    connected, so nothing is laid out on demand until then.
+/*
+    Discards all lines, also from the text views, and lays out nothing on demand
+    until the sender, having connected the text objects, lays out the text.
+    During a layout, invalidates the entire text for the next one instead, since
+    the typesetter continues after the lines it has stored.
 */
 - (void)_removeAllLineFragments
 {
+    if (_isValidatingLayoutAndGlyphs)
+    {
+        [self invalidateLayoutForCharacterRange:CPMakeRange(0, [self numberOfCharacters]) actualCharacterRange:nil];
+        return;
+    }
+
     [_lineFragments makeObjectsPerformSelector:@selector(removeFromTextView)];
 
     _lineFragments = [[CPMutableArray alloc] init];
-    _oldLineFragments = nil;
     _extraLineFragment = nil;
-    _invalidCharacterRange = nil;
+    _laidOutTextLength = 0;
+    _unchangedPrefixLength = 0;
+    _unchangedSuffixLength = 0;
     _hasInvalidLayout = NO;
 }
 
@@ -302,252 +261,189 @@
     });
 }
 
-/* @ignore
-    Lays out all text that is not laid out, and tells the delegate.
+/*
+    Lays out all text without a valid layout, and tells the delegate. Returns
+    the index of the first character laid out, or the length of the text if
+    nothing was laid out.
 */
-- (void)_validateLayoutAndGlyphs
+- (unsigned)_validateLayoutAndGlyphs
 {
-    // Without a text container there is no place for the text.
-    if (_isValidatingLayoutAndGlyphs || ![_textContainers count])
-        return;
+    if (_isValidatingLayoutAndGlyphs || !_textStorage || ![_textContainers count] || (_lineFragments.length && !_hasInvalidLayout))
+        return [self numberOfCharacters];
 
-    var startIndex = [self _indexOfFirstGlyphToLayOut];
+    var start = [self _layOutInvalidText];
 
-    if (startIndex === CPNotFound)
-    {
-        _hasInvalidLayout = NO;
-        return;
-    }
+    // Leaves the notification to the next layout if this one was invalidated while in flight.
+    if (!_hasInvalidLayout)
+        [self _sendDelegateDidCompleteLayoutFromCharacterAtIndex:start];
 
-    // The typesetter lays out nothing in an empty text.
-    if (![_textStorage length])
-        [self setExtraLineFragmentRect:CGRectMakeZero() usedRect:CGRectMakeZero() textContainer:nil];
-
-    [self _layOutTextFromGlyphAtIndex:startIndex];
-    [self _sendDelegateDidCompleteLayoutFromCharacterAtIndex:startIndex];
+    return start;
 }
 
-/* @ignore
-    Returns where the next layout begins: with the first invalid line, or after the last line if the text goes on
-    there. Returns \c CPNotFound if all of the text is laid out. A text without lines is laid out from its start, also
-    if it is empty.
+/*
+    Lays out the paragraphs that contain or adjoin a change, then reuses the
+    lines after them or lays out the remaining text. Returns the index at which
+    the typesetter began.
+
+    Discards all lines after an exception, since the last ones can be
+    incomplete; the next change or invalidation then lays out the entire text.
 */
-- (int)_indexOfFirstGlyphToLayOut
+- (unsigned)_layOutInvalidText
 {
-    var count = [self _numberOfLaidOutLineFragments];
-
-    if (count < _lineFragments.length)
-        return [_lineFragments[count] range].location;
-
-    var end = count ? CPMaxRange([_lineFragments[count - 1] range]) : 0;
-
-    return (!count || end < [_textStorage length]) ? end : CPNotFound;
-}
-
-/* @ignore
-    Has the typesetter lay out the text from the start of a line on.
-    @param anIndex the index of the first glyph of the line
-
-    2026-12-25: Problem: after an exception during a layout, for example in a typesetter of the application, the text
-    was never laid out again. Cause: the layout manager went on taking that layout for one still under way. Its lines
-    are now removed, because some of them can be incomplete, and the next change lays out the whole text.
-*/
-- (void)_layOutTextFromGlyphAtIndex:(unsigned)anIndex
-{
-    var isComplete = NO;
+    var length = [_textStorage length],
+        changeInLength = length - _laidOutTextLength,
+        start = [self _endOfValidLineFragments],
+        // Catches a line feed that a new carriage return joins, by including one character of the unchanged suffix.
+        end = MIN(length, length - _unchangedSuffixLength + 1),
+        laidOutRange = nil,
+        isComplete = NO;
 
     _isValidatingLayoutAndGlyphs = YES;
     _numberOfLayouts++;
-    _oldLineFragments = _lineFragments;
+
+    // Defers an invalidation during this layout to the next one, by resetting before the typesetter starts.
+    _hasInvalidLayout = NO;
+    _laidOutTextLength = length;
+    _unchangedPrefixLength = length;
+    _unchangedSuffixLength = length;
 
     try
     {
-        [_typesetter layoutGlyphsInLayoutManager:self startingAtGlyphIndex:anIndex maxNumberOfLineFragments:-1 nextGlyphIndex:nil];
+        laidOutRange = [_typesetter layoutCharactersInRange:CPMakeRange(start, end - start) forLayoutManager:self maximumNumberOfLineFragments:-1];
 
-        // A layout can end without a new line, for example if all of the text was removed.
-        [self _takeOutInvalidLineFragments];
-        [self _removeReplacedLineFragmentsFromTextView];
+        // Takes out the old lines of an emptied text, for which the typesetter stores no line.
+        if (!_oldLineFragments)
+            [self _takeOutLineFragmentsFromGlyphAtIndex:laidOutRange.location];
+
+        var nextIndex = CPMaxRange(laidOutRange);
+
+        // Completes the layout unless the typesetter stopped early, having filled the text containers.
+        if (nextIndex >= end && nextIndex < length && ![self _reuseLineFragmentsFromGlyphAtIndex:nextIndex changeInLength:changeInLength])
+            [_typesetter layoutCharactersInRange:CPMakeRange(nextIndex, length - nextIndex) forLayoutManager:self maximumNumberOfLineFragments:-1];
 
         isComplete = YES;
     }
     finally
     {
         _isValidatingLayoutAndGlyphs = NO;
-        _hasInvalidLayout = NO;
+        [_oldLineFragments makeObjectsPerformSelector:@selector(removeFromTextView)];
 
         if (!isComplete)
-        {
-            [_oldLineFragments makeObjectsPerformSelector:@selector(removeFromTextView)];
             [self _removeAllLineFragments];
-        }
 
         _oldLineFragments = nil;
+        _oldExtraLineFragment = nil;
 
-        // Text can have no room in the text containers.
+        // Counts a layout as incomplete if some text has no room in the text containers.
         _hasCompleteLayout = isComplete && [self firstUnlaidCharacterIndex] === [self numberOfCharacters];
     }
+
+    return laidOutRange.location;
 }
 
 // MARK: -
 // MARK: The old lines during a layout
 
-/* @ignore
-    Takes the invalid lines out of the list, unless that has happened already in this layout. This message is sent
-    before each new line is stored.
+/*
+    Removes the trailing empty line and every line ending after anIndex, setting
+    aside the first lines removed in a layout pass for reuse, since only those
+    belong to the preceding layout.
 */
-- (void)_takeOutInvalidLineFragments
+- (void)_takeOutLineFragmentsFromGlyphAtIndex:(unsigned)anIndex
 {
-    if (_lineFragments === _oldLineFragments)
-        _lineFragments = _oldLineFragments.slice(0, [self _numberOfLaidOutLineFragments]);
-}
+    var count = _lineFragments.length;
 
-/* @ignore
-    Removes the old lines that new ones have replaced from the text view. Those that were kept are valid again.
-*/
-- (void)_removeReplacedLineFragmentsFromTextView
-{
-    for (var i = 0, count = [_oldLineFragments count]; i < count; i++)
+    while (count && CPMaxRange([_lineFragments[count - 1] range]) > anIndex)
+        count--;
+
+    var lineFragments = _lineFragments.splice(count);
+
+    if (_isValidatingLayoutAndGlyphs && !_oldLineFragments)
     {
-        if ([_oldLineFragments[i] isInvalid])
-            [_oldLineFragments[i] removeFromTextView];
+        _oldLineFragments = lineFragments;
+        _oldExtraLineFragment = _extraLineFragment;
     }
+    else
+        [lineFragments makeObjectsPerformSelector:@selector(removeFromTextView)];
+
+    _extraLineFragment = nil;
 }
 
 /*
-    Reuses the old lines below the line stored last, moved into place, provided
-    their text is unchanged and they stay in their text container. Returns YES
-    if the old lines complete the layout.
+    Completes the layout by moving the trailing old lines starting at anIndex
+    into place. Returns NO, leaving the lines unchanged, if no old line starts
+    there or a line might belong in another text container.
 */
-- (BOOL)_keepOldLineFragmentsBelowLastLine
+- (BOOL)_reuseLineFragmentsFromGlyphAtIndex:(unsigned)anIndex changeInLength:(int)aChange
 {
-    var match = [self _canKeepOldLineFragments] ? [self _matchOfLastLineFragment] : nil;
+    var oldIndex = anIndex - aChange,
+        index = [_oldLineFragments _indexOfObjectWithGlyphAtIndex:oldIndex];
 
-    if (!match)
+    // Rules out text without an old line, which had no room in the text containers before.
+    if (index < 1 || [_oldLineFragments[index] range].location !== oldIndex)
         return NO;
 
-    var glyphOffset = CPMaxRange([match.newLine range]) - CPMaxRange([match.oldLine range]),
-        verticalOffset = CGRectGetMaxY([match.newLine fragmentRect]) - CGRectGetMaxY([match.oldLine fragmentRect]),
-        firstLineBelow = _oldLineFragments[match.indexBelow],
-        textContainer = [match.newLine textContainer];
+    var newLine = [_lineFragments lastObject],
+        replacedLine = _oldLineFragments[index - 1],
+        textContainer = [newLine textContainer],
+        offset = CGRectGetMaxY([newLine fragmentRect]) - CGRectGetMaxY([replacedLine fragmentRect]);
 
-    if (textContainer !== [match.oldLine textContainer])
+    if ([replacedLine textContainer] !== textContainer || [_oldLineFragments[index] textContainer] !== textContainer)
         return NO;
 
-    if (verticalOffset && ![self _canMoveOldLineFragmentsDownBy:verticalOffset inTextContainer:textContainer])
+    if ((offset || [self _changeInNumberOfLinesInTextContainer:textContainer beforeOldLineAtIndex:index]) &&
+        ![self _canMoveOldLineFragmentsDownBy:offset inTextContainer:textContainer])
         return NO;
 
-    // If the text has become longer or shorter by another number of characters, it has also changed further down.
-    if (ABS(glyphOffset) !== ABS([self _changeInLength]))
-        return NO;
-
-    // Every line in the invalid range can have changed.
-    if (firstLineBelow && [firstLineBelow range].location + glyphOffset < CPMaxRange(_invalidCharacterRange))
-        return NO;
-
-    for (var i = match.indexBelow; i < _oldLineFragments.length; i++)
+    _oldLineFragments.splice(index).forEach(function(aLine)
     {
-        [_oldLineFragments[i] validate];
-        [_oldLineFragments[i] moveByGlyphs:glyphOffset downBy:verticalOffset];
-        _lineFragments.push(_oldLineFragments[i]);
-    }
+        [aLine moveByGlyphs:aChange downBy:offset];
+        _lineFragments.push(aLine);
+    });
 
-    // A pass that ends here never stores the empty line after the text, so move the old one.
+    _extraLineFragment = _oldExtraLineFragment;
+
     if (_extraLineFragment)
     {
-        _extraLineFragment.fragmentRect.origin.y += verticalOffset;
-        _extraLineFragment.usedRect.origin.y += verticalOffset;
+        _extraLineFragment.fragmentRect.origin.y += offset;
+        _extraLineFragment.usedRect.origin.y += offset;
     }
 
     return YES;
 }
 
+- (int)_changeInNumberOfLinesInTextContainer:(CPTextContainer)aTextContainer beforeOldLineAtIndex:(unsigned)anIndex
+{
+    var isInTextContainer = function(aLine) { return [aLine textContainer] === aTextContainer; },
+        firstNewIndex = [_lineFragments _indexOfObjectWithGlyphAtIndex:[_oldLineFragments[0] range].location];
+
+    return _lineFragments.slice(firstNewIndex).filter(isInTextContainer).length -
+           _oldLineFragments.slice(0, anIndex).filter(isInTextContainer).length;
+}
+
 /*
-    Reports whether the remaining old lines, and the empty line after the text,
-    stay in aTextContainer when moved down by anOffset. A line starting below a
+    Reports whether the remaining old lines, and the trailing empty line,
+    stay in aTextContainer when moved down by anOffset below any number of new
+    lines, which a maximum number of lines rules out. A line starting below a
     container's bottom edge belongs in the next container, so only the last line
     is checked; the last container takes all remaining lines.
 */
 - (BOOL)_canMoveOldLineFragmentsDownBy:(float)anOffset inTextContainer:(CPTextContainer)aTextContainer
 {
+    if ([aTextContainer maximumNumberOfLines])
+        return NO;
+
     if (aTextContainer === [_textContainers lastObject])
         return YES;
 
     var lastLine = [_oldLineFragments lastObject],
         rect = [lastLine fragmentRect],
-        // Terminated text admits an empty line after it.
+        // Accounts for the empty line after terminated text.
         lastTop = [_textStorage _isLineEndAtIndex:[_textStorage length] - 1] ? CGRectGetMaxY(rect) : CGRectGetMinY(rect);
 
     return [lastLine textContainer] === aTextContainer &&
-           (!_extraLineFragment || _extraLineFragment.textContainer === aTextContainer) &&
+           (!_oldExtraLineFragment || _oldExtraLineFragment.textContainer === aTextContainer) &&
            lastTop + anOffset <= [aTextContainer _layoutSize].height;
-}
-
-/* @ignore
-    Returns whether old lines can be kept below the line that was stored last.
-*/
-- (BOOL)_canKeepOldLineFragments
-{
-    var index = _lineFragments.length - 1;
-
-    // For example, a new text has no old lines.
-    if (!_oldLineFragments || !_oldLineFragments[index])
-        return NO;
-
-    // The layout begins one line above the change. Its first line can look as before although the next one has changed.
-    if (!index || ![_oldLineFragments[index - 1] isInvalid])
-        return NO;
-
-    // A line added or removed above the old lines changes how many of them have room, if there is a maximum.
-    return !_textContainers.some(function(aContainer) { return [aContainer maximumNumberOfLines]; });
-}
-
-/*
-    Matches the line stored last against the old line at the same index to
-    locate the old lines that can follow it. Returns nil without a match,
-    otherwise a plain object:
-
-    newLine     The line stored last.
-    oldLine     Old line followed by the same text as newLine.
-    indexBelow  Index of the first old line with that text.
-*/
-- (JSObject)_matchOfLastLineFragment
-{
-    var index = _lineFragments.length - 1,
-        newLine = _lineFragments[index],
-        oldLine = _oldLineFragments[index];
-
-    if ([oldLine isVisuallyIdenticalToFragment:newLine])
-        return {newLine: newLine, oldLine: oldLine, indexBelow: index + 1};
-
-    var newRange = [newLine range],
-        oldRange = [oldLine range],
-        changeInLength = [self _changeInLength];
-
-    // Only the first line of a paragraph can match another first line; later lines differ in indent and spacing.
-    if (newRange.location !== oldRange.location || ![_textStorage _isParagraphEndAtIndex:newRange.location - 1])
-        return nil;
-
-    // An added paragraph separator occupies its own line above the old one.
-    if (changeInLength > 0 && newRange.length === 1 && oldRange.length > 1 && [_textStorage _isParagraphEndAtIndex:newRange.location])
-        return {newLine: newLine, oldLine: _oldLineFragments[index - 1], indexBelow: index};
-
-    // A removed line terminator occupied its own line, so the new line matches the old one below it.
-    var oldLineBelow = _oldLineFragments[index + 1];
-
-    if (changeInLength < 0 && newRange.length > 1 && oldRange.length === 1 &&
-        oldLineBelow && CPMaxRange(newRange) === CPMaxRange([oldLineBelow range]) + changeInLength)
-        return {newLine: newLine, oldLine: oldLineBelow, indexBelow: index + 2};
-
-    return nil;
-}
-
-/* @ignore
-    Returns by how many characters the text has become longer since the old lines were laid out. The number is below 0
-    if it has become shorter.
-*/
-- (int)_changeInLength
-{
-    return [_textStorage length] - CPMaxRange([[_oldLineFragments lastObject] range]);
 }
 
 @end

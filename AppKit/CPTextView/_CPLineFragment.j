@@ -102,14 +102,6 @@
 @end
 
 /*
-    Returns whether two rectangles have the same size and the same horizontal position.
-*/
-var _CPRectsMatchHorizontally = function(aRect, otherRect)
-{
-    return CGRectGetMinX(aRect) === CGRectGetMinX(otherRect) && CGSizeEqualToSize(aRect.size, otherRect.size);
-};
-
-/*
     Sets the shadow of a text in a graphics port. A transformation does not change a shadow, neither in AppKit nor on a
     canvas. On a high-resolution screen the canvas has a base scale, which makes everything else larger, so the shadow
     has to be made larger here.
@@ -141,13 +133,8 @@ var _CPSetShadowOfText = function(aGraphicsPort, aShadow)
     CGRect          _usedRect           @accessors(readonly, property=usedRect);        // the part of it that holds the text
     CGPoint         _location;          // where the text begins on the baseline, relative to the line fragment rectangle
     CPRange         _truncatedRange     @accessors(readonly, property=truncatedRange);  // the text that is missing from the line, nil if none is
-    BOOL            _isInvalid          @accessors(readonly, property=isInvalid);
     BOOL            _isClipped          @accessors(getter=isClipped, setter=setClipped:);   // at the margin
     CPMutableArray  _runs;
-
-    // The direction in which the paragraph of the line was written when the line was laid out. It is natural until the
-    // typesetter sets it to one of the other two.
-    CPWritingDirection  _writingDirection   @accessors(property=writingDirection);
 
     // These have an entry for each glyph, once the typesetter has placed the glyphs.
     CPArray         _glyphsFrames       @accessors(readonly, property=glyphFrames);
@@ -167,9 +154,7 @@ var _CPSetShadowOfText = function(aGraphicsPort, aShadow)
         _location = CGPointMakeZero();
         _range = CPMakeRangeCopy(aRange);
         _textContainer = aContainer;
-        _isInvalid = NO;
         _isClipped = NO;
-        _writingDirection = CPWritingDirectionNatural;
         _runs = [_CPTextRun runsForGlyphRange:_range textStorage:aTextStorage];
         _glyphsFrames = [];
         _glyphsOffsets = [];
@@ -311,30 +296,7 @@ var _CPSetShadowOfText = function(aGraphicsPort, aShadow)
 }
 
 // MARK: -
-// MARK: Using a line again
-
-- (void)invalidate
-{
-    _isInvalid = YES;
-}
-
-- (void)validate
-{
-    _isInvalid = NO;
-}
-
-/* @ignore
-    Returns whether the line looks like another one, wherever in the text the two stand. Both also have to be written in
-    the same direction. A line that fills its room looks the same in both directions, but the lines below it do not.
-*/
-- (BOOL)isVisuallyIdenticalToFragment:(_CPLineFragment)aLineFragment
-{
-    return _writingDirection === [aLineFragment writingDirection] &&
-           _runs.length === aLineFragment._runs.length &&
-           _CPRectsMatchHorizontally(_fragmentRect, aLineFragment._fragmentRect) &&
-           _CPRectsMatchHorizontally(_usedRect, aLineFragment._usedRect) &&
-           _runs.every(function(aRun, anIndex) { return [aRun isVisuallyIdenticalToRun:aLineFragment._runs[anIndex]]; });
-}
+// MARK: Moving the line
 
 /* @ignore
     Moves the line along the text and in the text container, after a change of the text above it.

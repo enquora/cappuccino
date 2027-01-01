@@ -23,10 +23,16 @@
 /*
     A control character has no shape of its own. Its action determines its layout.
     ASCII has 33 control characters, among them the tab, the line feed, and the
-    carriage return. Unicode adds 32 more, and two separators:
+    carriage return. Unicode adds 32 more, and two separators. The less familiar
+    ones that end a line:
 
-    U+2028      ends a line within a paragraph
-    U+2029      ends a paragraph
+    U+000B  vertical tab            continues the paragraph on the next line
+    U+000C  form feed               continues the paragraph in the next text
+                                    container, if any, as the character advanced
+                                    a printer to the next page
+    U+0085  next line               continues the paragraph on the next line
+    U+2028  line separator          continues the paragraph on the next line
+    U+2029  paragraph separator     ends the paragraph
 */
 
 @typedef CPControlCharacterAction

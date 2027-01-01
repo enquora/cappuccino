@@ -50,38 +50,53 @@
 
     unsigned                _nextGlyphIndex                 @accessors(readonly, property=nextGlyphIndex);
     float                   _top                            @accessors(property=top);   // of the next line
-    int                     _remainingNumberOfLines;        // below 0 without a limit
+    unsigned                _numberOfLines                  @accessors(readonly, property=numberOfLines);
+    int                     _maximumNumberOfLines;          // negative if unbounded
     BOOL                    _isFinished;
 
     _CPTypesetterParagraph  _paragraph                      @accessors(readonly, property=paragraph);
     CPParagraphStyle        _paragraphStyle                 @accessors(readonly, property=paragraphStyle);
 }
 
-/*
-    Prepares a layout pass starting at the glyph aGlyphIndex and stopping
-    after aMaximum lines; a negative maximum is unbounded.
-*/
 - (id)initWithLayoutManager:(CPLayoutManager)aLayoutManager
-       startingAtGlyphIndex:(unsigned)aGlyphIndex
-       maximumNumberOfLines:(int)aMaximum
 {
     if (self = [super init])
     {
         _layoutManager = aLayoutManager;
         _textStorage = [aLayoutManager textStorage];
-        _nextGlyphIndex = aGlyphIndex;
-        _remainingNumberOfLines = aMaximum;
-        _containerIndex = [self _indexOfTextContainerForNextLine];
-
-        var textContainer = [self textContainer];
-
-        _isFirstLineInContainer = !aGlyphIndex || [self _textContainerForGlyphAtIndex:aGlyphIndex - 1] !== textContainer;
-        _top = _isFirstLineInContainer ? 0.0 : [self _bottomOfLineWithGlyphAtIndex:aGlyphIndex - 1];
-        _numberOfLinesInContainer = [_layoutManager _numberOfLinesInTextContainer:textContainer];
-        _isFinished = ![_textStorage length] || [self _isTextContainerFull];
+        _containerIndex = 0;
+        _numberOfLinesInContainer = 0;
+        _isFirstLineInContainer = YES;
+        _nextGlyphIndex = 0;
+        _top = 0.0;
+        _numberOfLines = 0;
+        _maximumNumberOfLines = -1;
+        _isFinished = ![_textStorage length];
     }
 
     return self;
+}
+
+/*
+    Starts the pass at the glyph aGlyphIndex, below the line ending before it,
+    and stops it after aMaximum lines; a negative maximum is unbounded.
+*/
+- (void)startAtGlyphIndex:(unsigned)aGlyphIndex maximumNumberOfLines:(int)aMaximum typesetter:(CPTypesetter)aTypesetter
+{
+    _maximumNumberOfLines = aMaximum;
+
+    if (!aGlyphIndex)
+        return;
+
+    var lastIndex = aGlyphIndex - 1,
+        textContainer = [_layoutManager textContainerForGlyphAtIndex:lastIndex effectiveRange:nil withoutAdditionalLayout:YES],
+        isControlCharacter = _CPIsControlCharacter([_textStorage string].charCodeAt(lastIndex));
+
+    _nextGlyphIndex = aGlyphIndex;
+    _containerIndex = MAX(0, [[_layoutManager textContainers] indexOfObjectIdenticalTo:textContainer]);
+    _numberOfLinesInContainer = [_layoutManager _numberOfLinesInTextContainer:textContainer beforeGlyphAtIndex:aGlyphIndex];
+
+    [self _moveBelowLineEndingWithAction:isControlCharacter ? [aTypesetter actionForControlCharacterAtIndex:lastIndex] : 0];
 }
 
 // MARK: -
@@ -93,28 +108,24 @@
 }
 
 /*
-    Returns the index of the text container holding the next line prior to this
-    layout pass; trailing text without a line falls back to the last container.
+    Moves below the line that ends before the next glyph, into the next text
+    container if that line fills its own or ends it with a container break.
+    Finishes the pass if no text container has room for another line.
 */
-- (unsigned)_indexOfTextContainerForNextLine
+- (void)_moveBelowLineEndingWithAction:(CPControlCharacterAction)anAction
 {
-    if (!_nextGlyphIndex)
-        return 0;
+    _top = CGRectGetMaxY([_layoutManager lineFragmentRectForGlyphAtIndex:_nextGlyphIndex - 1 effectiveRange:nil withoutAdditionalLayout:YES]);
+    _isFirstLineInContainer = NO;
 
-    var textContainers = [_layoutManager textContainers],
-        textContainer = [self _textContainerForGlyphAtIndex:_nextGlyphIndex] || [textContainers lastObject];
+    var isFull = [self _isTextContainerFull],
+        endsContainer = isFull ||
+                        _top > [[self textContainer] _layoutSize].height ||
+                        anAction === CPControlCharacterActionContainerBreak;
 
-    return MAX(0, [textContainers indexOfObject:textContainer]);
-}
-
-- (CPTextContainer)_textContainerForGlyphAtIndex:(unsigned)anIndex
-{
-    return [_layoutManager textContainerForGlyphAtIndex:anIndex effectiveRange:nil withoutAdditionalLayout:YES];
-}
-
-- (float)_bottomOfLineWithGlyphAtIndex:(unsigned)anIndex
-{
-    return CGRectGetMaxY([_layoutManager lineFragmentRectForGlyphAtIndex:anIndex effectiveRange:nil withoutAdditionalLayout:YES]);
+    if (endsContainer && _containerIndex < [[_layoutManager textContainers] count] - 1)
+        [self _useNextTextContainer];
+    else
+        _isFinished = isFull;
 }
 
 - (BOOL)_isTextContainerFull
@@ -137,7 +148,7 @@
 
 - (BOOL)hasNextLine
 {
-    return !_isFinished && _remainingNumberOfLines !== 0 && _nextGlyphIndex < [_textStorage length];
+    return !_isFinished && _numberOfLines !== _maximumNumberOfLines && _nextGlyphIndex < [_textStorage length];
 }
 
 /*
@@ -156,41 +167,17 @@
 {
     [aLine storeInLayoutManager:_layoutManager];
 
-    var lastIndex = CPMaxRange([aLine range]) - 1,
-        length = [_textStorage length],
-        keepsLinesBelow = [_layoutManager _keepOldLineFragmentsBelowLastLine];
+    var lastIndex = CPMaxRange([aLine range]) - 1;
 
     _nextGlyphIndex = lastIndex + 1;
-    _remainingNumberOfLines--;
+    _numberOfLines++;
 
     // Unterminated trailing text admits no following line.
-    if (_nextGlyphIndex >= length && ![_paragraph endsLineAtIndex:lastIndex])
+    if (_nextGlyphIndex >= [_textStorage length] && ![_paragraph endsLineAtIndex:lastIndex])
         return;
 
-    if (keepsLinesBelow)
-    {
-        _nextGlyphIndex = length;
-        _isFinished = YES;
-        return;
-    }
-
-    _top = [self _bottomOfLineWithGlyphAtIndex:lastIndex];
-    _isFirstLineInContainer = NO;
     _numberOfLinesInContainer++;
-
-    var isFull = [self _isTextContainerFull],
-        endsContainer = isFull ||
-                        _top > [[self textContainer] _layoutSize].height ||
-                        [_paragraph actionAtIndex:lastIndex] === CPControlCharacterActionContainerBreak;
-
-    if (endsContainer && _containerIndex < [[_layoutManager textContainers] count] - 1)
-        [self _useNextTextContainer];
-
-    else if (isFull)
-    {
-        [_layoutManager setExtraLineFragmentRect:CGRectMakeZero() usedRect:CGRectMakeZero() textContainer:nil];
-        _isFinished = YES;
-    }
+    [self _moveBelowLineEndingWithAction:[_paragraph actionAtIndex:lastIndex]];
 }
 
 // MARK: -

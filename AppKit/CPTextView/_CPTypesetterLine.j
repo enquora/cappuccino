@@ -138,7 +138,6 @@ var Ellipsis = @"\u2026";
     var fragment = [aLayoutManager _appendNewLineFragmentInTextContainer:_textContainer forGlyphRange:_range];
 
     [fragment setClipped:_isClipped];
-    [fragment setWritingDirection:[_paragraph writingDirection]];
 
     if (_wordSpacing)
         [fragment setWordSpacing:_wordSpacing fromIndex:_justifiedLocation];

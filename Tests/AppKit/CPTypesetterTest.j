@@ -28,30 +28,6 @@
 @import <AppKit/CPTypesetter.j>
 
 /*
-    The most lines the typesetter lays out in one pass of these tests. No text here needs as many.
-*/
-var CPTypesetterTestMaximumLineCount = 20;
-
-/*
-    Stops after a fixed number of lines, so a test of text that would be laid out without end fails
-    and does not hang.
-*/
-@implementation _CPTypesetterTestLimitedTypesetter : CPSimpleTypesetter
-
-- (void)layoutGlyphsInLayoutManager:(CPLayoutManager)layoutManager
-        startingAtGlyphIndex:(unsigned)glyphIndex
-        maxNumberOfLineFragments:(unsigned)maxNumLines
-        nextGlyphIndex:(UIntegerReference)nextGlyph
-{
-    [super layoutGlyphsInLayoutManager:layoutManager
-                  startingAtGlyphIndex:glyphIndex
-              maxNumberOfLineFragments:CPTypesetterTestMaximumLineCount
-                        nextGlyphIndex:nextGlyph];
-}
-
-@end
-
-/*
     Puts 7 points of space before a paragraph, whatever its style says. It notes the glyphs and the rectangles that it
     is asked about.
 */
@@ -147,7 +123,6 @@ var CPTypesetterTestMaximumLineCount = 20;
     textStorage = [[CPTextStorage alloc] init];
 
     [container setLineFragmentPadding:5.0];
-    [layoutManager setTypesetter:[[_CPTypesetterTestLimitedTypesetter alloc] init]];
     [layoutManager addTextContainer:container];
     [textStorage addLayoutManager:layoutManager];
 }
@@ -1479,7 +1454,6 @@ var CPTypesetterTestMaximumLineCount = 20;
         attachment = [self attachmentWithSize:CGSizeMake(1000.0, 500.0)];
 
     [textView setRichText:YES];
-    [[textView layoutManager] setTypesetter:[[_CPTypesetterTestLimitedTypesetter alloc] init]];
     [[theWindow contentView] addSubview:textView];
     [theWindow makeFirstResponder:textView];
 

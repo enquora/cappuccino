@@ -183,6 +183,8 @@ the glyphs of a font, each code unit is assigned one glyph index, equal to its o
 | `U+0009` | `HorizontalTab` | Advances to the next applicable tab stop. **Tab** denotes any character assigned this action |
 | Any other control character | `ZeroAdvancement` | Assigned zero width and omitted from rendering |
 
+`U+000C` is the ASCII character *form feed*, which advanced a printer to the next page.
+
 The actions that terminate a line assign zero width. The action `Whitespace` assigns a
 control character the width of the rectangle returned by
 `boundingBoxForControlGlyphAtIndex:…` while omitting it from rendering.
@@ -410,7 +412,9 @@ is provided for AppKit compatibility and external callers; it lays out exactly t
 specified number of line fragments, unless the text or the text containers end first. It
 starts at a line-initial glyph index and writes the next unlaid glyph index to
 `nextGlyphIndex`. `CPLayoutManager` itself invokes only
-`layoutCharactersInRange:forLayoutManager:maximumNumberOfLineFragments:`.
+`layoutCharactersInRange:forLayoutManager:maximumNumberOfLineFragments:`. `CPTypesetter`
+implements that method through the glyph-based one, so a direct subclass must implement only
+the latter; its layout passes then always extend to the end of the text.
 
 `endLineWithGlyphRange:` computes placement and commits the line fragment to the layout
 manager. Its argument range must start at the glyph index passed to the matching
@@ -428,7 +432,8 @@ To commit a line fragment, the typesetter sends `setTextContainer:forGlyphRange:
 the layout manager in that exact order (`setTextContainer:forGlyphRange:` allocates the
 line record). Where applicable, `setNotShownAttribute:forGlyphRange:`,
 `setDrawsOutsideLineFragment:forGlyphRange:`, and `setAttachmentSize:forGlyphRange:`
-follow.
+follow. A committed line fragment replaces every line fragment from its first character
+onward, including the extra line fragment.
 
 ### Delegate and subclass hooks
 
@@ -477,8 +482,8 @@ layout context. Outside a layout pass, they evaluate to `nil` or empty ranges.
    paragraph does not cross a container boundary or hit `maximumNumberOfLines`.
 
 `CPLayoutManager` enforces Law 1 unconditionally and raises an exception if a committed line
-fragment violates contiguity, ensuring the structural precondition required for incremental
-line reuse.
+fragment is empty or does not start where the preceding one ends, ensuring the structural
+precondition required for incremental line reuse.
 
 ## 7. Incremental layout and valid lines
 
@@ -507,27 +512,32 @@ Let `m` be the length of the text at the time of layout, and let `u` denote the 
 of the last cached line fragment (`u < n` if the text containers filled before reaching the
 end of the text).
 
-1. The layout manager requests layout over `[max(0, min(above, u) - 1), min(m, m - below + 1))`,
-   spanning the dirty region plus one code unit of context on each side.
+1. The layout manager requests layout over `[v, min(m, m - below + 1))`, where `v` is the
+   start of the paragraph containing the index `max(0, min(above, u) - 1)`. The request spans
+   the dirty region plus one code unit of context on each side. Until the layout runs, the
+   lines ending at or before `v` are the valid ones.
 2. The typesetter expands this request to whole paragraph boundaries, lays out `[s, t)`, and
    returns `[s, t)`. The first newly computed line starts at the bottom edge of the last
-   cached line ending at or before `s`. If the text containers fill before reaching `t`,
-   layout stops early.
+   cached line ending at or before `s`. If the text containers fill before the end of the
+   requested range, the layout ends there, since no subsequent line has room.
 3. Cached line fragments ending at or before `s` are retained unmodified.
 4. Cached line fragments starting at or after `t - (m - n)` in old coordinates are
    **retained** if the reuse condition below holds. Each retained fragment has its range
    shifted by `m - n` and its vertical origin shifted by `deltaY` (the bottom edge of the
    last new line minus the bottom edge of the last replaced line). The extra line fragment
    is retained and shifted identically.
-5. If the reuse condition does not hold, the typesetter continues laying out from `t`
-   through the end of the text.
+5. If the reuse condition does not hold, the layout manager requests layout over `[t, m)`.
+   Text containers that filled inside a paragraph leave `t` inside it; the typesetter then
+   lays out that paragraph again, and its lines replace identical ones.
 
 **Reuse condition:** The last newly computed line, the last replaced line, and the first
 candidate retained line must all reside in the same `CPTextContainer`, and at least one of
 the following must hold:
 
-- That container is the final text container and has no `maximumNumberOfLines` limit.
 - `deltaY == 0` and the number of lines in that container is unchanged.
+- That container has no `maximumNumberOfLines` limit and contains every candidate line and
+  the extra line fragment, and is either the final text container or still tall enough for
+  them after the shift by `deltaY`.
 
 Any change to the `CPTextContainer` array, container geometry, or active `CPTypesetter`
 invalidates the entire text and discards all cached lines.
@@ -537,7 +547,8 @@ invalidates the entire text and discards all cached lines.
 - While layout is executing, previously cached lines before `s` and all lines committed so
   far are readable. Reentrant layout requests on the same `CPLayoutManager` are ignored.
 - Invalidation requests arriving mid-layout are deferred and applied once the current pass
-  completes.
+  completes. Both counters are reset when a pass begins, so such a request reduces the
+  counters of the subsequent pass.
 - Mutating `CPTextStorage` during an active layout pass is an error and raises an
   exception.
 - If an exception is raised during layout, all cached lines are purged before the exception

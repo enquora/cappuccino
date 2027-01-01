@@ -25,7 +25,6 @@
 
 @import "CGContext.j"
 @import "CPFont.j"
-@import "CPParagraphStyle.j"
 @import "CPPlatformString.j"
 @import "CPText.j"
 @import "CPTextStorage.j"
@@ -44,7 +43,6 @@
 {
     CPRange             _range              @accessors(readonly, property=range);
     CPString            _string             @accessors(readonly, property=string);          // nil without text
-    CPParagraphStyle    _paragraphStyle;
     CPView              _attachmentView     @accessors(readonly, property=attachmentView);  // nil without an attachment
 
     // How the text looks. A tab and an attachment have no font, color, shadow and spacing.
@@ -122,21 +120,19 @@
             continue;
 
         someRuns.push([[self alloc] initWithAttachmentView:isAttachment ? [someAttributes objectForKey:_CPAttachmentView] : nil
-                                                     range:CPMakeRange(aRange.location + i, 1)
-                                                attributes:someAttributes]);
+                                                     range:CPMakeRange(aRange.location + i, 1)]);
     }
 }
 
 /* @ignore
     Initializes the run of an attachment, or of a tab, which has no view.
 */
-- (id)initWithAttachmentView:(CPView)aView range:(CPRange)aRange attributes:(CPDictionary)someAttributes
+- (id)initWithAttachmentView:(CPView)aView range:(CPRange)aRange
 {
     if (self = [super init])
     {
         _range = aRange;
         _attachmentView = aView;
-        _paragraphStyle = [someAttributes objectForKey:CPParagraphStyleAttributeName] || [CPParagraphStyle defaultParagraphStyle];
         _baselineOffset = 0.0;
         _wordSpacing = 0.0;
         _drawsEachCharacter = NO;
@@ -152,7 +148,7 @@
 */
 - (id)initWithString:(CPString)aString range:(CPRange)aRange attributes:(CPDictionary)someAttributes textStorage:(CPTextStorage)aTextStorage
 {
-    if (self = [self initWithAttachmentView:nil range:aRange attributes:someAttributes])
+    if (self = [self initWithAttachmentView:nil range:aRange])
     {
         var placement = [[self class] fontAndBaselineOffsetForAttributes:someAttributes textStorage:aTextStorage],
             kerning = [someAttributes objectForKey:CPKernAttributeName];
@@ -206,10 +202,9 @@
 */
 - (_CPTextRun)runForGlyphRange:(CPRange)aRange
 {
-    var run = [[[self class] alloc] initWithAttachmentView:_attachmentView range:aRange attributes:nil];
+    var run = [[[self class] alloc] initWithAttachmentView:_attachmentView range:aRange];
 
     run._string = _string;
-    run._paragraphStyle = _paragraphStyle;
     run._font = _font;
     run._baselineOffset = _baselineOffset;
     run._color = _color;
@@ -275,20 +270,6 @@
     range.location -= _range.location;
 
     return range;
-}
-
-/* @ignore
-    Returns whether another run has the same text with the same color, font, baseline, width of its spaces, and
-    paragraph style.
-*/
-- (BOOL)isVisuallyIdenticalToRun:(_CPTextRun)aRun
-{
-    return _string === aRun._string &&
-           _color === aRun._color &&
-           _font === aRun._font &&
-           _wordSpacing === aRun._wordSpacing &&
-           _baselineOffset === aRun._baselineOffset &&
-           [_paragraphStyle isEqual:aRun._paragraphStyle];
 }
 
 // MARK: -

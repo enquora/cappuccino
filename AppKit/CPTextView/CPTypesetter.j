@@ -107,6 +107,33 @@ var CPSystemTypesetterFactory,
     return nil;
 }
 
+/*!
+    Lays out the paragraphs that contain the characters of a range, and stores the lines in the layout manager. The
+    layout manager sends this message whenever text needs a layout.
+
+    This class lays out the text with
+    \c -layoutGlyphsInLayoutManager:startingAtGlyphIndex:maxNumberOfLineFragments:nextGlyphIndex:, which a direct
+    subclass has to implement. The layout then goes on to the end of the text.
+    @param characterRange the range of the characters
+    @param layoutManager the layout manager
+    @param maxNumLines the number of lines after which the layout stops, or -1 if there is no limit
+    @return the range of the characters that were laid out
+*/
+- (CPRange)layoutCharactersInRange:(CPRange)characterRange
+                  forLayoutManager:(CPLayoutManager)layoutManager
+      maximumNumberOfLineFragments:(unsigned)maxNumLines
+{
+    var start = [[layoutManager textStorage] _paragraphRangeForIndex:characterRange.location].location,
+        nextIndex = start;
+
+    [self layoutGlyphsInLayoutManager:layoutManager
+                 startingAtGlyphIndex:start
+             maxNumberOfLineFragments:maxNumLines
+                       nextGlyphIndex:@ref(nextIndex)];
+
+    return CPMakeRange(start, nextIndex - start);
+}
+
 - (void)layoutGlyphsInLayoutManager:(CPLayoutManager)layoutManager
         startingAtGlyphIndex:(unsigned)startGlyphIndex
         maxNumberOfLineFragments:(unsigned)maxNumLines
@@ -121,7 +148,7 @@ var CPSystemTypesetterFactory,
     Lays out text paragraph by paragraph, filling each line with as much text as
     fits. A layout pass sends these messages:
 
-    -layoutGlyphsInLayoutManager:startingAtGlyphIndex:maxNumberOfLineFragments:nextGlyphIndex:
+    -layoutCharactersInRange:forLayoutManager:maximumNumberOfLineFragments:
         -layoutParagraphAtPoint:                for each paragraph
             -beginParagraph
             -beginLineWithGlyphAtIndex:         for each line
@@ -180,6 +207,38 @@ var CPSystemTypesetterFactory,
 // MARK: Layout
 
 /*!
+    Lays out the paragraphs that contain the characters of a range, and stores the lines in the layout manager. The
+    layout ends earlier if the text containers have no more room.
+    @param characterRange the range of the characters
+    @param layoutManager the layout manager
+    @param maxNumLines the number of lines after which no other paragraph is laid out, or -1 if there is no limit
+    @return the range of the characters that were laid out
+*/
+- (CPRange)layoutCharactersInRange:(CPRange)characterRange
+                  forLayoutManager:(CPLayoutManager)layoutManager
+      maximumNumberOfLineFragments:(unsigned)maxNumLines
+{
+    var laidOutRange = nil;
+
+    [self _layOutTextOfLayoutManager:layoutManager usingFunction:function()
+    {
+        var start = [_CPTypesetterParagraph startOfParagraphAtIndex:characterRange.location
+                                                      inTextStorage:[_layout textStorage]
+                                                         typesetter:self],
+            end = CPMaxRange(characterRange);
+
+        [_layout startAtGlyphIndex:start maximumNumberOfLines:-1 typesetter:self];
+
+        while ([_layout hasNextLine] && [_layout nextGlyphIndex] < end && (maxNumLines < 0 || [_layout numberOfLines] < maxNumLines))
+            [self layoutParagraphAtPoint:CGPointMake(0.0, [_layout top])];
+
+        laidOutRange = CPMakeRange(start, [_layout nextGlyphIndex] - start);
+    }];
+
+    return laidOutRange;
+}
+
+/*!
     Lays out the text from a glyph on, and stores the lines in the layout manager.
     @param layoutManager the layout manager
     @param glyphIndex the glyph to begin with. It has to be the first one of a line.
@@ -191,22 +250,30 @@ var CPSystemTypesetterFactory,
         maxNumberOfLineFragments:(unsigned)maxNumLines
         nextGlyphIndex:(UIntegerReference)nextGlyph
 {
-    var interruptedLayout = _layout;
-
-    _layout = [[_CPTypesetterLayout alloc] initWithLayoutManager:layoutManager
-                                            startingAtGlyphIndex:glyphIndex
-                                            maximumNumberOfLines:maxNumLines];
-
-    try
+    [self _layOutTextOfLayoutManager:layoutManager usingFunction:function()
     {
+        [_layout startAtGlyphIndex:glyphIndex maximumNumberOfLines:maxNumLines typesetter:self];
+
         while ([_layout hasNextLine])
             [self layoutParagraphAtPoint:CGPointMake(0.0, [_layout top])];
 
-        if ([_layout hasExtraLineFragment])
-            [self _layOutExtraLineFragment];
-
         if (nextGlyph)
             @deref(nextGlyph) = [_layout nextGlyphIndex];
+    }];
+}
+
+- (void)_layOutTextOfLayoutManager:(CPLayoutManager)aLayoutManager usingFunction:(Function)aFunction
+{
+    var interruptedLayout = _layout;
+
+    _layout = [[_CPTypesetterLayout alloc] initWithLayoutManager:aLayoutManager];
+
+    try
+    {
+        aFunction();
+
+        if ([_layout hasExtraLineFragment])
+            [self _layOutExtraLineFragment];
     }
     finally
     {

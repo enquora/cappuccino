@@ -91,11 +91,19 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     Class           _lineFragmentFactory    @accessors(setter=setLineFragmentFactory:);
     CPMutableArray  _textContainers         @accessors(getter=textContainers);
     CPTextStorage   _textStorage            @accessors(property=textStorage);
-    CPTypesetter    _typesetter             @accessors(property=typesetter);
+    CPTypesetter    _typesetter             @accessors(readonly, property=typesetter);
 
     CPMutableArray  _lineFragments;
-    CPMutableArray  _oldLineFragments;      // during a layout, the lines from before it
     JSObject        _extraLineFragment;     // the rectangles and the text container of the empty line after a last line end
+
+    /*
+        Let a layout pass reuse the preceding layout's trailing lines and extra line
+        fragment. The pass sets them aside, stores their replacements, moves the
+        reusable lines back to _lineFragments, and removes the rest from the text
+        views; nil unless a pass has set them aside.
+    */
+    CPMutableArray  _oldLineFragments;
+    JSObject        _oldExtraLineFragment;
 
     CPAttributedString _temporaryAttributes;    // the characters of the text storage, with the temporary attributes
 
@@ -103,7 +111,15 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     BOOL            _hasInvalidLayout;      // since the layout was invalidated, until the text is laid out again
     BOOL            _hasCompleteLayout;     // all of the text is laid out, and the layout has not changed since then
     unsigned        _numberOfLayouts;       // so far, to notice that the delegate has caused another one
-    CPRange         _invalidCharacterRange; // the characters whose layout was invalidated last
+
+    /*
+        Confine the next layout pass to the paragraphs that contain or adjoin text
+        changed or invalidated since the preceding one: the text's length at that
+        layout, and the lengths of its unchanged prefix and suffix, in characters.
+    */
+    unsigned        _laidOutTextLength;
+    unsigned        _unchangedPrefixLength;
+    unsigned        _unchangedSuffixLength;
 }
 
 
@@ -126,6 +142,9 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     _hasInvalidLayout               = NO;
     _hasCompleteLayout              = NO;
     _numberOfLayouts                = 0;
+    _laidOutTextLength              = 0;
+    _unchangedPrefixLength          = 0;
+    _unchangedSuffixLength          = 0;
     _implementedDelegateMethods     = 0;
     _lineFragmentFactory            = [_CPLineFragment class];
     _lineFragments                  = [[CPMutableArray alloc] init];
@@ -282,6 +301,25 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 
 
 // MARK: -
+// MARK: Typesetter
+
+/*!
+    Sets the typesetter that divides the text into lines and places them, and lays the text out again.
+    @param aTypesetter the typesetter
+*/
+- (void)setTypesetter:(CPTypesetter)aTypesetter
+{
+    if (_typesetter === aTypesetter)
+        return;
+
+    _typesetter = aTypesetter;
+
+    [self _removeAllLineFragments];
+    [self _layOutAllText];
+}
+
+
+// MARK: -
 // MARK: Text containers methods
 
 /*!
@@ -385,14 +423,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     if (_implementedDelegateMethods & CPLayoutManagerDelegate_layoutManager_textContainer_didChangeGeometryFromSize_)
         [_delegate layoutManager:self textContainer:aContainer didChangeGeometryFromSize:[aContainer _sizeBeforeChange]];
 
-    /*
-        2026-12-24: Problem: a new height or line fragment padding of a text container had no effect
-        until the text was changed. Cause: only a new width laid the text out again.
-
-        The whole text is laid out, not only the part from this text container on. A layout that starts
-        further on takes its position from the old line there, which still has the old padding. Old
-        lines are not kept: one that looks the same can belong in another text container now.
-    */
+    // Prevents reuse of lines broken and placed for the former geometry, since layout detects only text changes.
     [self _removeAllLineFragments];
     [self _layOutAllText];
 

@@ -26,6 +26,8 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
+@import <Foundation/CPException.j>
+
 @import "CPLayoutManagerCore.j"
 
 @class CPTextContainer
@@ -39,13 +41,21 @@
 // MARK: -
 // MARK: Storing lines
 
-/* @ignore
-    Adds a line fragment for the characters in glyphRange after the existing ones, and returns it. The first one of a
-    layout takes the place of the lines whose layout is invalid.
+/*
+    Replaces the trailing lines starting at glyphRange with a new line for that
+    range and returns it. Raises an exception if glyphRange is empty (which
+    would cause an infinite loop in the typesetter) or does not begin at the
+    end of the preceding line, leaving a gap in coverage.
 */
 - (_CPLineFragment)_appendNewLineFragmentInTextContainer:(CPTextContainer)aTextContainer forGlyphRange:(CPRange)glyphRange
 {
-    [self _takeOutInvalidLineFragments];
+    [self _takeOutLineFragmentsFromGlyphAtIndex:glyphRange.location];
+
+    var end = _lineFragments.length ? CPMaxRange([[_lineFragments lastObject] range]) : 0;
+
+    if (!glyphRange.length || glyphRange.location !== end)
+        [CPException raise:CPInternalInconsistencyException
+                    reason:@"The line " + CPStringFromRange(glyphRange) + @" is empty or does not start at the end of the preceding line, " + end + @"."];
 
     var fragment = [[_lineFragmentFactory alloc] initWithRange:glyphRange textContainer:aTextContainer textStorage:_textStorage];
 
@@ -119,15 +129,16 @@
     return _lineFragments.filter(function(aFragment) { return [aFragment textContainer] === aTextContainer; });
 }
 
-/* @ignore
-    Returns how many lines are laid out in aTextContainer. When a layout begins, these are the lines above the invalid
-    ones.
-*/
 - (unsigned)_numberOfLinesInTextContainer:(CPTextContainer)aTextContainer
 {
     [self _ensureLayout];
 
-    return [self _lineFragmentsInTextContainer:aTextContainer].filter(function(aFragment) { return ![aFragment isInvalid]; }).length;
+    return [self _lineFragmentsInTextContainer:aTextContainer].length;
+}
+
+- (unsigned)_numberOfLinesInTextContainer:(CPTextContainer)aTextContainer beforeGlyphAtIndex:(unsigned)anIndex
+{
+    return [self _lineFragmentsInTextContainer:aTextContainer].filter(function(aLine) { return CPMaxRange([aLine range]) <= anIndex; }).length;
 }
 
 // MARK: -
@@ -199,9 +210,9 @@
 - (CGRect)usedRectForTextContainer:(CPTextContainer)textContainer
 {
     var rect,
-        l = [self _numberOfLaidOutLineFragments];
+        end = [self _endOfValidLineFragments];
 
-    for (var i = 0; i < l; i++)
+    for (var i = 0; i < _lineFragments.length && CPMaxRange([_lineFragments[i] range]) <= end; i++)
     {
         var usedRect = [_lineFragments[i] usedRect];
 

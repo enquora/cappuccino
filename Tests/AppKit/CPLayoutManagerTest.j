@@ -297,24 +297,25 @@ var CPLayoutManagerTestSteps = [];
 @end
 
 /*
-    Raises an exception after two lines, as long as it is told to fail.
+    Enables tests of mid-layout changes and recovery from failure, injecting a
+    one-time action or an exception after a paragraph's lines are stored.
 */
 @implementation _CPLayoutManagerTestTypesetter : CPSimpleTypesetter
 {
-    BOOL _fails @accessors(property=fails);
+    Function    _action @accessors(property=action);
+    BOOL        _fails  @accessors(property=fails);
 }
 
-- (void)layoutGlyphsInLayoutManager:(CPLayoutManager)layoutManager
-        startingAtGlyphIndex:(unsigned)glyphIndex
-        maxNumberOfLineFragments:(unsigned)maxNumLines
-        nextGlyphIndex:(UIntegerReference)nextGlyph
+- (void)endParagraph
 {
-    var numberOfLines = _fails ? 2 : maxNumLines;
+    [super endParagraph];
 
-    [super layoutGlyphsInLayoutManager:layoutManager
-                  startingAtGlyphIndex:glyphIndex
-              maxNumberOfLineFragments:numberOfLines
-                        nextGlyphIndex:nextGlyph];
+    var action = _action;
+
+    _action = nil;
+
+    if (action)
+        action();
 
     if (_fails)
         [CPException raise:CPGenericException reason:@"The typesetter fails."];
@@ -730,8 +731,8 @@ var CPLayoutManagerTestSteps = [];
 // MARK: - What is laid out
 
 /*
-    After a change of the text, the layout ends at the first line that looks as it did before, and the lines
-    below it are moved. Here the second line looks as before, and the third does not.
+    Verifies that a layout covers every invalidated line: the third takes its
+    attachment's new height although the two above it keep theirs.
 */
 - (void)testEveryInvalidatedLineIsLaidOut
 {
@@ -802,30 +803,50 @@ var CPLayoutManagerTestSteps = [];
 }
 
 /*
-    The layout begins one line above a change, because a word can move up. It ends after the first line that looks as it
-    did before. Here the second line changes, and always keeps its size. If it looks different, the third line is laid
-    out as well. The fourth line never is.
+    Verifies that a change lays out only its own paragraph, plus any neighbor
+    whose boundary it touches, since such a change can join the two.
 */
-- (void)testTheLayoutGoesOnBelowALineThatLooksDifferent
+- (void)testOnlyTheParagraphsAroundAChangeAreLaidOut
 {
     var otherFont = [CPFont fontWithName:@"CPLayoutManagerTestOther" size:10.0],
-        equalStyle = [[CPParagraphStyle defaultParagraphStyle] mutableCopy],
         otherStyle = [[CPParagraphStyle defaultParagraphStyle] mutableCopy],
-        setAttribute = function(aName, aValue, aLength)
+        setAttribute = function(aName, aValue, aLocation, aLength)
         {
-            [textStorage addAttribute:aName value:aValue range:CPMakeRange(4, aLength)];
-        },
-        changesWithoutEffect = {
-            "the same font": function() { setAttribute(CPFontAttributeName, font, 4); },
-            "an equal paragraph style": function() { setAttribute(CPParagraphStyleAttributeName, equalStyle, 4); }
+            [textStorage addAttribute:aName value:aValue range:CPMakeRange(aLocation, aLength)];
         },
         changes = {
-            "a letter": function() { [textStorage replaceCharactersInRange:CPMakeRange(4, 1) withString:@"T"]; },
-            "the color": function() { setAttribute(CPForegroundColorAttributeName, [CPColor redColor], 4); },
-            "the color of a word": function() { setAttribute(CPForegroundColorAttributeName, [CPColor redColor], 3); },
-            "the font": function() { setAttribute(CPFontAttributeName, otherFont, 4); },
-            "the baseline": function() { setAttribute(CPBaselineOffsetAttributeName, 3.0, 4); },
-            "the paragraph style": function() { setAttribute(CPParagraphStyleAttributeName, otherStyle, 4); }
+            "a letter inside the paragraph": {
+                make: function() { [textStorage replaceCharactersInRange:CPMakeRange(5, 1) withString:@"W"]; },
+                lines: [@"{4, 4}"]
+            },
+            "the color of that letter": {
+                make: function() { setAttribute(CPForegroundColorAttributeName, [CPColor redColor], 5, 1); },
+                lines: [@"{4, 4}"]
+            },
+            "the first letter": {
+                make: function() { [textStorage replaceCharactersInRange:CPMakeRange(4, 1) withString:@"T"]; },
+                lines: [@"{0, 4}", @"{4, 4}"]
+            },
+            "the color of the word": {
+                make: function() { setAttribute(CPForegroundColorAttributeName, [CPColor redColor], 4, 3); },
+                lines: [@"{0, 4}", @"{4, 4}"]
+            },
+            "the line end": {
+                make: function() { [textStorage replaceCharactersInRange:CPMakeRange(7, 1) withString:@"\r"]; },
+                lines: [@"{4, 4}", @"{8, 6}"]
+            },
+            "the font": {
+                make: function() { setAttribute(CPFontAttributeName, otherFont, 4, 4); },
+                lines: [@"{0, 4}", @"{4, 4}", @"{8, 6}"]
+            },
+            "the baseline": {
+                make: function() { setAttribute(CPBaselineOffsetAttributeName, 3.0, 4, 4); },
+                lines: [@"{0, 4}", @"{4, 4}", @"{8, 6}"]
+            },
+            "the paragraph style": {
+                make: function() { setAttribute(CPParagraphStyleAttributeName, otherStyle, 4, 4); },
+                lines: [@"{0, 4}", @"{4, 4}", @"{8, 6}"]
+            }
         };
 
     otherFont._ascender = 8.0;
@@ -833,30 +854,26 @@ var CPLayoutManagerTestSteps = [];
     otherFont._lineHeight = 12.0;
     [otherStyle setLineBreakMode:CPLineBreakByClipping];
 
-    for (var name in changesWithoutEffect)
-    {
-        [self layOutFourLines];
-        [self assert:[@"{0, 4}", @"{4, 4}"] equals:[self linesLaidOutAfter:changesWithoutEffect[name]] message:name];
-    }
-
     for (var name in changes)
     {
         [self layOutFourLines];
-        [self assert:[@"{0, 4}", @"{4, 4}", @"{8, 6}"] equals:[self linesLaidOutAfter:changes[name]] message:name];
+        [self assert:changes[name].lines equals:[self linesLaidOutAfter:changes[name].make] message:name];
         [self assert:12.0 equals:CGRectGetHeight([layoutManager lineFragmentRectForGlyphAtIndex:4 effectiveRange:nil]) message:name];
     }
 }
 
 /*
-    A view is on the third line. The fourth line is laid out only if the view gets another height.
+    Verifies that the line below a resized attachment moves by the change in
+    height without being laid out again.
 */
-- (void)testTheLayoutGoesOnBelowALineOfAnotherHeight
+- (void)testTheLineBelowAnAttachmentMovesWithItsHeight
 {
     var view = [[CPView alloc] initWithFrame:CGRectMake(0.0, 0.0, 10.0, 50.0)],
-        heights = [50.0, 80.0],
-        expectedLines = [[@"{4, 4}", @"{8, 2}"], [@"{4, 4}", @"{8, 2}", @"{10, 4}"]];
+        heights = [50.0, 80.0, 20.0];
 
     [self layOutFourLinesWithView:view];
+
+    var top = [self topOfLineAtIndex:10];
 
     for (var i = 0; i < heights.length; i++)
     {
@@ -866,8 +883,20 @@ var CPLayoutManagerTestSteps = [];
             [layoutManager invalidateLayoutForCharacterRange:CPMakeRange(8, 1) actualCharacterRange:nil];
         }];
 
-        [self assert:expectedLines[i] equals:lines message:@"height " + heights[i]];
+        [self assert:[@"{4, 4}", @"{8, 2}"] equals:lines message:@"height " + heights[i]];
+        [self assert:top + heights[i] - 50.0 equals:[self topOfLineAtIndex:10] message:@"height " + heights[i]];
     }
+}
+
+- (void)testAnotherTypesetterLaysOutAllOfTheText
+{
+    var typesetter = [[CPSimpleTypesetter alloc] init],
+        useTypesetter = function() { [layoutManager setTypesetter:typesetter]; };
+
+    [self layOutFourLines];
+
+    [self assert:[@"{0, 4}", @"{4, 4}", @"{8, 6}", @"{14, 4}"] equals:[self linesLaidOutAfter:useTypesetter]];
+    [self assert:[] equals:[self linesLaidOutAfter:useTypesetter] message:@"the same typesetter"];
 }
 
 /*
@@ -884,9 +913,8 @@ var CPLayoutManagerTestSteps = [];
 }
 
 /*
-    The layout ends, and the lines below are only moved, in two cases: a line looks as it did before, or the change
-    consists of one line break that was added or removed at the start of a line. In every case, the lines have to stand
-    where a layout of the whole text puts them.
+    Verifies which lines a change lays out, and that the reused ones stand where
+    a layout of the whole text puts them.
 */
 - (void)testTheLinesBelowAChangeStandWhereANewLayoutPutsThem
 {
@@ -898,12 +926,17 @@ var CPLayoutManagerTestSteps = [];
             "a letter is added": {
                 text: @"one\ntwo\nthree\nfour",
                 make: function() { replace(5, 0, @"x"); },
-                lines: [@"{0, 4}", @"{4, 5}", @"{9, 6}"]
+                lines: [@"{4, 5}"]
+            },
+            "a line break is added after a line": {
+                text: @"one\ntwo\nthree\nfour",
+                make: function() { replace(3, 0, @"\n"); },
+                lines: [@"{0, 4}", @"{4, 1}"]
             },
             "a line break is added before a line": {
                 text: @"one\ntwo\nthree\nfour",
                 make: function() { replace(4, 0, @"\n"); },
-                lines: [@"{0, 4}", @"{4, 1}"]
+                lines: [@"{0, 4}", @"{4, 1}", @"{5, 4}"]
             },
             "a line break is removed before a line": {
                 text: @"one\n\ntwo\nthree\nfour",
@@ -913,12 +946,33 @@ var CPLayoutManagerTestSteps = [];
             "a line break and a letter are added": {
                 text: @"one\ntwo\nthree\nfour",
                 make: function() { replace(4, 0, @"\nx"); },
-                lines: [@"{0, 4}", @"{4, 1}", @"{5, 5}", @"{10, 6}", @"{16, 4}"]
+                lines: [@"{0, 4}", @"{4, 1}", @"{5, 5}"]
             },
             "a line is removed": {
                 text: @"one\ntwo\nthree\nfour",
                 make: function() { replace(4, 4, @""); },
-                lines: [@"{0, 4}", @"{4, 6}", @"{10, 4}"]
+                lines: [@"{0, 4}", @"{4, 6}"]
+            },
+            "an empty line and a letter are replaced by a letter": {
+                text: @"one\n\ntwo\nthree\nfour",
+                make: function() { replace(4, 2, @"x"); },
+                lines: [@"{0, 4}", @"{4, 4}"]
+            },
+            "an empty line is removed above two equal lines": {
+                text: @"\na\na\n",
+                make: function() { replace(0, 1, @""); },
+                lines: [@"{0, 2}"]
+            },
+            "a letter is added, and two are removed further down": {
+                text: @"one\ntwo\nthree\nfour",
+                make: function()
+                {
+                    [textStorage beginEditing];
+                    replace(0, 0, @"x");
+                    replace(9, 2, @"");
+                    [textStorage endEditing];
+                },
+                lines: [@"{0, 5}", @"{5, 4}", @"{9, 4}"]
             },
             "the first and the last line change": {
                 text: @"one\ntwo\nthree\nfour",
@@ -975,8 +1029,8 @@ var CPLayoutManagerTestSteps = [];
         [run setElement:element];
     });
 
-    // An empty line before "two". The first line is laid out again.
-    [textStorage replaceCharactersInRange:CPMakeRange(4, 0) withString:@"\n"];
+    // Replaces only the line of "one", by adding an empty line below it.
+    [textStorage replaceCharactersInRange:CPMakeRange(3, 0) withString:@"\n"];
 
     var keptElements = layoutManager._lineFragments.slice(2).map(function(aLine) { return [aLine._runs[0] element]._DOMElement; });
 
@@ -1029,6 +1083,71 @@ var CPLayoutManagerTestSteps = [];
         // One "x" is left both times.
         [self assert:@"{0, 19}" equals:CPStringFromRange([layoutManager glyphRangeForTextContainer:firstContainer])];
     }
+}
+
+// MARK: - During a layout
+
+/*
+    Verifies that an invalidation during a layout pass takes effect in the next
+    one, which starts at the line above the resized attachment.
+*/
+- (void)testAnInvalidationDuringALayoutAppliesToTheNextOne
+{
+    var typesetter = [[_CPLayoutManagerTestTypesetter alloc] init],
+        view = [[CPView alloc] initWithFrame:CGRectMake(0.0, 0.0, 10.0, 50.0)];
+
+    [self layOutFourLinesWithView:view];
+    [layoutManager setTypesetter:typesetter];
+
+    var top = [self topOfLineAtIndex:10];
+
+    [typesetter setAction:function()
+    {
+        [view setFrameSize:CGSizeMake(10.0, 80.0)];
+        [layoutManager invalidateLayoutForCharacterRange:CPMakeRange(8, 1) actualCharacterRange:nil];
+    }];
+    [textStorage replaceCharactersInRange:CPMakeRange(14, 0) withString:@"x"];
+
+    [self assert:4 equals:[layoutManager firstUnlaidCharacterIndex]];
+    [self assert:top + 30.0 equals:[self topOfLineAtIndex:10]];
+    [self assert:15 equals:[layoutManager firstUnlaidCharacterIndex]];
+}
+
+/*
+    Verifies that resizing a text container during a layout pass invalidates the
+    entire text for the next one.
+*/
+- (void)testAChangeOfATextContainerDuringALayoutAppliesToTheNextOne
+{
+    var typesetter = [[_CPLayoutManagerTestTypesetter alloc] init];
+
+    [self layOutFourLines];
+    [layoutManager setTypesetter:typesetter];
+    [typesetter setAction:function() { [firstContainer setContainerSize:CGSizeMake(300.0, 20.0)]; }];
+    [textStorage replaceCharactersInRange:CPMakeRange(14, 0) withString:@"x"];
+
+    [self assert:0 equals:[layoutManager firstUnlaidCharacterIndex]];
+    [self assert:@"{0, 8}" equals:CPStringFromRange([layoutManager glyphRangeForTextContainer:firstContainer])];
+    [self assert:@"{8, 11}" equals:CPStringFromRange([layoutManager glyphRangeForTextContainer:secondContainer])];
+}
+
+/*
+    Verifies that editing the text during its layout raises an exception, since
+    the lines stored so far have the character ranges of the former text.
+*/
+- (void)testTheTextMustNotChangeDuringALayout
+{
+    var typesetter = [[_CPLayoutManagerTestTypesetter alloc] init];
+
+    [self layOutFourLines];
+    [layoutManager setTypesetter:typesetter];
+    [typesetter setAction:function() { [textStorage replaceCharactersInRange:CPMakeRange(0, 0) withString:@"x"]; }];
+
+    [self assertThrows:function() { [layoutManager textContainerChangedGeometry:firstContainer]; }];
+    [self assert:0 equals:[layoutManager firstUnlaidCharacterIndex]];
+
+    [layoutManager invalidateLayoutForCharacterRange:CPMakeRange(0, 1) actualCharacterRange:nil];
+    [self assert:@"{0, 19}" equals:CPStringFromRange([layoutManager glyphRangeForTextContainer:firstContainer])];
 }
 
 // MARK: - The glyph at a point
