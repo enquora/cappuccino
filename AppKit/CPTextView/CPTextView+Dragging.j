@@ -150,8 +150,7 @@
     if (CPLocationInRange(location, _selectionRange))
         return;
 
-    // FIXME: The origin of the text container is missing.
-    [_caret setRect:[self _insertionPointRectAtLocation:location]];
+    [_caret setRect:[self _caretRectAtLocation:location]];
     [_caret setVisible:YES];
 }
 

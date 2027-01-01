@@ -380,10 +380,15 @@ the standard rules above.
 The **extra line fragment** exists if and only if the text is empty or ends with a
 line-terminating character (`ParagraphBreak`, `LineBreak`, or `ContainerBreak`), and the
 final text container has not reached `maximumNumberOfLines`. It represents an empty glyph
-range placed by the standard rules, styled using `attributesForExtraLineFragment` (the
-owning `CPTextView`'s `typingAttributes`, or the attributes of the final character if no
-text view is attached). It is treated as the first line of a new paragraph unless the
-preceding character is a `LineBreak` or `ContainerBreak`.
+range placed by the standard rules, styled using `attributesForExtraLineFragment`: the
+attributes of text typed on that line. These are the owning `CPTextView`'s
+`typingAttributes` while its insertion point is at the end of the text, and otherwise the
+attributes of the final character.
+
+It is the first line of a new, empty paragraph unless the preceding character is a
+`LineBreak` or `ContainerBreak`, in which case it continues that character's paragraph and
+has its paragraph style. An empty paragraph with a natural writing direction is
+left-to-right.
 
 ## 6. Typesetter interface
 
@@ -450,6 +455,10 @@ corresponding selector, falling back to the typesetter's default implementation 
 | `paragraphSpacingBeforeGlyphAtIndex:…` | Same selector | `paragraphSpacingBefore` |
 | `paragraphSpacingAfterGlyphAtIndex:…` | Same selector | `paragraphSpacing` |
 | `willSetLineFragmentRect:…` | `shouldSetLineFragmentRect:…` | Rectangles and baseline offset unmodified |
+
+For the extra line fragment, `lineSpacingAfterGlyphAtIndex:…` and
+`paragraphSpacingBeforeGlyphAtIndex:…` receive the number of glyphs as the index, since no
+glyph belongs to that line.
 
 Subclasses may additionally override
 `textTabForGlyphLocation:writingDirection:maxLocation:`, `attributesForExtraLineFragment`,
@@ -556,8 +565,9 @@ invalidates the entire text and discards all cached lines.
 
 ### Extra line fragment invalidation
 
-`CPTextView` invalidates the end of the text whenever `typingAttributes` change while an
-extra line fragment is present.
+`CPTextView` invalidates the end of the text whenever the attributes of text typed on the
+extra line fragment change: after a change of `typingAttributes`, and when the insertion
+point reaches or leaves the end of the text.
 
 ## 8. Correctness properties
 
@@ -651,6 +661,7 @@ Apple's headers are silent, the rationale for each decision is stated below.
 | Line height adjustments modify space above the baseline | Preserves uniform baseline-to-baseline rhythm across lines of equal height and depth |
 | Justification expands `U+0020` and `U+00A0` | Matches browser `word-spacing` expansion behavior |
 | Justification applies only after the final tab on a line | Tab stops anchor horizontal coordinates for preceding and subsequent text |
+| Extra line fragment uses `typingAttributes` only while the insertion point is at the end of the text | `NSTypesetter.h` uses them "if possible"; elsewhere they describe text typed on another line, and the height of the text would change with each movement of the insertion point |
 | Whole-paragraph layout granularity | Required for incremental correctness (Section 8) and whole-paragraph breaking (Section 9) |
 | Exceptions on non-contiguous lines or mid-layout text mutation | Enforces preconditions required by Section 8 |
 

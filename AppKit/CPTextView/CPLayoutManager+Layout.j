@@ -173,6 +173,21 @@
     [self _sendDelegateDidInvalidateLayout];
 }
 
+/*
+    Keeps the extra line fragment's layout current with someAttributes, the
+    attributes for text typed on it. Must be sent whenever these may have changed,
+    since the line has no characters whose edits would invalidate its layout.
+    Equal attributes leave the layout valid, sparing a layout pass each time the
+    insertion point moves.
+*/
+- (void)_attributesForExtraLineFragmentDidChange:(CPDictionary)someAttributes
+{
+    var attributes = _extraLineFragment ? _extraLineFragment.attributes : nil;
+
+    if (attributes && ![attributes isEqualToDictionary:someAttributes])
+        [self invalidateLayoutForCharacterRange:CPMakeRange([self numberOfCharacters], 0) actualCharacterRange:nil];
+}
+
 - (void)invalidateDisplayForGlyphRange:(CPRange)range
 {
     [_lineFragments _objectsAroundGlyphRange:range].forEach(function(aFragment)
@@ -309,11 +324,11 @@
 
     try
     {
-        laidOutRange = [_typesetter layoutCharactersInRange:CPMakeRange(start, end - start) forLayoutManager:self maximumNumberOfLineFragments:-1];
+        // Discards the old lines of an emptied text, which no new line would replace.
+        if (!length)
+            [self _takeOutLineFragmentsFromGlyphAtIndex:0];
 
-        // Takes out the old lines of an emptied text, for which the typesetter stores no line.
-        if (!_oldLineFragments)
-            [self _takeOutLineFragmentsFromGlyphAtIndex:laidOutRange.location];
+        laidOutRange = [_typesetter layoutCharactersInRange:CPMakeRange(start, end - start) forLayoutManager:self maximumNumberOfLineFragments:-1];
 
         var nextIndex = CPMaxRange(laidOutRange);
 

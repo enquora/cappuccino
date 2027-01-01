@@ -3810,6 +3810,30 @@
 }
 
 /*
+    Verifies that a text view's height is the sum of its line heights, including
+    the empty line after a line terminator and the only line of an empty text.
+*/
+- (void)testTheTextViewIsAsHighAsItsLines
+{
+    // One and two lines in the test font, whose line height showFourLinesInWidth: sets to 12 points.
+    var strings = [@"abc", @"abc\n"],
+        expectedHeights = [12.0, 24.0];
+
+    for (var i = 0; i < strings.length; i++)
+    {
+        [self showString:strings[i]];
+        [textView setSelectedRange:CPMakeRange(1, 0)];
+        [textView setMinSize:CGSizeMakeZero()];
+        [textView sizeToFit];
+
+        [self assert:expectedHeights[i] equals:[textView frameSize].height message:@"text " + i];
+    }
+
+    [textView setString:@""];
+    [self assert:12.0 equals:[textView frameSize].height message:@"an empty text"];
+}
+
+/*
     The text is 144 points wide with its padding and inset, and about 50 points high.
 */
 - (void)testTheTextViewStaysWithinItsSizeLimits
@@ -4125,12 +4149,15 @@
 }
 
 /*
-    Without padding, the insertion point stays 1 point inside the text view, where it can be seen.
+    Verifies that the insertion point on the empty last line stands after the
+    text container inset and the line fragment padding, as it does beside a
+    character.
 */
 - (void)testTheInsertionPointOnTheEmptyLastLineStandsAfterThePadding
 {
+    // Each distance is a padding plus the default inset of CPTextView, which is 2 points wide.
     var paddings = [5.0, 0.0],
-        expectedDistances = [5.0, 1.0];
+        expectedDistances = [7.0, 2.0];
 
     [self showString:@"abc\n"];
     [textView setSelectedRange:CPMakeRange(4, 0)];
@@ -4141,6 +4168,80 @@
 
         [self assert:expectedDistances[i] equals:CGRectGetMinX([textView _caretRect]) message:@"padding " + paddings[i]];
     }
+}
+
+/*
+    Verifies that typing on the empty last line leaves the insertion point's
+    place and height unchanged, including a line height and spacing that exceed
+    the font's: before the new letter at the left, and after it at the right.
+*/
+- (void)testTheInsertionPointOnTheEmptyLastLineStandsWhereTextIsTyped
+{
+    var alignments = [CPLeftTextAlignment, CPRightTextAlignment],
+        locations = [4, 5];
+
+    for (var i = 0; i < alignments.length; i++)
+    {
+        var style = [[CPParagraphStyle defaultParagraphStyle] mutableCopy];
+
+        [style setAlignment:alignments[i]];
+        [style setFirstLineHeadIndent:20.0];
+        [style setLineHeightMultiple:2.0];
+        [style setLineSpacing:6.0];
+        [style setParagraphSpacingBefore:3.0];
+
+        [self showString:@"abc\n"];
+        [[textView textStorage] addAttribute:CPParagraphStyleAttributeName value:style range:CPMakeRange(0, 4)];
+        [textView setSelectedRange:CPMakeRange(4, 0)];
+
+        var emptyLineRect = [textView _caretRect];
+
+        [textView insertText:@"x"];
+        [textView setSelectedRange:CPMakeRange(locations[i], 0)];
+
+        var rect = [textView _caretRect];
+
+        [self assert:CPStringFromPoint(rect.origin) equals:CPStringFromPoint(emptyLineRect.origin) message:@"alignment " + alignments[i]];
+        [self assert:CGRectGetHeight(rect) equals:CGRectGetHeight(emptyLineRect) message:@"alignment " + alignments[i]];
+    }
+}
+
+/*
+    Verifies that the empty last line takes the height of the typing attributes'
+    font while the insertion point is on it, and that of the last character's
+    font otherwise, including an empty text.
+*/
+- (void)testTheEmptyLastLineHasTheFontOfTextTypedOnIt
+{
+    [self showString:@"abc\n"];
+
+    var layoutManager = [textView layoutManager],
+        textContainer = [textView textContainer],
+        largeFont = [CPFont fontWithName:@"CPTextViewTest" size:20.0],
+        heightOfEmptyLine = function()
+        {
+            [layoutManager ensureLayoutForTextContainer:textContainer];
+
+            return CGRectGetHeight([layoutManager extraLineFragmentRect]);
+        };
+
+    // Doubles the test font's metrics, including its line height of 12 points; see showFourLinesInWidth:.
+    largeFont._ascender = 16.0;
+    largeFont._descender = -4.0;
+    largeFont._lineHeight = 24.0;
+
+    [textView setSelectedRange:CPMakeRange(4, 0)];
+    [self assert:12.0 equals:heightOfEmptyLine() message:@"at the end"];
+
+    [textView setTypingAttributes:@{CPFontAttributeName: largeFont}];
+    [self assert:24.0 equals:heightOfEmptyLine() message:@"after a change of the typing attributes"];
+
+    [textView setSelectedRange:CPMakeRange(1, 0)];
+    [self assert:12.0 equals:heightOfEmptyLine() message:@"on another line"];
+
+    [textView setString:@""];
+    [textView setTypingAttributes:@{CPFontAttributeName: largeFont}];
+    [self assert:24.0 equals:heightOfEmptyLine() message:@"in an empty text"];
 }
 
 - (void)testTheInsertionPointStandsAfterTheLastLineInTextThatIsNotLaidOut

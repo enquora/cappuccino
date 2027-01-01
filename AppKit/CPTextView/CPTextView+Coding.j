@@ -67,7 +67,7 @@ var CPTextViewAllowsUndoKey             = @"CPTextViewAllowsUndoKey",
         [self setAllowsUndo:[aCoder decodeBoolForKey:CPTextViewAllowsUndoKey]];
         [self setUsesFontPanel:[aCoder decodeBoolForKey:CPTextViewUsesFontPanelKey]];
 
-        // Archives made before usesRuler was archived keep the default from _init.
+        // Keeps the default from _init for older archives, which lack this key.
         if ([aCoder containsValueForKey:CPTextViewUsesRulerKey])
             _usesRuler = [aCoder decodeBoolForKey:CPTextViewUsesRulerKey];
 
@@ -90,6 +90,7 @@ var CPTextViewAllowsUndoKey             = @"CPTextViewAllowsUndoKey",
         [self setFont:decodedFont];
 
         [self setString:[_textStorage string]];
+        [_layoutManager _attributesForExtraLineFragmentDidChange:[self _attributesForExtraLineFragment]];
 
         [self setMaxSize:[aCoder decodeSizeForKey:CPMaxSize]];
         [self setHorizontallyResizable:[aCoder decodeBoolForKey:CPTextViewHorizontallyResizableKey]];

@@ -108,6 +108,23 @@ var CPSystemTypesetterFactory,
 }
 
 /*!
+    Returns the attributes used to lay out the extra line fragment, the empty line in an empty document or after a
+    trailing line terminator. These are the typing attributes of the text view if its insertion point is at the end of
+    the text, and otherwise the attributes of the last character.
+*/
+- (CPDictionary)attributesForExtraLineFragment
+{
+    var textView = [[self currentTextContainer] textView],
+        textStorage = [[self layoutManager] textStorage],
+        length = [textStorage length];
+
+    if (textView)
+        return [[textView _attributesForExtraLineFragment] copy];
+
+    return length ? [[textStorage attributesAtIndex:length - 1 effectiveRange:nil] copy] : @{};
+}
+
+/*!
     Lays out the paragraphs that contain the characters of a range, and stores the lines in the layout manager. The
     layout manager sends this message whenever text needs a layout.
 
@@ -345,23 +362,13 @@ var CPSystemTypesetterFactory,
     [_layout addLine:[[_CPTypesetterLine alloc] initWithRange:lineGlyphRange layout:_layout typesetter:self]];
 }
 
-/*
-    Stores the empty line after the text, with the height of the last
-    character's font and no used width beyond the line fragment padding.
-*/
 - (void)_layOutExtraLineFragment
 {
-    var textStorage = [_layout textStorage],
-        textContainer = [_layout textContainer],
-        attributes = [textStorage attributesAtIndex:[textStorage length] - 1 effectiveRange:nil],
-        metrics = [_CPTypesetterLine metricsForAttributes:attributes textStorage:textStorage],
-        containerWidth = [textContainer _layoutSize].width,
-        rect = CGRectMake(0.0, [_layout top] - metrics.descent, containerWidth, metrics.ascent + metrics.depth),
-        usedRect = CGRectCreateCopy(rect);
+    [_layout beginParagraphWithTypesetter:self];
 
-    usedRect.size.width = MIN(2.0 * [textContainer lineFragmentPadding], containerWidth);
+    var line = [[_CPTypesetterLine alloc] initWithRange:CPMakeRange([_layout nextGlyphIndex], 0) layout:_layout typesetter:self];
 
-    [[_layout layoutManager] setExtraLineFragmentRect:rect usedRect:usedRect textContainer:textContainer];
+    [line storeInLayoutManager:[_layout layoutManager]];
 }
 
 // MARK: -
@@ -372,7 +379,7 @@ var CPSystemTypesetterFactory,
 
     The typesetter sends this message and the two below when it stores a line. A subclass can override them to give the
     lines another spacing than that of their paragraph style.
-    @param glyphIndex the index of the last glyph of the line
+    @param glyphIndex the index of the last glyph of the line, or the number of glyphs for the extra line fragment
     @param rect the rectangle of the line without any spacing
 */
 - (float)lineSpacingAfterGlyphAtIndex:(unsigned)glyphIndex withProposedLineFragmentRect:(CGRect)rect
@@ -384,7 +391,7 @@ var CPSystemTypesetterFactory,
     Returns the space before a paragraph. It is a part of the rectangle of the first line, but not of its used
     rectangle. This space separates a paragraph from the one above it. A paragraph at the top of a text container has
     none, and the typesetter does not send this message for it.
-    @param glyphIndex the index of the first glyph of the paragraph
+    @param glyphIndex the index of the first glyph of the paragraph, or the number of glyphs for the extra line fragment
     @param rect the rectangle of the first line without any spacing
 */
 - (float)paragraphSpacingBeforeGlyphAtIndex:(unsigned)glyphIndex withProposedLineFragmentRect:(CGRect)rect

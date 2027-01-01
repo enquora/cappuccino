@@ -164,14 +164,14 @@ CPSelectByParagraph = 2;
         _insertionPointColor = [CPColor blackColor];
 
         /*
-            2026-12-24: Problem: a text view made for a text that was already there gave the whole text
-            the system font. Cause: this method sent -setFont:, which changes all of the text. The
-            text now keeps its fonts.
+            Preserves the formatting of any text already in aContainer, since
+            -setFont: and -setTextColor: reformat the entire text.
         */
         _textColor = [CPColor blackColor];
         _font = [CPFont systemFontOfSize:12.0];
 
         _typingAttributes = [[CPDictionary alloc] initWithObjects:[_font, _textColor] forKeys:[CPFontAttributeName, CPForegroundColorAttributeName]];
+        [_layoutManager _attributesForExtraLineFragmentDidChange:[self _attributesForExtraLineFragment]];
     }
 
     return self;
@@ -479,10 +479,10 @@ CPSelectByParagraph = 2;
         [newContainer setTextView:self];
 }
 
-/* @ignore
-    Looks up the layout manager and the text storage of the text container. The text container sends
-    this message when it is given another layout manager, and the layout manager when it is given
-    another text storage. The text view has neither while they are not connected.
+/*
+    Synchronizes the text view with its text container's layout manager and text
+    storage, which are nil while not connected. Must be sent after either is
+    replaced.
 */
 - (void)_textObjectsDidChange
 {
@@ -493,21 +493,23 @@ CPSelectByParagraph = 2;
     [_textStorage setFont:[self font]];
     [_textStorage setForegroundColor:_textColor];
 
-    /* Discards the composition, if any. Its marked text remains in the former text storage. */
+    // Discards any composition, since its marked text remains in the former text storage.
     if (_textStorage !== formerTextStorage)
         [self _endComposition];
 
-    // The selection stays inside the text, as in -setString:.
+    // Keeps the selection within the text, which can be shorter than the former one.
     var length = [_textStorage length] || 0;
 
     if (CPMaxRange(_selectionRange) > length)
         [self setSelectedRange:CPMakeRange(length, 0)];
 
-    // The new text can have another paragraph style, and the new text container another width.
+    [_layoutManager _attributesForExtraLineFragmentDidChange:[self _attributesForExtraLineFragment]];
+
+    // Updates the ruler, since the paragraph style and the text container's width can differ.
     [self _updateRulerIfClient];
     [self setNeedsDisplay:YES];
 
-    /* Updates the current input context. A text view without a text storage has none. */
+    // Updates the current input context, which the text view has only with a text storage.
     [[_CPInputManager sharedInputManager] updateContext];
 }
 

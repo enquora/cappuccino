@@ -300,23 +300,18 @@
     var range = CPMakeRange(aRange.location, 0),
         rect;
 
-    if (![_textStorage length])
-        rect = [self _caretRect];
-    else
+    if (aRange.length && aRange.location < [self _endOfLaidOutText])
     {
-        if (aRange.length && aRange.location < [self _endOfLaidOutText])
-        {
-            var lineRange = CPMakeRange(0, 0);
+        var lineRange = CPMakeRange(0, 0);
 
-            [_layoutManager lineFragmentRectForGlyphAtIndex:aRange.location effectiveRange:lineRange];
-            range = CPIntersectionRange(aRange, lineRange);
-            rect = [_layoutManager boundingRectForGlyphRange:range inTextContainer:_textContainer];
-        }
-        else
-            rect = [self _insertionPointRectAtLocation:aRange.location];
-
-        rect = CGRectOffset(rect, _textContainerOrigin.x, _textContainerOrigin.y);
+        [_layoutManager lineFragmentRectForGlyphAtIndex:aRange.location effectiveRange:lineRange];
+        range = CPIntersectionRange(aRange, lineRange);
+        rect = [_layoutManager boundingRectForGlyphRange:range inTextContainer:_textContainer];
     }
+    else
+        rect = [self _insertionPointRectAtLocation:aRange.location];
+
+    rect = CGRectOffset(rect, _textContainerOrigin.x, _textContainerOrigin.y);
 
     if (!range.length)
         rect.size.width = 0.0;

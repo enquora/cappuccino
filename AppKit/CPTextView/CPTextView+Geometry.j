@@ -249,22 +249,16 @@ var _CPLengthWithinLimits = function(aLength, aMinimum, aMaximum)
     return size;
 }
 
-/* @ignore
-    Returns the rectangle that the lines use in the text container, with the empty line after a final line end.
-
-    2026-12-25: Problem: a text view that shares its text with others took the wrong height, and one that is resized
-    horizontally was too narrow for its text. Cause: the text was measured by the first and the last characters of the
-    whole text, which can be in another text container. The width left out the last character and the line fragment
-    padding. The used rectangle of a text container holds all its lines.
+/*
+    Returns the area the text view must fit: the used rectangles of all lines in
+    its own text container, including the extra line fragment.
 */
 - (CGRect)_usedRectOfText
 {
-    // Reading the used rectangle does not lay the text out.
+    // Prevents measuring an outdated layout, since reading the used rectangle does not lay out the text.
     [_layoutManager ensureLayoutForTextContainer:_textContainer];
 
-    // An empty text has no line. The layout manager gives a small rectangle for it.
-    var rect = [_layoutManager numberOfCharacters] ? [_layoutManager usedRectForTextContainer:_textContainer]
-                                                   : [_layoutManager boundingRectForGlyphRange:CPMakeRange(0, 0) inTextContainer:_textContainer];
+    var rect = [_layoutManager usedRectForTextContainer:_textContainer];
 
     if ([_layoutManager extraLineFragmentTextContainer] === _textContainer)
         rect = CGRectUnion(rect, [_layoutManager extraLineFragmentUsedRect]);
@@ -302,17 +296,18 @@ var _CPLengthWithinLimits = function(aLength, aMinimum, aMaximum)
 // MARK: -
 // MARK: The place of the insertion point
 
-/* @ignore
-    Returns where the insertion point stands at aLocation: at the left side of the character there, after the last
-    character that is laid out, or on the empty last line. Beside a character, the rectangle has the height of the line
-    and the width of the character.
+/*
+    Returns the rectangle whose left edge marks the insertion point at
+    aLocation: beside that character, past the last laid-out character, or on the
+    extra line fragment. When beside a character, its height matches the line
+    and its width matches the character.
 */
 - (CGRect)_insertionPointRectAtLocation:(int)aLocation
 {
     if ([self _isOnEmptyLastLineAtLocation:aLocation])
         return [self _insertionPointRectOnEmptyLastLine];
 
-    // Without a layout manager there is no text, and no rectangle.
+    // Substitutes an empty rectangle if there is no layout manager.
     var range = CPMakeRange([self _indexOfLaidOutCharacterAtLocation:aLocation], 1),
         rect = [_layoutManager boundingRectForGlyphRange:range inTextContainer:_textContainer] || CGRectMakeZero();
 
@@ -322,15 +317,12 @@ var _CPLengthWithinLimits = function(aLength, aMinimum, aMaximum)
     return rect;
 }
 
-/* @ignore
-    Returns the rectangle of the insertion point on the empty line after a final line break. Like text, the insertion
-    point stands after the line fragment padding.
+/*
+    Returns the rectangle of the insertion point on the extra line fragment: at
+    the place of text typed there, after the line fragment padding.
 */
 - (CGRect)_insertionPointRectOnEmptyLastLine
 {
-    // Reading the rectangle of the empty line does not lay the text out.
-    [_layoutManager ensureLayoutForTextContainer:_textContainer];
-
     var rect = [_layoutManager extraLineFragmentUsedRect];
 
     rect.origin.x += [_textContainer lineFragmentPadding];
@@ -339,21 +331,19 @@ var _CPLengthWithinLimits = function(aLength, aMinimum, aMaximum)
     return rect;
 }
 
-/* @ignore
-    Returns YES if aLocation is on the empty line after a final line break. This line has no characters. It
-    does not exist if the last text container already has its maximum number of lines.
+/*
+    Reports whether aLocation is on the extra line fragment, the empty line in an
+    empty document or after a trailing line terminator.
 */
 - (BOOL)_isOnEmptyLastLineAtLocation:(int)aLocation
 {
-    var length = [_layoutManager numberOfCharacters];
-
-    if (!length || aLocation < length || ![_textStorage _isLineEndAtIndex:length - 1])
+    if (aLocation < [_layoutManager numberOfCharacters])
         return NO;
 
-    var lastContainer = [[_layoutManager textContainers] lastObject],
-        maximumNumberOfLines = [lastContainer maximumNumberOfLines];
+    // Prevents finding an outdated extra line fragment, since reading it does not lay out the text.
+    [_layoutManager ensureLayoutForTextContainer:_textContainer];
 
-    return !maximumNumberOfLines || [_layoutManager _numberOfLinesInTextContainer:lastContainer] < maximumNumberOfLines;
+    return !![_layoutManager extraLineFragmentTextContainer];
 }
 
 /* @ignore

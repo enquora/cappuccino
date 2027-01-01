@@ -434,11 +434,28 @@
     _mouseDownOldSelection = nil;
 }
 
-/* @ignore
-    Tells the delegate that the text typed next has other attributes.
+/*
+    Returns the attributes for text typed on the empty line in an empty document
+    or after a trailing line terminator: the typing attributes when the insertion
+    point sits at the end of the text, otherwise those of the final character.
+*/
+- (CPDictionary)_attributesForExtraLineFragment
+{
+    var length = [_textStorage length];
+
+    if (!length || (!_selectionRange.length && _selectionRange.location >= length))
+        return _typingAttributes;
+
+    return [_textStorage attributesAtIndex:length - 1 effectiveRange:nil];
+}
+
+/*
+    Applies the typing attributes to the extra line fragment, and posts the
+    notification of their change.
 */
 - (void)_didChangeTypingAttributes
 {
+    [_layoutManager _attributesForExtraLineFragmentDidChange:[self _attributesForExtraLineFragment]];
     [[CPNotificationCenter defaultCenter] postNotificationName:CPTextViewDidChangeTypingAttributesNotification object:self];
 }
 

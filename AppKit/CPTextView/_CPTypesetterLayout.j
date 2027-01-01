@@ -71,7 +71,7 @@
         _top = 0.0;
         _numberOfLines = 0;
         _maximumNumberOfLines = -1;
-        _isFinished = ![_textStorage length];
+        _isFinished = ![[aLayoutManager textContainers] count];
     }
 
     return self;
@@ -108,12 +108,18 @@
 }
 
 /*
-    Moves below the line that ends before the next glyph, into the next text
-    container if that line fills its own or ends it with a container break.
-    Finishes the pass if no text container has room for another line.
+    Selects the next line's text container and top edge (or terminates layout)
+    from the action of the preceding line's final character.
 */
 - (void)_moveBelowLineEndingWithAction:(CPControlCharacterAction)anAction
 {
+    // Unterminated trailing text admits no following line.
+    if (_nextGlyphIndex >= [_textStorage length] && !_CPIsLineEndAction(anAction))
+    {
+        _isFinished = YES;
+        return;
+    }
+
     _top = CGRectGetMaxY([_layoutManager lineFragmentRectForGlyphAtIndex:_nextGlyphIndex - 1 effectiveRange:nil withoutAdditionalLayout:YES]);
     _isFirstLineInContainer = NO;
 
@@ -125,6 +131,7 @@
     if (endsContainer && _containerIndex < [[_layoutManager textContainers] count] - 1)
         [self _useNextTextContainer];
     else
+        // The last text container retains overflowing lines, up to its maximum number of lines.
         _isFinished = isFull;
 }
 
@@ -171,11 +178,6 @@
 
     _nextGlyphIndex = lastIndex + 1;
     _numberOfLines++;
-
-    // Unterminated trailing text admits no following line.
-    if (_nextGlyphIndex >= [_textStorage length] && ![_paragraph endsLineAtIndex:lastIndex])
-        return;
-
     _numberOfLinesInContainer++;
     [self _moveBelowLineEndingWithAction:[_paragraph actionAtIndex:lastIndex]];
 }
@@ -190,6 +192,17 @@
 - (void)beginParagraphWithTypesetter:(CPTypesetter)aTypesetter
 {
     var start = [_CPTypesetterParagraph startOfParagraphAtIndex:_nextGlyphIndex inTextStorage:_textStorage typesetter:aTypesetter];
+
+    /*
+        No character or separator exists at the end of the text, so fall back to
+        the paragraph style for text typed there, or else the default style.
+    */
+    if (start >= [_textStorage length])
+    {
+        _paragraphStyle = [[aTypesetter attributesForExtraLineFragment] objectForKey:CPParagraphStyleAttributeName] || [CPParagraphStyle defaultParagraphStyle];
+        _paragraph = [[_CPTypesetterParagraph alloc] initEmptyParagraphAtLocation:start style:_paragraphStyle];
+        return;
+    }
 
     _paragraph = [[_CPTypesetterParagraph alloc] initWithTextStorage:_textStorage location:start typesetter:aTypesetter];
     _paragraphStyle = [_textStorage attribute:CPParagraphStyleAttributeName atIndex:start effectiveRange:nil] || [CPParagraphStyle defaultParagraphStyle];

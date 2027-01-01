@@ -24,8 +24,10 @@
 @import <Foundation/CPRange.j>
 @import <Foundation/CPString.j>
 
+@import "CPParagraphStyle.j"
 @import "CPPlatformString.j"
 @import "CPStringDrawing.j"
+@import "CPText.j"
 @import "CPTextStorage.j"
 @import "_CPControlCharacters.j"
 @import "_CPLineBreakClasses.js"
@@ -185,6 +187,28 @@ var Segment = function(aLocation, aMeasuringLocation, aFont, aSpacing)
     return self;
 }
 
+/*
+    Initializes a paragraph without any characters, not even a separator, which
+    exists only at the end of the text: in an empty document or after a trailing
+    paragraph separator. Resolves a natural writing direction to left-to-right,
+    since no letter determines it.
+*/
+- (id)initEmptyParagraphAtLocation:(unsigned)aLocation style:(CPParagraphStyle)aParagraphStyle
+{
+    if (self = [super init])
+    {
+        var isRightToLeft = [aParagraphStyle baseWritingDirection] === CPWritingDirectionRightToLeft;
+
+        _range = CPMakeRange(aLocation, 0);
+        _separatorRange = CPMakeRange(aLocation, 0);
+        _writingDirection = isRightToLeft ? CPWritingDirectionRightToLeft : CPWritingDirectionLeftToRight;
+        _string = @"";
+        _characters = [];
+    }
+
+    return self;
+}
+
 // MARK: -
 // MARK: Range
 
@@ -242,16 +266,12 @@ var Segment = function(aLocation, aMeasuringLocation, aFont, aSpacing)
 // MARK: Lines
 
 /*
-    Returns whether the character at anIndex is a line terminator, as determined by
-    its control character action.
+    Reports whether the character at anIndex is a line terminator, as determined by
+    the typesetter's action for it.
 */
 - (BOOL)endsLineAtIndex:(unsigned)anIndex
 {
-    var action = [self actionAtIndex:anIndex];
-
-    return action === CPControlCharacterActionLineBreak ||
-           action === CPControlCharacterActionParagraphBreak ||
-           action === CPControlCharacterActionContainerBreak;
+    return _CPIsLineEndAction([self actionAtIndex:anIndex]);
 }
 
 /*

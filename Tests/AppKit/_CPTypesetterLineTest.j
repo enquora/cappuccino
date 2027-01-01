@@ -455,6 +455,69 @@
     }
 }
 
+// MARK: The empty line after the text
+
+- (void)testOnlyAnEmptyOrTerminatedTextHasAnExtraLineFragment
+{
+    var strings = [@"", @"a", @"a ", @"a\n", @"a\u2028", @"a\u000C"],
+        expectedResults = [YES, NO, NO, YES, YES, YES];
+
+    for (var i = 0; i < strings.length; i++)
+    {
+        [self layOutString:strings[i] style:[self styleWithAlignment:CPLeftTextAlignment]];
+
+        [self assert:expectedResults[i] equals:!![layoutManager extraLineFragmentTextContainer] message:@"text " + i];
+    }
+}
+
+- (void)testTheExtraLineFragmentIsAligned
+{
+    var alignments = [CPLeftTextAlignment, CPCenterTextAlignment, CPRightTextAlignment, CPJustifiedTextAlignment, CPNaturalTextAlignment],
+        expectedPositions = [0.0, 50.0, 100.0, 0.0, 0.0];
+
+    for (var i = 0; i < alignments.length; i++)
+    {
+        [self layOutString:@"a\n" style:[self styleWithAlignment:alignments[i]]];
+
+        [self assert:CPStringFromRect(CGRectMake(expectedPositions[i], 11.0, 10.0, 11.0))
+              equals:CPStringFromRect([layoutManager extraLineFragmentUsedRect])
+             message:@"alignment " + alignments[i]];
+    }
+}
+
+/*
+    Verifies that the extra line fragment starts a new paragraph after a line
+    feed (applying paragraph spacing before and first-line indent), yet continues
+    the current paragraph after a line separator (U+2028) or container break
+    (U+000C).
+*/
+- (void)testTheExtraLineFragmentHasTheIndentAndSpacingOfItsParagraph
+{
+    var strings = [@"a\n", @"a\u2028", @"a\u000C"],
+        expectedRects = [CGRectMake(0.0, 18.0, 110.0, 14.0), CGRectMake(0.0, 11.0, 110.0, 11.0), CGRectMake(0.0, 0.0, 110.0, 11.0)],
+        expectedUsedRects = [CGRectMake(20.0, 21.0, 10.0, 11.0), CGRectMake(40.0, 11.0, 10.0, 11.0), CGRectMake(40.0, 0.0, 10.0, 11.0)];
+
+    containerHeights = [1e7, 1e7];
+
+    for (var i = 0; i < strings.length; i++)
+    {
+        [self layOutString:strings[i] style:[self styleWithIndentsAndSpacing]];
+
+        [self assert:CPStringFromRect(expectedRects[i]) equals:CPStringFromRect([layoutManager extraLineFragmentRect]) message:@"text " + i];
+        [self assert:CPStringFromRect(expectedUsedRects[i]) equals:CPStringFromRect([layoutManager extraLineFragmentUsedRect]) message:@"text " + i];
+    }
+}
+
+- (void)testDeletingTheTextLeavesOnlyTheExtraLineFragment
+{
+    [self layOutString:@"a\nb\n" style:[self styleWithAlignment:CPLeftTextAlignment]];
+    [self replaceCharactersInRange:CPMakeRange(0, 4) withString:@""];
+
+    [self assert:[] equals:[self descriptionsOfLines]];
+    [self assert:[[layoutManager textContainers] firstObject] same:[layoutManager extraLineFragmentTextContainer]];
+    [self assert:0.0 equals:CGRectGetMinY([layoutManager extraLineFragmentRect])];
+}
+
 // MARK: The layout in progress
 
 - (void)testALayoutEndsAfterItsMaximumNumberOfLines

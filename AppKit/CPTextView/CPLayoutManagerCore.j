@@ -94,7 +94,7 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     CPTypesetter    _typesetter             @accessors(readonly, property=typesetter);
 
     CPMutableArray  _lineFragments;
-    JSObject        _extraLineFragment;     // the rectangles and the text container of the empty line after a last line end
+    JSObject        _extraLineFragment;     // the trailing empty line, nil if there is none
 
     /*
         Let a layout pass reuse the preceding layout's trailing lines and extra line
@@ -201,12 +201,10 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
         [_delegate layoutManagerDidInvalidateLayout:self];
 }
 
-/* @ignore
-    Tells the delegate which text containers have been laid out.
-
-    The delegate can change the text containers, which lays the text out again. It has then been told of the new layout
-    already, and the rest of these messages is out of date.
-    @param anIndex the index of the character at which the layout began
+/*
+    Notifies the delegate of each text container laid out from the character at
+    anIndex on, stopping once the delegate invalidates or repeats the layout, which
+    makes the remaining notifications obsolete.
 */
 - (void)_sendDelegateDidCompleteLayoutFromCharacterAtIndex:(unsigned)anIndex
 {
@@ -219,8 +217,9 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
         firstContainer = [self textContainerForGlyphAtIndex:anIndex effectiveRange:nil withoutAdditionalLayout:YES],
         lastContainer = [self extraLineFragmentTextContainer] || [[_lineFragments lastObject] textContainer],
 
-        // An empty text has no line. It begins and ends in the first text container.
         lastIndex = lastContainer ? [_textContainers indexOfObjectIdenticalTo:lastContainer] : 0,
+
+        // Begins an empty text at its extra line fragment, since it has no glyph with a text container.
         firstIndex = firstContainer ? [_textContainers indexOfObjectIdenticalTo:firstContainer] : lastIndex;
 
     for (var i = firstIndex; i <= lastIndex; i++)

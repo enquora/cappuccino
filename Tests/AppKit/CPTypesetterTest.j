@@ -2390,7 +2390,9 @@
 }
 
 /*
-    The typesetter asks about the first line of the second paragraph, and never about the first line of the text.
+    Verifies that a subclass determines the space before the second paragraph,
+    including an empty one (the extra line fragment), and is never asked about the
+    first line of the text.
 */
 - (void)testASubclassCanChangeTheSpaceBeforeAParagraph
 {
@@ -2402,6 +2404,11 @@
     [self assert:[11.0, 18.0, 18.0, 11.0, 15.0] equals:[self verticalPlaceOfLineAtIndex:2]];
     [self assert:@"2 " + CPStringFromRect(CGRectMake(0.0, 11.0, 300.0, 11.0)) equals:[[typesetter questions] lastObject]];
     [self assertTrue:[typesetter questions].every(function(aQuestion) { return aQuestion.indexOf("2 ") === 0; })];
+
+    // Extends the same space to the empty line after the text, whose index is the number of glyphs.
+    [self layOutString:@"a\n" attachments:[] style:[self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0]];
+    [self assert:7.0 equals:CGRectGetMinY([layoutManager extraLineFragmentUsedRect]) - CGRectGetMinY([layoutManager extraLineFragmentRect])];
+    [self assert:0 equals:[[typesetter questions] lastObject].indexOf("2 ")];
 }
 
 /*

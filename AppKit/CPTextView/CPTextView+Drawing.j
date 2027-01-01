@@ -189,38 +189,29 @@
     [_caret setVisible:flag];
 }
 
-/* @ignore
-    Returns the rectangle in which the insertion point is drawn. Beside a character it begins at the top of the
-    character, and is 2 points higher than the size of its font.
-
-    FIXME: The text container inset is missing on the empty last line, and in an empty text its width.
-*/
 - (CGRect)_caretRect
 {
-    if (![_layoutManager numberOfCharacters])
-    {
-        var typingFont = [_typingAttributes objectForKey:CPFontAttributeName] || [self font];
+    return [self _caretRectAtLocation:_selectionRange.location];
+}
 
-        // Like the empty line after text, the insertion point starts inside the line fragment padding.
-        return CGRectMake(MAX(1.0, [_textContainer lineFragmentPadding]), ([typingFont ascender] - [typingFont descender]) * 0.5 + _textContainerOrigin.y, 1, [typingFont size]);
-    }
+/*
+    Returns the drawing rectangle for the insertion point at aLocation, anchored
+    to the top of the character there (or of text typed on the trailing empty
+    line), with its height exceeding the font size by 2 points.
+*/
+- (CGRect)_caretRectAtLocation:(int)aLocation
+{
+    var isOnEmptyLastLine = [self _isOnEmptyLastLineAtLocation:aLocation],
+        index = isOnEmptyLastLine ? aLocation : [self _indexOfLaidOutCharacterAtLocation:aLocation],
+        attributes = isOnEmptyLastLine ? [self _attributesForExtraLineFragment] : [_textStorage attributesAtIndex:index effectiveRange:nil],
+        font = [attributes objectForKey:CPFontAttributeName] || [self font],
+        rect = [self _insertionPointRectAtLocation:aLocation];
 
-    var location = _selectionRange.location,
-        rect = [self _insertionPointRectAtLocation:location];
-
-    if ([self _isOnEmptyLastLineAtLocation:location])
-    {
-        // At least 1 point in, so that the insertion point can be seen without padding.
-        rect.origin.x = MAX(1.0, rect.origin.x);
-
-        return rect;
-    }
-
-    var index = [self _indexOfLaidOutCharacterAtLocation:location],
-        font = [_textStorage attribute:CPFontAttributeName atIndex:index effectiveRange:nil] || [self font];
-
-    // On a line with a larger font or an image, the character begins below the top of the line. A character that is
-    // higher than the maximum line height begins above the line.
+    /*
+        Aligns with the character's top edge: lower than the top of a line
+        carrying a larger font or attachment, yet higher than a line clamped to
+        its maximum height.
+    */
     rect.origin.y += [_layoutManager _characterOffsetAtLocation:index];
     rect.size.width = MAX(1.0, rect.size.width);
     rect.size.height = MAX(1.0, [font size]) + 2;

@@ -142,13 +142,14 @@
     [_layoutManager invalidateDisplayForGlyphRange:_selectionRange];
 }
 
-/* @ignore
-    Brings the insertion point, the typing attributes, the ruler and the panels in line with the new selection, and
-    tells the delegate.
+/*
+    Synchronizes the insertion point, typing attributes, ruler, panels, and extra
+    line fragment with the new selection, and posts the notification of its
+    change.
 */
 - (void)_didSelectRange:(CPRange)aRange afterRange:(CPRange)formerRange overwriteTypingAttributes:(BOOL)overwritesTypingAttributes
 {
-    // When the pointer is released, the selection is new if it is another one than before the press.
+    // Recognizes a selection made by dragging, since dragging changes formerRange before the mouse is released.
     var isNewSelection = !CPEqualRanges(aRange, formerRange) || (_mouseDownOldSelection && !CPEqualRanges(aRange, _mouseDownOldSelection));
 
     if ([self _isFirstResponder])
@@ -159,10 +160,12 @@
         if (overwritesTypingAttributes && _placeholderString == nil)
             [self setTypingAttributes:[self _typingAttributesForSelectionRange:aRange]];
 
-        // The ruler shows the paragraph style at the selection, and the Font menu shows the font there.
         [self updateRuler];
         [self updateFontPanel];
     }
+
+    // Updates the extra line fragment, whose attributes change when the insertion point reaches or leaves it.
+    [_layoutManager _attributesForExtraLineFragmentDidChange:[self _attributesForExtraLineFragment]];
 
     if ([_textStorage length])
         [self _updateColorPanelWithColor:[self _textColorAtLocation:_selectionRange.location]];

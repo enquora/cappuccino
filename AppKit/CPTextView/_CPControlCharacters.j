@@ -76,16 +76,19 @@ function _CPDefaultActionForControlCharacter(aCharCode)
     }
 }
 
+function _CPIsLineEndAction(anAction)
+{
+    return anAction === CPControlCharacterActionLineBreak ||
+           anAction === CPControlCharacterActionParagraphBreak ||
+           anAction === CPControlCharacterActionContainerBreak;
+}
+
 /*
     Reports whether a character's default action terminates its line.
 */
 function _CPIsLineEndCharacter(aCharCode)
 {
-    var action = _CPDefaultActionForControlCharacter(aCharCode);
-
-    return action === CPControlCharacterActionLineBreak ||
-           action === CPControlCharacterActionParagraphBreak ||
-           action === CPControlCharacterActionContainerBreak;
+    return _CPIsLineEndAction(_CPDefaultActionForControlCharacter(aCharCode));
 }
 
 /*

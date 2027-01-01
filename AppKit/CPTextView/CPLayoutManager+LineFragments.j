@@ -89,6 +89,18 @@
     _extraLineFragment = textContainer ? {fragmentRect: CGRectMakeCopy(rect), usedRect: CGRectMakeCopy(usedRect), textContainer: textContainer} : nil;
 }
 
+/*
+    Stores the properties that other lines derive from their characters, since the
+    extra line fragment has none: the attributes it was laid out with, for
+    detecting a change of style, and the distance from the top of its used
+    rectangle down to the top of typed text, for placing the insertion point.
+*/
+- (void)_setExtraLineFragmentAttributes:(CPDictionary)someAttributes characterOffset:(double)anOffset
+{
+    _extraLineFragment.attributes = someAttributes;
+    _extraLineFragment.characterOffset = anOffset;
+}
+
 // MARK: -
 // MARK: Finding lines
 
@@ -127,13 +139,6 @@
 - (CPArray)_lineFragmentsInTextContainer:(CPTextContainer)aTextContainer
 {
     return _lineFragments.filter(function(aFragment) { return [aFragment textContainer] === aTextContainer; });
-}
-
-- (unsigned)_numberOfLinesInTextContainer:(CPTextContainer)aTextContainer
-{
-    [self _ensureLayout];
-
-    return [self _lineFragmentsInTextContainer:aTextContainer].length;
 }
 
 - (unsigned)_numberOfLinesInTextContainer:(CPTextContainer)aTextContainer beforeGlyphAtIndex:(unsigned)anIndex
@@ -182,8 +187,8 @@
 }
 
 /*!
-    Returns the rectangle of the empty line after a text that ends with a line end. This method does not lay
-    the text out, nor do \c -extraLineFragmentUsedRect and \c -extraLineFragmentTextContainer.
+    Returns the rectangle of the empty line in an empty document or after a trailing line terminator. This method does
+    not lay the text out, nor do \c -extraLineFragmentUsedRect and \c -extraLineFragmentTextContainer.
 */
 - (CGRect)extraLineFragmentRect
 {
@@ -245,11 +250,16 @@
     return [[_lineFragments _objectWithGlyphAtIndex:index] locationOfGlyphAtIndex:index] || CGPointMakeZero();
 }
 
-/* @ignore
-    Returns the distance from the top of the used rectangle of its line down to the top of the character at aLocation.
+/*
+    Returns the distance from the top of a line's used rectangle down to the top
+    of the character at aLocation, or of text typed on the extra line fragment if
+    aLocation is the end of the text.
 */
 - (double)_characterOffsetAtLocation:(unsigned)aLocation
 {
+    if (_extraLineFragment && aLocation >= [self numberOfCharacters])
+        return _extraLineFragment.characterOffset || 0.0;
+
     return [[_lineFragments _objectWithGlyphAtIndex:aLocation] offsetOfGlyphAtIndex:aLocation] || 0.0;
 }
 
@@ -404,9 +414,6 @@
 - (CGRect)boundingRectForGlyphRange:(CPRange)aRange inTextContainer:(CPTextContainer)container
 {
     [self _ensureLayout];
-
-    if (![self numberOfGlyphs])
-        return CGRectMake(0, 0, 1, 12);    // crude hack to give a cursor in an empty doc.
 
     var rect = nil;
 

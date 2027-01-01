@@ -45,7 +45,8 @@ var Ellipsis = @"\u2026";
 /*
     Places a given character range as one immutable line. Alignment,
     justification, and truncation apply to its visible text; trailing white
-    space and the line terminator may hang past the trailing margin.
+    space and the line terminator may hang past the trailing margin. An empty
+    range at the end of the text makes it the extra line fragment.
 */
 @implementation _CPTypesetterLine : CPObject
 {
@@ -70,6 +71,9 @@ var Ellipsis = @"\u2026";
 
     CPArray                 _advancements;      // objects with the width, height, and descent of each glyph
     CPArray                 _attachments;       // objects with a view and its size
+
+    BOOL                    _isExtraLineFragment;
+    CPDictionary            _extraLineFragmentAttributes;
 
     float                   _wordSpacing;       // width that justification adds to each space
     unsigned                _justifiedLocation;
@@ -115,6 +119,7 @@ var Ellipsis = @"\u2026";
         _range = CPMakeRangeCopy(aRange);
         _textContainer = [aLayout textContainer];
         _textStorage = [aLayout textStorage];
+        _isExtraLineFragment = !_range.length && _range.location >= [_textStorage length];
         _paragraph = [aLayout paragraph];
         _paragraphStyle = [aLayout paragraphStyle];
         _lineBreakMode = [aLayout lineBreakMode];
@@ -135,6 +140,16 @@ var Ellipsis = @"\u2026";
 
 - (void)storeInLayoutManager:(CPLayoutManager)aLayoutManager
 {
+    if (_isExtraLineFragment)
+    {
+        var topOfText = CGRectGetMinY(_lineFragmentRect) + _location.y - _ascent;
+
+        [aLayoutManager setExtraLineFragmentRect:_lineFragmentRect usedRect:_usedRect textContainer:_textContainer];
+        [aLayoutManager _setExtraLineFragmentAttributes:_extraLineFragmentAttributes
+                                        characterOffset:topOfText - CGRectGetMinY(_usedRect)];
+        return;
+    }
+
     var fragment = [aLayoutManager _appendNewLineFragmentInTextContainer:_textContainer forGlyphRange:_range];
 
     [fragment setClipped:_isClipped];
@@ -183,12 +198,32 @@ var Ellipsis = @"\u2026";
     _visibleTextWidth = [measurement visibleEndPosition] - _leadingIndent;
 
     [self _readGlyphsFromMeasurement:measurement];
+
+    if (_isExtraLineFragment)
+    {
+        _extraLineFragmentAttributes = [aTypesetter attributesForExtraLineFragment];
+        [self _fitFontOfAttributes:_extraLineFragmentAttributes];
+    }
 }
 
 /*
-    Pairs each glyph's width with its vertical metrics and extends the line to
-    fit every character, so an attachment or line terminator also reserves room
-    for its font.
+    Expands the line's height to cover the font of someAttributes, and returns
+    the font's vertical metrics.
+*/
+- (JSObject)_fitFontOfAttributes:(CPDictionary)someAttributes
+{
+    var metrics = [[self class] metricsForAttributes:someAttributes textStorage:_textStorage];
+
+    _ascent = MAX(_ascent, metrics.ascent);
+    _depth = MAX(_depth, metrics.depth);
+
+    return metrics;
+}
+
+/*
+    Pairs each glyph's advance width with its vertical metrics and expands the
+    line's height to cover every character, reserving font space for attachments
+    and line terminators alike.
 */
 - (void)_readGlyphsFromMeasurement:(_CPTypesetterLineMeasurement)aMeasurement
 {
@@ -207,10 +242,7 @@ var Ellipsis = @"\u2026";
         if (!CPLocationInRange(index, attributesRange))
         {
             attributes = [_textStorage attributesAtIndex:index effectiveRange:attributesRange];
-            metrics = [[self class] metricsForAttributes:attributes textStorage:_textStorage];
-
-            _ascent = MAX(_ascent, metrics.ascent);
-            _depth = MAX(_depth, metrics.depth);
+            metrics = [self _fitFontOfAttributes:attributes];
         }
 
         var advancement = {width: widths[index - _range.location], height: metrics.ascent, descent: metrics.descent};
@@ -393,7 +425,7 @@ var Ellipsis = @"\u2026";
         top = [aLayout top],
         lineHeight = [self _lineHeight],
         proposedRect = CGRectMake(0.0, top, containerWidth, lineHeight),
-        lastIndex = CPMaxRange(_range) - 1,
+        lastIndex = MAX(_range.location, CPMaxRange(_range) - 1),
         usedHeight = lineHeight + [aTypesetter lineSpacingAfterGlyphAtIndex:lastIndex withProposedLineFragmentRect:proposedRect],
         spaceBefore = 0.0,
         spaceAfter = 0.0;
@@ -401,7 +433,7 @@ var Ellipsis = @"\u2026";
     if ([aLayout isFirstLineOfParagraph] && ![aLayout isFirstLineInContainer])
         spaceBefore = [aTypesetter paragraphSpacingBeforeGlyphAtIndex:_range.location withProposedLineFragmentRect:proposedRect];
 
-    if ([_paragraph actionAtIndex:lastIndex] === CPControlCharacterActionParagraphBreak)
+    if (_range.length && [_paragraph actionAtIndex:lastIndex] === CPControlCharacterActionParagraphBreak)
         spaceAfter = [aTypesetter paragraphSpacingAfterGlyphAtIndex:lastIndex withProposedLineFragmentRect:proposedRect];
 
     // Clamps the used rectangle, as overwide text would extend it past the line fragment rectangle.
