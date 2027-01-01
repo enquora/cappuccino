@@ -60,7 +60,8 @@
     all other modes             past the margin, at the line terminator
 
     The Unicode line breaking rules determine where a word begins. Word wrapping
-    divides a word only if it is longer than an entire line.
+    divides a word only if it is longer than an entire line, or if the typesetter
+    rejects every break opportunity in the line.
 */
 - (CPRange)rangeOfLineStartingAtIndex:(unsigned)aLineStart
                         leadingIndent:(float)aLeadingIndent
@@ -76,7 +77,7 @@
         wraps = breaksAtWords || aLineBreakMode === CPLineBreakByCharWrapping,
         maximumPosition = wraps ? aTrailingMargin : Infinity,
         end = aLineStart,
-        lastOpportunity = CPNotFound;
+        opportunities = [];
 
     do
     {
@@ -91,8 +92,11 @@
 
         if (position > maximumPosition + _CPTypesetterRoundingTolerance)
         {
-            if (lastOpportunity !== CPNotFound)
-                end = lastOpportunity;
+            while (opportunities.length && ![_typesetter shouldBreakLineByWordBeforeCharacterAtIndex:opportunities[opportunities.length - 1]])
+                opportunities.pop();
+
+            if (opportunities.length)
+                end = opportunities.pop();
 
             break;
         }
@@ -100,7 +104,7 @@
         end = CPMaxRange([measurement range]);
 
         if (breaksAtWords && [_paragraph isBreakOpportunityAtIndex:end])
-            lastOpportunity = end;
+            opportunities.push(end);
     }
     while (end < CPMaxRange([_paragraph range]) && ![_paragraph endsLineAtIndex:end - 1]);
 

@@ -160,7 +160,7 @@ _CPTypesetterRoundingTolerance = 0.001;
 - (void)_beginColumnWithTab
 {
     _visibleEndPositionBeforeColumn = [self visibleEndPosition];
-    _tabStop = [_typesetter textTabForWidth:_endPosition writingDirection:[_paragraph writingDirection]];
+    _tabStop = [_typesetter textTabForGlyphLocation:_endPosition writingDirection:[_paragraph writingDirection] maxLocation:_trailingMargin];
     _terminator = [_tabStop _columnTerminator];
     _tabIndex = _advancements.length;
 

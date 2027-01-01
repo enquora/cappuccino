@@ -30,7 +30,9 @@
 @import <AppKit/_CPTypesetterParagraph.j>
 
 /*
-    Left tab stops are 25 points apart, and attachments are 30 points wide.
+    Enables tests of the line breaker without a layout manager, by answering its
+    questions with fixed values: left tab stops are 25 points apart, and
+    attachments are 30 points wide.
 */
 @implementation _CPTypesetterLineBreakerTestTypesetter : CPTypesetter
 {
@@ -50,9 +52,9 @@
     return _CPDefaultActionForControlCharacter(_string.charCodeAt(anIndex));
 }
 
-- (CPTextTab)textTabForWidth:(double)aWidth writingDirection:(CPWritingDirection)aDirection
+- (CPTextTab)textTabForGlyphLocation:(float)glyphLocation writingDirection:(CPWritingDirection)direction maxLocation:(float)maxLocation
 {
-    return [[CPTextTab alloc] initWithType:CPLeftTabStopType location:(FLOOR(aWidth / 25.0) + 1) * 25.0];
+    return [[CPTextTab alloc] initWithType:CPLeftTabStopType location:(FLOOR(glyphLocation / 25.0) + 1) * 25.0];
 }
 
 - (CGRect)_boundsForGlyphAtIndex:(unsigned)anIndex atPosition:(float)aPosition

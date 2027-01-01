@@ -30,8 +30,10 @@
 @import <AppKit/_CPTypesetterParagraph.j>
 
 /*
-    Attachments are 30 points wide, and so are vertical tabs, which have the
-    action Whitespace here. Records the position of each of them.
+    Enables tests of the measurement without a layout manager, by answering its
+    questions with fixed values and recording the positions it asks for:
+    attachments are 30 points wide, and so are vertical tabs, which have the
+    action Whitespace here.
 */
 @implementation _CPTypesetterLineMeasurementTestTypesetter : CPTypesetter
 {
@@ -61,12 +63,12 @@
     return charCode === 0x0B ? CPControlCharacterActionWhitespace : _CPDefaultActionForControlCharacter(charCode);
 }
 
-- (CPTextTab)textTabForWidth:(double)aWidth writingDirection:(CPWritingDirection)aDirection
+- (CPTextTab)textTabForGlyphLocation:(float)glyphLocation writingDirection:(CPWritingDirection)direction maxLocation:(float)maxLocation
 {
-    _positionsOfTabs.push(aWidth);
+    _positionsOfTabs.push(glyphLocation);
 
     for (var i = 0; i < _tabStops.length; i++)
-        if ([_tabStops[i] location] > aWidth)
+        if ([_tabStops[i] location] > glyphLocation)
             return _tabStops[i];
 
     return nil;

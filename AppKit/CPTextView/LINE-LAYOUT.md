@@ -427,30 +427,41 @@ manager. Its argument range must start at the glyph index passed to the matching
 and contain a line-terminating character only at its final position.
 
 `getLineFragmentRect:usedRect:…` abbreviates two methods, distinguished by one argument.
-The method with `forParagraphSeparatorGlyphRange:` is used for empty paragraphs, and with an
-empty range for the extra line fragment. The method with `forStartingGlyphAtIndex:` is used
-for all other lines, and queries the available room via `CPTextContainer`'s
-`lineFragmentRectForProposedRect:atIndex:writingDirection:remainingRect:`.
+The method with `forParagraphSeparatorGlyphRange:` is used for lines that contain only a
+paragraph separator, and with an empty range for the extra line fragment; it determines the
+height of the line and its spacing, then sends the other method. The method with
+`forStartingGlyphAtIndex:` is used for every line, and queries the available room via
+`CPTextContainer`'s `lineFragmentRectForProposedRect:atIndex:writingDirection:remainingRect:`.
+The result determines only the rectangles: breaking and alignment use the width of the text
+container.
 
-To commit a line fragment, the typesetter sends `setTextContainer:forGlyphRange:`,
-`setLineFragmentRect:forGlyphRange:usedRect:`, and `setLocation:forStartOfGlyphRange:` to
-the layout manager in that exact order (`setTextContainer:forGlyphRange:` allocates the
-line record). Where applicable, `setNotShownAttribute:forGlyphRange:`,
-`setDrawsOutsideLineFragment:forGlyphRange:`, and `setAttachmentSize:forGlyphRange:`
-follow. A committed line fragment replaces every line fragment from its first character
-onward, including the extra line fragment.
+To commit a line fragment, the typesetter first sends `setTextContainer:forGlyphRange:` to
+the layout manager, which allocates the line record. It then sends itself
+`setLineFragmentRect:forGlyphRange:usedRect:baselineOffset:` and
+`setLocation:withAdvancements:forStartOfGlyphRange:`, which forward to the layout manager,
+followed by `setNotShownAttribute:forGlyphRange:` for each character whose action is
+`HorizontalTab` or `Whitespace`, and `setAttachmentSize:forGlyphRange:` for each attachment.
+A hidden character divides the text of the line into separate DOM runs, since a browser
+would otherwise draw the text after it without the gap. A committed line fragment replaces
+every line fragment from its first character onward, including the extra line fragment.
+
+The extra line fragment contains no glyphs. It is committed by
+`setExtraLineFragmentRect:usedRect:textContainer:` instead, without
+`willSetLineFragmentRect:…` or any message of the preceding paragraph.
 
 ### Delegate and subclass hooks
 
-Each hook queries the layout manager's delegate first if the delegate responds to the
-corresponding selector, falling back to the typesetter's default implementation otherwise:
+The default implementation of each hook queries the layout manager's delegate if the
+delegate responds to the corresponding selector, and returns the default below otherwise. An
+override in a subclass therefore takes precedence over the delegate, and includes the
+delegate's answer by sending the message to `super`:
 
 | `CPTypesetter` method | `CPLayoutManager` delegate selector (`layoutManager:…`) | Default behavior |
 |---|---|---|
 | `actionForControlCharacterAtIndex:` | `shouldUseAction:forControlCharacterAtIndex:` | Control action table in Section 3 |
 | `boundingBoxForControlGlyphAtIndex:…` | `boundingBoxForControlGlyphAtIndex:…` | `CGRectMakeZero()` |
 | `shouldBreakLineByWordBeforeCharacterAtIndex:` | Same selector | `YES` |
-| `shouldBreakLineByHyphenatingBeforeCharacterAtIndex:` | Same selector | `YES` (queried only at hyphenation opportunities) |
+| `shouldBreakLineByHyphenatingBeforeCharacterAtIndex:` | Same selector | `YES` (queried only by a subclass that hyphenates) |
 | `lineSpacingAfterGlyphAtIndex:…` | Same selector | `lineSpacing` |
 | `paragraphSpacingBeforeGlyphAtIndex:…` | Same selector | `paragraphSpacingBefore` |
 | `paragraphSpacingAfterGlyphAtIndex:…` | Same selector | `paragraphSpacing` |
@@ -460,6 +471,13 @@ For the extra line fragment, `lineSpacingAfterGlyphAtIndex:…` and
 `paragraphSpacingBeforeGlyphAtIndex:…` receive the number of glyphs as the index, since no
 glyph belongs to that line.
 
+`shouldBreakLineByWordBeforeCharacterAtIndex:` is queried only if a line overflows, from the
+last opportunity that fits backward until one is permitted. If none is, the line ends at the
+last character that fits.
+
+`shouldSetLineFragmentRect:…` receives copies of both rectangles and the baseline offset,
+which the typesetter adopts only if the delegate returns `YES`.
+
 Subclasses may additionally override
 `textTabForGlyphLocation:writingDirection:maxLocation:`, `attributesForExtraLineFragment`,
 and any method in the message sequence above.
@@ -468,6 +486,12 @@ During an active layout pass, `layoutManager`, `textContainers`, `currentTextCon
 `currentParagraphStyle`, `attributedString`, `paragraphGlyphRange`,
 `paragraphSeparatorGlyphRange`, and their character-range equivalents reflect the active
 layout context. Outside a layout pass, they evaluate to `nil` or empty ranges.
+
+`usesFontLeading` and `typesetterBehavior` are properties of the layout manager, and
+`lineFragmentPadding` is a property of the text container. The typesetter's methods of these
+names forward to the objects of the active layout pass, since several layout managers can
+share one typesetter. Outside a layout pass, the setters have no effect, and the getters
+return `YES`, `CPTypesetterLatestBehavior`, and `0`.
 
 ### Invariant laws
 
@@ -548,8 +572,9 @@ the following must hold:
   the extra line fragment, and is either the final text container or still tall enough for
   them after the shift by `deltaY`.
 
-Any change to the `CPTextContainer` array, container geometry, or active `CPTypesetter`
-invalidates the entire text and discards all cached lines.
+Any change to the `CPTextContainer` array, container geometry, active `CPTypesetter`, or
+`usesFontLeading` invalidates the entire text and discards all cached lines. Setting or
+removing a delegate that implements a hook of Section 6 also invalidates the entire text.
 
 ### Reentrancy and error handling during layout
 
@@ -682,6 +707,8 @@ layout model regardless of the behavior constant supplied.
 | `lineBreakStrategy` | Deferred to Line break strategies extension (Section 9) |
 | `allowsDefaultTighteningForTruncation`, `tighteningFactorForTruncation` | Deferred to Tightening extension (Section 9) |
 | `textBlocks`, `setLayoutRect:forTextBlock:glyphRange:` | Deferred to Text blocks extension (Section 9) |
+| `setDrawsOutsideLineFragment:forGlyphRange:` | Text is not clipped to its line fragment rectangle |
+| `setAttributedString:`, `setParagraphGlyphRange:separatorGlyphRange:` | The layout pass determines both values from the layout manager's text |
 
 All other public `NSTypesetter` methods are implemented.
 

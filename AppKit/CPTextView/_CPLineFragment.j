@@ -128,7 +128,7 @@ var _CPSetShadowOfText = function(aGraphicsPort, aShadow)
 @implementation _CPLineFragment : CPObject
 {
     CPRange         _range              @accessors(readonly, property=range);
-    CPTextContainer _textContainer      @accessors(property=textContainer);
+    CPTextContainer _textContainer      @accessors(readonly, property=textContainer);
     CGRect          _fragmentRect       @accessors(readonly, property=fragmentRect);    // as wide as the text container
     CGRect          _usedRect           @accessors(readonly, property=usedRect);        // the part of it that holds the text
     CGPoint         _location;          // where the text begins on the baseline, relative to the line fragment rectangle
@@ -187,32 +187,50 @@ var _CPSetShadowOfText = function(aGraphicsPort, aShadow)
     _location = CGPointMakeCopy(aLocation);
 }
 
-/* @ignore
-    Returns the distance from the top of the used rectangle down to the baseline. The space before a paragraph is above
-    the used rectangle.
+/*
+    Locates the baseline for the typesetter, whose baseline offsets start at the
+    top edge of the line fragment rectangle, above any space before the paragraph.
+*/
+- (float)baselineOffset
+{
+    return _location.y;
+}
+
+/*
+    Locates the baseline for the glyph offsets, which start at the top edge of the
+    used rectangle, below any space before the paragraph.
 */
 - (float)_baselineInUsedRect
 {
     return _location.y - (CGRectGetMinY(_usedRect) - CGRectGetMinY(_fragmentRect));
 }
 
-/* @ignore
-    Places the glyphs one after the other. The line has its rectangles and its location already. The frames of the
-    glyphs are as high as the used rectangle.
-    @param someAdvancements an object for each glyph, with its width, its height above the baseline of the line, and its
-    descent
+/*
+    Places the glyphs side by side at the given widths, in frames as high as the
+    used rectangle. Must be called after the line's rectangles and location are
+    established.
 */
-- (void)setAdvancements:(CPArray)someAdvancements
+- (void)setAdvancements:(CPArray)someWidths
 {
     var top = CGRectGetMinY(_usedRect),
-        height = CGRectGetHeight(_usedRect),
-        baseline = [self _baselineInUsedRect];
+        height = CGRectGetHeight(_usedRect);
 
-    _glyphsFrames = someAdvancements.map(function(anAdvancement) { return CGRectMake(0.0, top, anAdvancement.width, height); });
-    _glyphsOffsets = someAdvancements.map(function(anAdvancement) { return baseline - anAdvancement.height; });
-    _glyphsDescents = someAdvancements.map(function(anAdvancement) { return anAdvancement.descent; });
+    _glyphsFrames = someWidths.map(function(aWidth) { return CGRectMake(0.0, top, aWidth, height); });
 
     [self placeGlyphs];
+}
+
+/*
+    Records each glyph's vertical bounds from baseline-relative offsets: positive
+    ascent above, negative descent below. Must be called after the line's
+    rectangles and location are established.
+*/
+- (void)setAscents:(CPArray)someAscents descents:(CPArray)someDescents
+{
+    var baseline = [self _baselineInUsedRect];
+
+    _glyphsOffsets = someAscents.map(function(anAscent) { return baseline - anAscent; });
+    _glyphsDescents = someDescents;
 }
 
 /* @ignore
@@ -229,12 +247,10 @@ var _CPSetShadowOfText = function(aGraphicsPort, aShadow)
     });
 }
 
-/* @ignore
-    Widens the spaces in the text from anIndex on, as a justified line does. The typesetter has added the same
-    width to the advancements of these spaces.
-    @param aWidth the width that each space gains
-    @param anIndex the beginning of the text that is justified: the character after the last tab, or the first
-    one of the line
+/*
+    Justifies text from anIndex onward by widening each space by aWidth (already
+    reflected in the glyph widths). A run must start at anIndex, since the browser
+    applies spacing across whole runs.
 */
 - (void)setWordSpacing:(float)aWidth fromIndex:(unsigned)anIndex
 {
@@ -245,19 +261,30 @@ var _CPSetShadowOfText = function(aGraphicsPort, aShadow)
     });
 }
 
-/* @ignore
-    Shows an ellipsis in place of the text in aRange. The first character of that text gets the width of the
-    ellipsis, and the others take no room.
-    @param aRange the range of the missing text
-    @param anEllipsis a run with the ellipsis and its attributes
-    @param aWidth the room that the ellipsis takes
+/*
+    Leaves a gap as wide as the glyphs in aRange, by dividing the text around them
+    into separate runs, since the browser draws each run as one string without
+    gaps.
+*/
+- (void)hideGlyphsInRange:(CPRange)aRange
+{
+    [self _replaceRunsInRange:aRange usingFunction:function(aRun, aPart)
+    {
+        return [aRun missingPartForGlyphRange:aPart];
+    }];
+}
+
+/*
+    Shows anEllipsis in place of the truncated text in aRange. Every truncated
+    character keeps a frame, since the line finds frames by character index: the
+    first one takes on aWidth, the room for the ellipsis, and the others collapse
+    to zero width.
 */
 - (void)replaceGlyphsInRange:(CPRange)aRange withEllipsis:(_CPTextRun)anEllipsis width:(float)aWidth
 {
     var index = aRange.location - _range.location,
         font = [anEllipsis font],
-        baselineOffset = [anEllipsis baselineOffset],
-        runs = [];
+        baselineOffset = [anEllipsis baselineOffset];
 
     _truncatedRange = CPMakeRangeCopy(aRange);
 
@@ -268,28 +295,41 @@ var _CPSetShadowOfText = function(aGraphicsPort, aShadow)
     _glyphsOffsets[index] = [self _baselineInUsedRect] - ([font ascender] || 0.0) - baselineOffset;
     _glyphsDescents[index] = ([font descender] || 0.0) + baselineOffset;
 
+    [self _replaceRunsInRange:aRange usingFunction:function(aRun, aPart)
+    {
+        // Shows one ellipsis only, if the range spans several runs.
+        return aPart.location === aRange.location ? [anEllipsis runForGlyphRange:aPart] : [aRun missingPartForGlyphRange:aPart];
+    }];
+}
+
+/*
+    Preserves the text outside aRange while replacing the runs within it, by
+    dividing each run that crosses either end. aFunction receives a run and the
+    range of its part within aRange, and returns the run that takes the part's
+    place.
+*/
+- (void)_replaceRunsInRange:(CPRange)aRange usingFunction:(Function)aFunction
+{
+    var runs = [];
+
     _runs.forEach(function(aRun)
     {
         var range = [aRun range],
-            missingPart = CPIntersectionRange(aRange, range);
+            part = CPIntersectionRange(aRange, range);
 
-        if (!missingPart.length)
+        if (!part.length)
         {
             runs.push(aRun);
             return;
         }
 
-        if (range.location < missingPart.location)
-            runs.push([aRun partForGlyphRange:CPMakeRange(range.location, missingPart.location - range.location)]);
+        if (range.location < part.location)
+            runs.push([aRun partForGlyphRange:CPMakeRange(range.location, part.location - range.location)]);
 
-        // The ellipsis takes the place of the first missing part.
-        if (missingPart.location === aRange.location)
-            runs.push([anEllipsis runForGlyphRange:missingPart]);
-        else
-            runs.push([aRun missingPartForGlyphRange:missingPart]);
+        runs.push(aFunction(aRun, part));
 
-        if (CPMaxRange(missingPart) < CPMaxRange(range))
-            runs.push([aRun partForGlyphRange:CPMakeRange(CPMaxRange(missingPart), CPMaxRange(range) - CPMaxRange(missingPart))]);
+        if (CPMaxRange(part) < CPMaxRange(range))
+            runs.push([aRun partForGlyphRange:CPMakeRange(CPMaxRange(part), CPMaxRange(range) - CPMaxRange(part))]);
     });
 
     _runs = runs;
@@ -431,6 +471,11 @@ var _CPSetShadowOfText = function(aGraphicsPort, aShadow)
     // A typesetter that sets no advancements leaves the glyphs without frames.
     return CGPointMake(frame ? CGRectGetMinX(frame) - CGRectGetMinX(_fragmentRect) : _location.x,
                        _location.y - (run ? [run baselineOffset] : 0.0));
+}
+
+- (CPView)attachmentViewAtIndex:(unsigned)anIndex
+{
+    return [[_runs _objectWithGlyphAtIndex:anIndex] attachmentView];
 }
 
 /* @ignore

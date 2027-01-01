@@ -720,6 +720,23 @@
     }
 }
 
+/*
+    Verifies that a line's rectangle ends at the right edge of the text container,
+    leaving no room beside it, and may extend below the bottom edge.
+*/
+- (void)testATextContainerLimitsTheWidthOfALine
+{
+    var container = [[CPTextContainer alloc] initWithSize:CGSizeMake(300.0, 100.0)],
+        remainingRect = CGRectMakeZero(),
+        lineRect = [container lineFragmentRectForProposedRect:CGRectMake(20.0, 90.0, 500.0, 20.0)
+                                                      atIndex:0
+                                             writingDirection:CPWritingDirectionLeftToRight
+                                                remainingRect:remainingRect];
+
+    [self assert:CPStringFromRect(CGRectMake(20.0, 90.0, 280.0, 20.0)) equals:CPStringFromRect(lineRect)];
+    [self assert:0.0 equals:CGRectGetWidth(remainingRect)];
+}
+
 // MARK: - Tracking the size of the text view
 
 /*

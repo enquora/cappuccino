@@ -81,6 +81,8 @@ var DropInRemovedClasses = ["CPPlatformPasteboard"];
     CPSecureTextField   The class identifies a password field.
     CPSimpleTypesetter  layoutGlyphsInLayoutManager:startingAtGlyphIndex:…
                         determines the layout manager and the text container.
+                        textTabForGlyphLocation:writingDirection:maxLocation:
+                        finds tab stops.
     CPTextField         CPSecureTextField
     CPTextStorage       edited:range:changeInLength:
     CPTextView          moveToLeftEndOfLine:, moveToRightEndOfLine:, and their
@@ -104,7 +106,8 @@ var DropInRemovedInstanceMethods = {
                                  "searchTextRectForBounds:", "themedLayoutFunctionCompletionHandler",
                                  "updateSearchButton"],
         "CPSecureTextField":    ["isSecure"],
-        "CPSimpleTypesetter":   ["setCurrentTextContainer:", "setLayoutManager:"],
+        "CPSimpleTypesetter":   ["setCurrentTextContainer:", "setLayoutManager:",
+                                 "textTabForWidth:writingDirection:"],
         "CPTextContainer":      ["textViewFrameChanged:"],
         "CPTextField":          ["isSecure", "setSecure:"],
         "CPTextStorage":        ["setChangeInLength:", "setEditedMask:"],

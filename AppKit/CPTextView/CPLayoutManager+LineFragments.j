@@ -41,13 +41,16 @@
 // MARK: -
 // MARK: Storing lines
 
-/*
-    Replaces the trailing lines starting at glyphRange with a new line for that
-    range and returns it. Raises an exception if glyphRange is empty (which
-    would cause an infinite loop in the typesetter) or does not begin at the
-    end of the preceding line, leaving a gap in coverage.
+/*!
+    Replaces the trailing lines starting at glyphRange with a new line for that range. The typesetter sends this message
+    first for each line, since the other methods that store properties of a line require the line to exist.
+
+    Raises an exception if glyphRange is empty (which would cause an infinite loop in the typesetter) or does not begin
+    at the end of the preceding line, leaving a gap in coverage.
+    @param aTextContainer the text container of the line
+    @param glyphRange the range of the line
 */
-- (_CPLineFragment)_appendNewLineFragmentInTextContainer:(CPTextContainer)aTextContainer forGlyphRange:(CPRange)glyphRange
+- (void)setTextContainer:(CPTextContainer)aTextContainer forGlyphRange:(CPRange)glyphRange
 {
     [self _takeOutLineFragmentsFromGlyphAtIndex:glyphRange.location];
 
@@ -57,16 +60,7 @@
         [CPException raise:CPInternalInconsistencyException
                     reason:@"The line " + CPStringFromRange(glyphRange) + @" is empty or does not start at the end of the preceding line, " + end + @"."];
 
-    var fragment = [[_lineFragmentFactory alloc] initWithRange:glyphRange textContainer:aTextContainer textStorage:_textStorage];
-
-    _lineFragments.push(fragment);
-
-    return fragment;
-}
-
-- (void)setTextContainer:(CPTextContainer)aTextContainer forGlyphRange:(CPRange)glyphRange
-{
-    [_lineFragments _objectsAroundGlyphRange:glyphRange].forEach(function(aFragment) { [aFragment setTextContainer:aTextContainer]; });
+    _lineFragments.push([[_lineFragmentFactory alloc] initWithRange:glyphRange textContainer:aTextContainer textStorage:_textStorage]);
 }
 
 - (void)setLineFragmentRect:(CGRect)fragmentRect forGlyphRange:(CPRange)glyphRange usedRect:(CGRect)usedRect
@@ -74,14 +68,28 @@
     [[_lineFragments _objectWithGlyphAtIndex:glyphRange.location] setFragmentRect:fragmentRect usedRect:usedRect];
 }
 
-- (void)_setAdvancements:(CPArray)someAdvancements forGlyphRange:(CPRange)glyphRange
+- (void)_setAdvancements:(CPArray)someWidths forGlyphRange:(CPRange)glyphRange
 {
-    [[_lineFragments _objectWithGlyphAtIndex:glyphRange.location] setAdvancements:someAdvancements];
+    [[_lineFragments _objectWithGlyphAtIndex:glyphRange.location] setAdvancements:someWidths];
 }
 
 - (void)setLocation:(CGPoint)aPoint forStartOfGlyphRange:(CPRange)glyphRange
 {
     [[_lineFragments _objectWithGlyphAtIndex:glyphRange.location] setLocation:aPoint];
+}
+
+- (void)_hideGlyphsInRange:(CPRange)glyphRange
+{
+    [[_lineFragments _objectWithGlyphAtIndex:glyphRange.location] hideGlyphsInRange:glyphRange];
+}
+
+/*!
+    Fits the view of the attachment at the beginning of glyphRange to the room that its line reserves for it. Has no
+    effect if there is no such view, or if the line with the attachment is not stored yet.
+*/
+- (void)setAttachmentSize:(CGSize)attachmentSize forGlyphRange:(CPRange)glyphRange
+{
+    [[[_lineFragments _objectWithGlyphAtIndex:glyphRange.location] attachmentViewAtIndex:glyphRange.location] setFrameSize:attachmentSize];
 }
 
 - (void)setExtraLineFragmentRect:(CGRect)rect usedRect:(CGRect)usedRect textContainer:(CPTextContainer)textContainer

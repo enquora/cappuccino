@@ -44,24 +44,49 @@ function _CPReturnRangeByReference(aRange, aReference)
     aReference.length = aRange.length;
 }
 
-/*
-    The delegate of a layout manager is told when the layout changes, and decides which temporary attributes are drawn.
-    All methods are optional.
+/*!
+    Lets an application add text containers as the text outgrows them, and change line breaks, spacing, and temporary
+    attributes without subclassing \c CPTypesetter or \c CPLayoutManager. Adoption of the protocol and all its methods
+    are optional.
 
-    -layoutManagerDidInvalidateLayout: is sent when a layout that was complete has become invalid. More changes before
-    the next layout do not send it again.
+    \c -layoutManagerDidInvalidateLayout: reports that a complete layout has become invalid. Further changes before the
+    next layout do not send it again.
 
-    -layoutManager:didCompleteLayoutForTextContainer:atEnd: is sent after a layout, for each text container that has
-    been laid out. The flag is YES for the text container in which the text ends. If the text containers have no room
-    for all of the text, the last message has no text container. The delegate may add and remove text containers here,
-    for example to make pages. The text is then laid out again, and the delegate is told of the new layout.
+    \c -layoutManager:didCompleteLayoutForTextContainer:atEnd: reports each text container that has been laid out. The
+    flag is \c YES for the text container in which the text ends. If the text containers have no room for all of the
+    text, the last message has no text container. The delegate may add and remove text containers here, for example to
+    make pages. The layout manager then lays out the text again, and reports the new layout.
 
-    -layoutManager:textContainer:didChangeGeometryFromSize: is sent before the text is laid out again, because the size
-    of a text container or something else about its shape has changed.
+    \c -layoutManager:textContainer:didChangeGeometryFromSize: reports a new size or shape of a text container, before
+    the text is laid out again.
 
-    -layoutManager:shouldUseTemporaryAttributes:forDrawingToScreen:atCharacterIndex:effectiveRange: is sent when text
-    is drawn, also if it has no temporary attributes. The delegate returns the ones to draw, or nil for none, and can
-    change the range for which its answer is valid.
+    \c -layoutManager:shouldUseTemporaryAttributes:forDrawingToScreen:atCharacterIndex:effectiveRange: returns the
+    temporary attributes with which text is drawn, or \c nil for none. The layout manager sends this message for all
+    text, also if it has no temporary attributes. The delegate can change the range for which its answer is valid.
+
+    The remaining methods determine the layout of lines. The typesetter sends them during a layout, in which the
+    delegate must not change the text. Since lines are stored until their text changes, a delegate whose answers change
+    must invalidate the layout with \c -invalidateLayoutForCharacterRange:actualCharacterRange:. A subclass of
+    \c CPTypesetter that overrides the method of the same purpose takes precedence over the delegate.
+
+    \c -layoutManager:shouldUseAction:forControlCharacterAtIndex: returns what the typesetter does with a control
+    character, such as a tab or a line feed. The proposed action is that of the typesetter.
+
+    \c -layoutManager:boundingBoxForControlGlyphAtIndex:forTextContainer:proposedLineFragment:glyphPosition:characterIndex:
+    returns a rectangle as wide as a control character with the action \c CPControlCharacterActionWhitespace. See the
+    method of \c CPTypesetter for the parameters.
+
+    \c -layoutManager:shouldBreakLineByWordBeforeCharacterAtIndex: returns whether a line can end before a word.
+
+    \c -layoutManager:shouldBreakLineByHyphenatingBeforeCharacterAtIndex: returns whether a word can be hyphenated
+    before a character. Only a typesetter that hyphenates sends this message, and those of AppKit do not.
+
+    \c -layoutManager:lineSpacingAfterGlyphAtIndex:withProposedLineFragmentRect: and its two counterparts for the space
+    before and after a paragraph return a spacing in points, which replaces that of the paragraph style.
+
+    \c -layoutManager:shouldSetLineFragmentRect:lineFragmentUsedRect:baselineOffset:inTextContainer:forGlyphRange: can
+    change the rectangles of a line and the distance from the line's top edge down to its baseline. The changes apply
+    only if the delegate returns \c YES.
 */
 @protocol CPLayoutManagerDelegate <CPObject>
 
@@ -72,7 +97,38 @@ function _CPReturnRangeByReference(aRange, aReference)
 
 - (CPDictionary)layoutManager:(CPLayoutManager)aLayoutManager shouldUseTemporaryAttributes:(CPDictionary)attrs forDrawingToScreen:(BOOL)toScreen atCharacterIndex:(unsigned)charIndex effectiveRange:(CPRangePointer)effectiveCharRange;
 
+- (CPControlCharacterAction)layoutManager:(CPLayoutManager)aLayoutManager shouldUseAction:(CPControlCharacterAction)anAction forControlCharacterAtIndex:(unsigned)charIndex;
+- (CGRect)layoutManager:(CPLayoutManager)aLayoutManager boundingBoxForControlGlyphAtIndex:(unsigned)glyphIndex forTextContainer:(CPTextContainer)textContainer proposedLineFragment:(CGRect)proposedRect glyphPosition:(CGPoint)glyphPosition characterIndex:(unsigned)charIndex;
+
+- (BOOL)layoutManager:(CPLayoutManager)aLayoutManager shouldBreakLineByWordBeforeCharacterAtIndex:(unsigned)charIndex;
+- (BOOL)layoutManager:(CPLayoutManager)aLayoutManager shouldBreakLineByHyphenatingBeforeCharacterAtIndex:(unsigned)charIndex;
+
+- (float)layoutManager:(CPLayoutManager)aLayoutManager lineSpacingAfterGlyphAtIndex:(unsigned)glyphIndex withProposedLineFragmentRect:(CGRect)rect;
+- (float)layoutManager:(CPLayoutManager)aLayoutManager paragraphSpacingBeforeGlyphAtIndex:(unsigned)glyphIndex withProposedLineFragmentRect:(CGRect)rect;
+- (float)layoutManager:(CPLayoutManager)aLayoutManager paragraphSpacingAfterGlyphAtIndex:(unsigned)glyphIndex withProposedLineFragmentRect:(CGRect)rect;
+
+- (BOOL)layoutManager:(CPLayoutManager)aLayoutManager shouldSetLineFragmentRect:(CGRect)lineFragmentRect lineFragmentUsedRect:(CGRect)lineFragmentUsedRect baselineOffset:(FloatReference)baselineOffset inTextContainer:(CPTextContainer)textContainer forGlyphRange:(CPRange)glyphRange;
+
 @end
+
+/*
+    Reports whether setting or removing aDelegate makes the stored lines obsolete,
+    which is the case if the delegate implements any method that the typesetter
+    sends.
+*/
+var determinesLayoutOfLines = function(aDelegate)
+{
+    return [
+        @selector(layoutManager:shouldUseAction:forControlCharacterAtIndex:),
+        @selector(layoutManager:boundingBoxForControlGlyphAtIndex:forTextContainer:proposedLineFragment:glyphPosition:characterIndex:),
+        @selector(layoutManager:shouldBreakLineByWordBeforeCharacterAtIndex:),
+        @selector(layoutManager:shouldBreakLineByHyphenatingBeforeCharacterAtIndex:),
+        @selector(layoutManager:lineSpacingAfterGlyphAtIndex:withProposedLineFragmentRect:),
+        @selector(layoutManager:paragraphSpacingBeforeGlyphAtIndex:withProposedLineFragmentRect:),
+        @selector(layoutManager:paragraphSpacingAfterGlyphAtIndex:withProposedLineFragmentRect:),
+        @selector(layoutManager:shouldSetLineFragmentRect:lineFragmentUsedRect:baselineOffset:inTextContainer:forGlyphRange:)
+    ].some(function(aSelector) { return [aDelegate respondsToSelector:aSelector]; });
+};
 
 var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                               = 1 << 0,
     CPLayoutManagerDelegate_layoutManager_didCompleteLayoutForTextContainer_atEnd_          = 1 << 1,
@@ -92,6 +148,8 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     CPMutableArray  _textContainers         @accessors(getter=textContainers);
     CPTextStorage   _textStorage            @accessors(property=textStorage);
     CPTypesetter    _typesetter             @accessors(readonly, property=typesetter);
+    CPTypesetterBehavior _typesetterBehavior @accessors(property=typesetterBehavior);   // has no effect on the layout
+    BOOL            _usesFontLeading        @accessors(readonly, property=usesFontLeading);
 
     CPMutableArray  _lineFragments;
     JSObject        _extraLineFragment;     // the trailing empty line, nil if there is none
@@ -150,6 +208,8 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
     _lineFragments                  = [[CPMutableArray alloc] init];
     _textContainers                 = [[CPMutableArray alloc] init];
     _typesetter                     = [CPTypesetter sharedSystemTypesetter];
+    _typesetterBehavior             = [CPTypesetter defaultTypesetterBehavior];
+    _usesFontLeading                = YES;
 
     [self _removeAllTemporaryAttributes];
 }
@@ -160,7 +220,8 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 
 /*!
     Sets the delegate. It can implement any of the methods of CPLayoutManagerDelegate, and is told of changes from now
-    on. Another layout manager that takes the place of this one does not get the delegate.
+    on. Another layout manager that takes the place of this one does not get the delegate. If the old or the new delegate
+    determines the layout of lines, the text is laid out again.
     @param aDelegate the delegate, or \c nil
 
     2026-12-25: Problem: an application could not find out when the text was laid out, or when it no longer had room.
@@ -170,6 +231,8 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 {
     if (_delegate === aDelegate)
         return;
+
+    var changesLayout = determinesLayoutOfLines(_delegate) || determinesLayoutOfLines(aDelegate);
 
     _delegate = aDelegate;
     _implementedDelegateMethods = 0;
@@ -185,6 +248,10 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
 
     if ([_delegate respondsToSelector:@selector(layoutManager:shouldUseTemporaryAttributes:forDrawingToScreen:atCharacterIndex:effectiveRange:)])
         _implementedDelegateMethods |= CPLayoutManagerDelegate_layoutManager_shouldUseTemporaryAttributes_forDrawingToScreen_;
+
+    // Prevents a later edit from mixing lines of the former delegate with those of the new one.
+    if (changesLayout)
+        [self invalidateLayoutForCharacterRange:CPMakeRange(0, [self numberOfCharacters]) actualCharacterRange:nil];
 }
 
 /* @ignore
@@ -312,6 +379,21 @@ var CPLayoutManagerDelegate_layoutManagerDidInvalidateLayout_                   
         return;
 
     _typesetter = aTypesetter;
+
+    [self _removeAllLineFragments];
+    [self _layOutAllText];
+}
+
+/*!
+    Sets whether lines include the leading of their fonts, the space that a font prescribes between two lines, and lays
+    the text out again. The default is \c YES.
+*/
+- (void)setUsesFontLeading:(BOOL)flag
+{
+    if (_usesFontLeading === flag)
+        return;
+
+    _usesFontLeading = flag;
 
     [self _removeAllLineFragments];
     [self _layOutAllText];

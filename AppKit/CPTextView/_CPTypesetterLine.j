@@ -36,9 +36,9 @@
 @import "_CPTypesetterLineMeasurement.j"
 @import "_CPTypesetterParagraph.j"
 
-@class CPLayoutManager
 @class CPTextContainer
 @class CPTypesetter
+@class _CPLineFragment
 
 var Ellipsis = @"\u2026";
 
@@ -56,6 +56,7 @@ var Ellipsis = @"\u2026";
     _CPTypesetterParagraph  _paragraph;
     CPParagraphStyle        _paragraphStyle;
     CPLineBreakMode         _lineBreakMode;
+    BOOL                    _usesFontLeading;
 
     // Horizontal extent, in points
     float                   _leadingIndent;
@@ -70,7 +71,7 @@ var Ellipsis = @"\u2026";
     float                   _depth;
 
     CPArray                 _advancements;      // objects with the width, height, and descent of each glyph
-    CPArray                 _attachments;       // objects with a view and its size
+    CPArray                 _attachments;       // objects with the index and size of each attachment
 
     BOOL                    _isExtraLineFragment;
     CPDictionary            _extraLineFragmentAttributes;
@@ -93,18 +94,19 @@ var Ellipsis = @"\u2026";
 
     ascent      Distance up to the top of the text.
     descent     Offset of the bottom of the text, negative below the baseline.
-    depth       Distance down to the next line, including font leading.
+    depth       Distance down to the next line, which includes any font leading.
 */
-+ (JSObject)metricsForAttributes:(CPDictionary)someAttributes textStorage:(CPTextStorage)aTextStorage
++ (JSObject)metricsForAttributes:(CPDictionary)someAttributes textStorage:(CPTextStorage)aTextStorage usesFontLeading:(BOOL)flag
 {
     var placement = [_CPTextRun fontAndBaselineOffsetForAttributes:someAttributes textStorage:aTextStorage],
         font = placement.font,
-        ascent = ([font ascender] || 0.0) + placement.baselineOffset;
+        ascent = ([font ascender] || 0.0) + placement.baselineOffset,
+        descent = ([font descender] || 0.0) + placement.baselineOffset;
 
     return {
         ascent: ascent,
-        descent: ([font descender] || 0.0) + placement.baselineOffset,
-        depth: ([font defaultLineHeightForFont] || 0.0) - ascent
+        descent: descent,
+        depth: flag ? ([font defaultLineHeightForFont] || 0.0) - ascent : -descent
     };
 }
 
@@ -113,6 +115,18 @@ var Ellipsis = @"\u2026";
     layout's next glyph and contain no line terminator except at its end.
 */
 - (id)initWithRange:(CPRange)aRange layout:(_CPTypesetterLayout)aLayout typesetter:(CPTypesetter)aTypesetter
+{
+    if (self = [self initUnplacedWithRange:aRange layout:aLayout typesetter:aTypesetter])
+        [self _placeInLayout:aLayout typesetter:aTypesetter];
+
+    return self;
+}
+
+/*
+    Supplies the height from which the typesetter calculates a line's rectangles,
+    by measuring the line without placing it in these rectangles.
+*/
+- (id)initUnplacedWithRange:(CPRange)aRange layout:(_CPTypesetterLayout)aLayout typesetter:(CPTypesetter)aTypesetter
 {
     if (self = [super init])
     {
@@ -123,6 +137,7 @@ var Ellipsis = @"\u2026";
         _paragraph = [aLayout paragraph];
         _paragraphStyle = [aLayout paragraphStyle];
         _lineBreakMode = [aLayout lineBreakMode];
+        _usesFontLeading = [aTypesetter usesFontLeading];
         _leadingIndent = [aLayout leadingIndent];
         _room = MAX(0.0, [aLayout trailingMargin] - _leadingIndent);
         _visibleRange = [self _rangeOfVisibleText];
@@ -132,42 +147,80 @@ var Ellipsis = @"\u2026";
 
         [self _measureTextWithTrailingMargin:[aLayout trailingMargin] typesetter:aTypesetter];
         [self _fitTextToRoom];
-        [self _placeInLayout:aLayout typesetter:aTypesetter];
     }
 
     return self;
 }
 
-- (void)storeInLayoutManager:(CPLayoutManager)aLayoutManager
+/*
+    Lets a subclass of the typesetter change what the layout manager stores, by
+    committing the line through the typesetter's public methods.
+*/
+- (void)storeWithTypesetter:(CPTypesetter)aTypesetter
 {
+    var layoutManager = [aTypesetter layoutManager];
+
     if (_isExtraLineFragment)
     {
         var topOfText = CGRectGetMinY(_lineFragmentRect) + _location.y - _ascent;
 
-        [aLayoutManager setExtraLineFragmentRect:_lineFragmentRect usedRect:_usedRect textContainer:_textContainer];
-        [aLayoutManager _setExtraLineFragmentAttributes:_extraLineFragmentAttributes
-                                        characterOffset:topOfText - CGRectGetMinY(_usedRect)];
+        [layoutManager setExtraLineFragmentRect:_lineFragmentRect usedRect:_usedRect textContainer:_textContainer];
+        [layoutManager _setExtraLineFragmentAttributes:_extraLineFragmentAttributes
+                                       characterOffset:topOfText - CGRectGetMinY(_usedRect)];
         return;
     }
 
-    var fragment = [aLayoutManager _appendNewLineFragmentInTextContainer:_textContainer forGlyphRange:_range];
+    // Creates the line that the following messages modify.
+    [layoutManager setTextContainer:_textContainer forGlyphRange:_range];
 
-    [fragment setClipped:_isClipped];
+    [aTypesetter setLineFragmentRect:_lineFragmentRect forGlyphRange:_range usedRect:_usedRect baselineOffset:_location.y];
+    [aTypesetter setLocation:_location
+            withAdvancements:_advancements.map(function(anAdvancement) { return anAdvancement.width; })
+        forStartOfGlyphRange:_range];
+
+    [self _hideControlCharactersWithTypesetter:aTypesetter];
+
+    _attachments.forEach(function(anAttachment)
+    {
+        [aTypesetter setAttachmentSize:anAttachment.size forGlyphRange:CPMakeRange(anAttachment.index, 1)];
+    });
+
+    [self _completeLineFragment:[layoutManager _lineFragmentWithGlyphAtIndex:_range.location effectiveRange:nil withoutAdditionalLayout:YES]];
+}
+
+/*
+    Separates the text on both sides of each control character that has a width,
+    since the browser would otherwise draw it as one string without the gap.
+*/
+- (void)_hideControlCharactersWithTypesetter:(CPTypesetter)aTypesetter
+{
+    for (var index = _range.location; index < CPMaxRange(_range); index++)
+    {
+        var action = [_paragraph actionAtIndex:index];
+
+        if (action === CPControlCharacterActionHorizontalTab || action === CPControlCharacterActionWhitespace)
+            [aTypesetter setNotShownAttribute:YES forGlyphRange:CPMakeRange(index, 1)];
+    }
+}
+
+/*
+    Stores the properties that AppKit's public methods cannot express: the
+    vertical extent of each glyph, clipping, justification, and the ellipsis.
+*/
+- (void)_completeLineFragment:(_CPLineFragment)aFragment
+{
+    [aFragment setAscents:_advancements.map(function(anAdvancement) { return anAdvancement.height; })
+                 descents:_advancements.map(function(anAdvancement) { return anAdvancement.descent; })];
+    [aFragment setClipped:_isClipped];
 
     if (_wordSpacing)
-        [fragment setWordSpacing:_wordSpacing fromIndex:_justifiedLocation];
-
-    [aLayoutManager setLineFragmentRect:_lineFragmentRect forGlyphRange:_range usedRect:_usedRect];
-    [aLayoutManager setLocation:_location forStartOfGlyphRange:_range];
-    [aLayoutManager _setAdvancements:_advancements forGlyphRange:_range];
+        [aFragment setWordSpacing:_wordSpacing fromIndex:_justifiedLocation];
 
     if (_truncatedRange)
     {
-        [fragment replaceGlyphsInRange:_truncatedRange withEllipsis:_ellipsis.run width:_ellipsisWidth];
-        [fragment placeGlyphs];
+        [aFragment replaceGlyphsInRange:_truncatedRange withEllipsis:_ellipsis.run width:_ellipsisWidth];
+        [aFragment placeGlyphs];
     }
-
-    _attachments.forEach(function(anAttachment) { [anAttachment.view setFrameSize:anAttachment.size]; });
 }
 
 // MARK: -
@@ -212,7 +265,7 @@ var Ellipsis = @"\u2026";
 */
 - (JSObject)_fitFontOfAttributes:(CPDictionary)someAttributes
 {
-    var metrics = [[self class] metricsForAttributes:someAttributes textStorage:_textStorage];
+    var metrics = [[self class] metricsForAttributes:someAttributes textStorage:_textStorage usesFontLeading:_usesFontLeading];
 
     _ascent = MAX(_ascent, metrics.ascent);
     _depth = MAX(_depth, metrics.depth);
@@ -257,7 +310,7 @@ var Ellipsis = @"\u2026";
 
             _ascent = MAX(_ascent, CGRectGetMaxY(bounds));
             _depth = MAX(_depth, -CGRectGetMinY(bounds));
-            _attachments.push({view: [attributes objectForKey:_CPAttachmentView], size: bounds.size});
+            _attachments.push({index: index, size: bounds.size});
         }
 
         _advancements.push(advancement);
@@ -414,47 +467,61 @@ var Ellipsis = @"\u2026";
 // MARK: Placing
 
 /*
-    Computes the line's rectangles and text location. The used rectangle spans
-    the text, line fragment padding, and line spacing; the line fragment
-    rectangle spans the text container's full width and adds paragraph spacing.
+    Places the line in the rectangles supplied by the typesetter. The used
+    rectangle spans the text, line fragment padding, and line spacing; the line
+    fragment rectangle spans the text container's full width and adds paragraph
+    spacing.
 */
 - (void)_placeInLayout:(_CPTypesetterLayout)aLayout typesetter:(CPTypesetter)aTypesetter
 {
+    var origin = CGPointMake(0.0, [aLayout top]),
+        height = [self height];
+
+    _lineFragmentRect = CGRectMakeZero();
+    _usedRect = CGRectMakeZero();
+
+    if (CPEqualRanges(_range, [_paragraph separatorRange]))
+        [aTypesetter getLineFragmentRect:_lineFragmentRect usedRect:_usedRect forParagraphSeparatorGlyphRange:_range atProposedOrigin:origin];
+    else
+        [aTypesetter _getLineFragmentRect:_lineFragmentRect usedRect:_usedRect forGlyphRange:_range lineHeight:height atProposedOrigin:origin];
+
     var padding = [_textContainer lineFragmentPadding],
-        containerWidth = [_textContainer _layoutSize].width,
-        top = [aLayout top],
-        lineHeight = [self _lineHeight],
-        proposedRect = CGRectMake(0.0, top, containerWidth, lineHeight),
-        lastIndex = MAX(_range.location, CPMaxRange(_range) - 1),
-        usedHeight = lineHeight + [aTypesetter lineSpacingAfterGlyphAtIndex:lastIndex withProposedLineFragmentRect:proposedRect],
-        spaceBefore = 0.0,
-        spaceAfter = 0.0;
+        textStart = [self _startOfTextInWidth:[_textContainer _layoutSize].width - 2.0 * padding],
+        // Height adjustments of the paragraph style apply above the baseline only.
+        addedHeight = height - (_ascent + _depth),
+        baselineOffset = CGRectGetMinY(_usedRect) - CGRectGetMinY(_lineFragmentRect) + _ascent + addedHeight;
 
-    if ([aLayout isFirstLineOfParagraph] && ![aLayout isFirstLineInContainer])
-        spaceBefore = [aTypesetter paragraphSpacingBeforeGlyphAtIndex:_range.location withProposedLineFragmentRect:proposedRect];
+    [self _fitUsedRectToTextStartingAt:textStart padding:padding];
 
-    if (_range.length && [_paragraph actionAtIndex:lastIndex] === CPControlCharacterActionParagraphBreak)
-        spaceAfter = [aTypesetter paragraphSpacingAfterGlyphAtIndex:lastIndex withProposedLineFragmentRect:proposedRect];
+    if (!_isExtraLineFragment)
+        [aTypesetter willSetLineFragmentRect:_lineFragmentRect
+                               forGlyphRange:_range
+                                    usedRect:_usedRect
+                              baselineOffset:@ref(baselineOffset)];
 
-    // Clamps the used rectangle, as overwide text would extend it past the line fragment rectangle.
-    var textStart = [self _startOfTextInWidth:containerWidth - 2.0 * padding],
-        usedStart = MIN(MAX(0.0, textStart), containerWidth),
-        usedEnd = MIN(MAX(usedStart, textStart + _textWidth + 2.0 * padding), containerWidth);
+    _location = CGPointMake(padding + textStart, baselineOffset);
+}
 
-    _lineFragmentRect = CGRectMake(0.0, top, containerWidth, spaceBefore + usedHeight + spaceAfter);
-    _usedRect = CGRectMake(usedStart, top + spaceBefore, usedEnd - usedStart, usedHeight);
+/*
+    Excludes unused room beside the text from the used rectangle, by narrowing it
+    to the text and its line fragment padding; clamped to the line fragment
+    rectangle, since text can be wider than the line.
+*/
+- (void)_fitUsedRectToTextStartingAt:(float)aTextStart padding:(float)aPadding
+{
+    var width = CGRectGetWidth(_lineFragmentRect),
+        start = MIN(MAX(0.0, aTextStart), width),
+        end = MIN(MAX(start, aTextStart + _textWidth + 2.0 * aPadding), width);
 
-    // Height adjustments of the paragraph style apply above the baseline only.
-    var addedHeight = lineHeight - (_ascent + _depth);
-
-    _location = CGPointMake(padding + textStart, spaceBefore + _ascent + addedHeight);
+    _usedRect.origin.x = CGRectGetMinX(_lineFragmentRect) + start;
+    _usedRect.size.width = end - start;
 }
 
 /*
     Returns the line height excluding spacing, applying the line height multiple
     before the minimum and maximum limits.
 */
-- (float)_lineHeight
+- (float)height
 {
     var height = _ascent + _depth,
         multiple = [_paragraphStyle lineHeightMultiple],

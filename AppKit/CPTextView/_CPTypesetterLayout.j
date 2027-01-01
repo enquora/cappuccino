@@ -170,9 +170,9 @@
 /*
     Commits aLine to the layout manager and advances to where the next line begins.
 */
-- (void)addLine:(_CPTypesetterLine)aLine
+- (void)addLine:(_CPTypesetterLine)aLine typesetter:(CPTypesetter)aTypesetter
 {
-    [aLine storeInLayoutManager:_layoutManager];
+    [aLine storeWithTypesetter:aTypesetter];
 
     var lastIndex = CPMaxRange([aLine range]) - 1;
 

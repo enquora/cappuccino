@@ -54,7 +54,8 @@
 @end
 
 /*
-    Notes the writing direction for which it is asked to find each tab stop.
+    Enables tests of the writing direction that the typesetter passes for each tab
+    stop, by recording it.
 */
 @implementation _CPTypesetterTestTabTypesetter : CPSimpleTypesetter
 {
@@ -69,11 +70,11 @@
     return self;
 }
 
-- (CPTextTab)textTabForWidth:(double)aWidth writingDirection:(CPWritingDirection)direction
+- (CPTextTab)textTabForGlyphLocation:(float)glyphLocation writingDirection:(CPWritingDirection)direction maxLocation:(float)maxLocation
 {
     _directions.push(direction);
 
-    return [super textTabForWidth:aWidth writingDirection:direction];
+    return [super textTabForGlyphLocation:glyphLocation writingDirection:direction maxLocation:maxLocation];
 }
 
 @end

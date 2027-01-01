@@ -439,6 +439,26 @@ var CPTextContainerDefaultLength = 1e7;
     return _maximumNumberOfLines === 0;
 }
 
+/*!
+    Keeps a line within the width of the text container, by returning the part of its proposed line fragment rectangle
+    that lies within this width. The typesetter sends this message for each line. Lines wrap at the width of the text
+    container, also if a subclass returns a narrower rectangle.
+    @param proposedRect the proposed rectangle, in the coordinate system of the text container
+    @param characterIndex the index of the line's first character
+    @param baseWritingDirection the writing direction of the line's paragraph
+    @param remainingRect returns the rectangle to the right of the returned one. May be \c nil.
+*/
+- (CGRect)lineFragmentRectForProposedRect:(CGRect)proposedRect
+                                  atIndex:(unsigned)characterIndex
+                         writingDirection:(CPWritingDirection)baseWritingDirection
+                            remainingRect:(CGRectPointer)remainingRect
+{
+    return [self lineFragmentRectForProposedRect:proposedRect
+                                  sweepDirection:CPLineSweepRight
+                               movementDirection:CPLineMovesDown
+                                   remainingRect:remainingRect];
+}
+
 - (CGRect)lineFragmentRectForProposedRect:(CGRect)proposedRect
                            sweepDirection:(CPLineSweepDirection)sweep
                         movementDirection:(CPLineMovementDirection)movement

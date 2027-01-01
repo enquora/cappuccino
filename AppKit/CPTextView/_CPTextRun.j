@@ -216,20 +216,24 @@
     return run;
 }
 
-/* @ignore
-    Returns a run with the text that stands for the characters in aRange, a part of the range of this run.
+/*
+    Keeps the text in aRange visible when the text beside it is hidden or replaced,
+    by returning a separate run for it. aRange must lie within this run's range;
+    the part of a run without text has no text either.
 */
 - (_CPTextRun)partForGlyphRange:(CPRange)aRange
 {
     var run = [self runForGlyphRange:aRange];
 
-    run._string = _string.substr(aRange.location - _range.location, aRange.length);
+    if (_string)
+        run._string = _string.substr(aRange.location - _range.location, aRange.length);
 
     return run;
 }
 
-/* @ignore
-    Returns a run for characters in aRange that are missing from the line. It shows nothing.
+/*
+    Covers hidden or truncated characters in aRange with a run that shows nothing,
+    since the line looks up runs by character index.
 */
 - (_CPTextRun)missingPartForGlyphRange:(CPRange)aRange
 {
