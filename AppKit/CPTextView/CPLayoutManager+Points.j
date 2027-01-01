@@ -106,11 +106,12 @@
 
     var fragment = [self _lineFragmentNearestToY:aPoint.y inLineFragments:fragments],
         index = [fragment indexOfGlyphNearestToX:aPoint.x],
-        fraction = [fragment fractionOfGlyphAtIndex:index beforeX:aPoint.x];
+        fraction = [fragment fractionOfGlyphAtIndex:index beforeX:aPoint.x],
+        lineEndRange = [_textStorage _rangeOfLineEndAtIndex:index];
 
-    // A point beside a line is before the line end, never on the next line.
-    if ([_textStorage _isLineEndAtIndex:index])
-        fraction = 0.0;
+    // Stops at the line terminator; the index after it belongs to the next line.
+    if (lineEndRange)
+        return {index: lineEndRange.location, fraction: 0.0};
 
     // Behind an emoji, the nearest glyph is the last of its places in the text.
     if (fraction === 1.0)

@@ -29,6 +29,7 @@
 @import "CPPlatformString.j"
 @import "CPText.j"
 @import "CPTextStorage.j"
+@import "_CPControlCharacters.j"
 @import "_CPTextDecoration.j"
 
 @class _CPTextRunElement
@@ -351,7 +352,10 @@
 
     [self _rangesDrawnSeparatelyInRange:aRange].forEach(function(aPart)
     {
-        aGraphicsPort.fillText(_string.substr(aPart.location, aPart.length), somePositions[aPart.location], aBaseline);
+        var text = _CPStringWithoutControlCharacters(_string.substr(aPart.location, aPart.length));
+
+        if (text)
+            aGraphicsPort.fillText(text, somePositions[aPart.location], aBaseline);
     });
 }
 

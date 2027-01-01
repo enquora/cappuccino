@@ -797,6 +797,21 @@
 }
 
 /*
+    Text after a marker that ends past 36 points starts at the next multiple of 36 points.
+*/
+- (void)testAnItemHasTabStopsForWideMarkers
+{
+    [self showText:@"one/two"];
+    [self selectFrom:@"one" to:@"two"];
+
+    [self applyStyleWithTag:10];
+    [self assert:36.0 equals:[[self styleOfText:@"one"] defaultTabInterval]];
+
+    [self applyStyleWithTag:0];
+    [self assert:0.0 equals:[[self styleOfText:@"one"] defaultTabInterval]];
+}
+
+/*
     The marker of an item stands 11 points behind the start of its level, and the text at the start of the next level.
     The alignment and the tail indent are those of the paragraph.
 */

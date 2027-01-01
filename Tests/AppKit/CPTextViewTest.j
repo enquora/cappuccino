@@ -1964,6 +1964,22 @@
 }
 
 /*
+    The carriage return is at 3, the line feed at 4, and the line separator at 8.
+*/
+- (void)testSelectingByWordSelectsAnEntireLineTerminator
+{
+    var ranges = [CPMakeRange(3, 0), CPMakeRange(4, 0), CPMakeRange(8, 0)],
+        expected = [@"{3, 2}", @"{3, 2}", @"{8, 1}"];
+
+    [textView setString:@"one\r\ntwo\u2028six"];
+
+    for (var i = 0; i < ranges.length; i++)
+        [self assert:expected[i]
+              equals:CPStringFromRange([textView selectionRangeForProposedRange:ranges[i] granularity:CPSelectByWord])
+             message:CPStringFromRange(ranges[i])];
+}
+
+/*
     "well" begins at 5, the hyphen is at 9, the number begins at 17, the tab is at 26, and the last comma at 28. A
     double-click on a punctuation mark or a tab also selects the words next to it.
 */
@@ -2020,6 +2036,20 @@
     var backward = @selector(moveWordBackward:);
 
     [self assert:[@"{4, 0}", @"{0, 0}"] equals:[self selectionsInString:@"one\u2029two" from:CPMakeRange(7, 0) afterCommands:[backward, backward]]];
+}
+
+/*
+    The line separator is at 3, and the carriage return before "six" at 7.
+*/
+- (void)testALineAndAParagraphEndBeforeTheirTerminators
+{
+    var start = CPMakeRange(0, 0),
+        toLineEnd = @selector(moveToRightEndOfLine:),
+        toParagraphEnd = @selector(moveToEndOfParagraph:);
+
+    [self assert:[@"{3, 0}"] equals:[self selectionsInString:@"one\u2028two\r\nsix" from:start afterCommands:[toLineEnd]]];
+    [self assert:[@"{7, 0}"] equals:[self selectionsInString:@"one\u2028two\r\nsix" from:start afterCommands:[toParagraphEnd]]];
+    [self assert:[@"{7, 0}"] equals:[self selectionsInString:@"one\u2028two\r\nsix" from:CPMakeRange(5, 0) afterCommands:[toLineEnd]]];
 }
 
 /*
@@ -3420,9 +3450,8 @@
 }
 
 /*
-    Each letter is 10 points wide, and the first line of a paragraph is indented by 20 points. The text before a tab is
-    that of its own paragraph. A new tab stop stays behind the text before every tab, and one that is moved behind the
-    text before its own tab.
+    Letters are 10 points wide; first lines are indented by 20 points and later lines by 60. A moved tab stop must clear
+    the text before its own tabs, and a new one the text before every tab, each measured on the line of the tab.
 */
 - (void)testATabStopStaysBehindTheTextBeforeItsTab
 {
@@ -3455,6 +3484,9 @@
 
     [self setString:@"one\u2029\ttwo" paragraphStyle:style];
     [self assert:29.0 equals:[self leftmostLocationOfTabStop:added withSelection:CPMakeRange(5, 0)] message:@"after a paragraph separator"];
+
+    [self setString:@"ab\u2028\ttwo" paragraphStyle:style];
+    [self assert:69.0 equals:[self leftmostLocationOfTabStop:first withSelection:CPMakeRange(5, 0)] message:@"after a line separator"];
 }
 
 // MARK: - Keys as the browser reports them

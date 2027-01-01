@@ -25,8 +25,11 @@
 @import <Foundation/CPItemProvider.j>
 @import <Foundation/CPNotificationCenter.j>
 
+@import "CGGeometry.j"
 @import "CPImage.j"
 @import "CPImageView.j"
+
+@class CPTextContainer
 
 /*
     Posted when an attachment's displayed size changes, for example when its image has loaded.
@@ -45,8 +48,8 @@ _CPTextAttachmentDidChangeSizeNotification = @"_CPTextAttachmentDidChangeSizeNot
 
     The attachment keeps the image's data and type, and shows the image in a view. As in TextKit
     2, an attachment is drawn by a view, not by a cell. The text system lays the view out as the
-    character, at the view's size, with its bottom on the baseline. That size is the attachment's
-    bounds, or the image's natural size, scaled down to fit between the indents of its paragraph.
+    character. Its place and its size are those of the attachment's bounds. Without bounds, it stands
+    on the baseline with the image's natural size.
 */
 @implementation CPTextAttachment : CPObject
 {
@@ -56,7 +59,6 @@ _CPTextAttachmentDidChangeSizeNotification = @"_CPTextAttachmentDidChangeSizeNot
     CGRect          _bounds;
 
     CPImageView     _imageView;
-    float           _maximumWidth;
 }
 
 /*!
@@ -72,7 +74,6 @@ _CPTextAttachmentDidChangeSizeNotification = @"_CPTextAttachmentDidChangeSizeNot
         _contents = contentData;
         _fileType = aType;
         _bounds = CGRectMakeZero();
-        _maximumWidth = 0.0;
     }
 
     return self;
@@ -212,6 +213,25 @@ _CPTextAttachmentDidChangeSizeNotification = @"_CPTextAttachmentDidChangeSizeNot
     [self _updateViewSize];
 }
 
+/*!
+    Returns the rectangle that the attachment occupies in its line. The typesetter sends this message when it lays the
+    attachment out. This class returns the attachment's bounds or, if they are empty, a rectangle with the image's
+    natural size. A subclass can override the method to fit the attachment to its line.
+    @param aTextContainer the text container
+    @param aRect the rectangle of the line, as far as it is known: it is as wide as the text container, and has room
+    for the font of the attachment character
+    @param aPoint the point on the baseline where the attachment stands, relative to the origin of this rectangle
+    @param anIndex the index of the attachment character
+    @return the rectangle. Its origin is relative to the point, and its y axis points up.
+*/
+- (CGRect)attachmentBoundsForTextContainer:(CPTextContainer)aTextContainer
+                      proposedLineFragment:(CGRect)aRect
+                             glyphPosition:(CGPoint)aPoint
+                            characterIndex:(unsigned)anIndex
+{
+    return [self _displayBounds];
+}
+
 // MARK: Display
 
 /* @ignore
@@ -231,58 +251,34 @@ _CPTextAttachmentDidChangeSizeNotification = @"_CPTextAttachmentDidChangeSizeNot
     return _imageView;
 }
 
-/* @ignore
-    Sets the widest the attachment may be shown. The typesetter sends this each time it lays the
-    attachment out, with the room that the line has for it. Returns YES if the displayed size
-    changes.
+/*
+    Returns the attachment's bounds; empty bounds fall back to the image's
+    natural size, which is zero without a loaded image.
 */
-- (BOOL)_setMaximumWidth:(float)aWidth
+- (CGRect)_displayBounds
 {
-    if (_maximumWidth === aWidth)
-        return NO;
+    if (!CGRectIsEmpty(_bounds))
+        return [self bounds];
 
-    _maximumWidth = aWidth;
+    var image = [self image];
 
-    return [self _updateViewSize];
+    if (!image || [image loadStatus] !== CPImageLoadStatusCompleted)
+        return CGRectMakeZero();
+
+    var size = [image size];
+
+    return CGRectMake(0.0, 0.0, size.width, size.height);
 }
 
-/* @ignore
-    Returns the size at which the attachment is shown: its bounds, or the image's natural size,
-    scaled down in proportion to fit the maximum width. The size is zero until the image has
-    loaded.
-*/
-- (CGSize)_displaySize
-{
-    var size = CGSizeMakeCopy(_bounds.size);
-
-    if (!size.width || !size.height)
-    {
-        var image = [self image];
-
-        if (!image || [image loadStatus] !== CPImageLoadStatusCompleted)
-            return CGSizeMakeZero();
-
-        size = CGSizeMakeCopy([image size]);
-    }
-
-    if (_maximumWidth > 0.0 && size.width > _maximumWidth)
-    {
-        size.height = ROUND(size.height * _maximumWidth / size.width);
-        size.width = _maximumWidth;
-    }
-
-    return size;
-}
-
-/* @ignore
-    Gives the view the displayed size. Returns YES if the size changes.
+/*
+    Resizes the view to the display bounds and reports whether its size changed.
 */
 - (BOOL)_updateViewSize
 {
     if (!_imageView)
         return NO;
 
-    var size = [self _displaySize];
+    var size = [self _displayBounds].size;
 
     if (CGSizeEqualToSize(size, [_imageView frameSize]))
         return NO;

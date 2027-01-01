@@ -374,6 +374,10 @@ var _CPRTFListLevelDefinition = function(aLevelGroup, aLevel)
 - (void)resetParagraphStyle
 {
     paragraph = [[CPParagraphStyle defaultParagraphStyle] mutableCopy];
+
+    // RTF defaults to a tab width of 720 twips (36 points).
+    [paragraph setDefaultTabInterval:36.0];
+
     _tabChanged = NO;
     _nextTabType = CPLeftTabStopType;
     _firstLineOffset = 0.0;

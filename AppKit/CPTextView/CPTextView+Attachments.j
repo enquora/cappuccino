@@ -34,7 +34,7 @@
 
     The other parts of the work are not here. CPTextAttachment loads the data of the images. CPAttributedString finds the
     attachments in a text and gives them their views, see -_addTextAttachmentViews. CPTypesetter lays out the view as the
-    character, at most as wide as the room between the indents of its paragraph.
+    character, at the size of the attachment's bounds.
 */
 @implementation CPTextView (Attachments)
 

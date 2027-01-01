@@ -57,7 +57,7 @@
            @"| Feature | Status | Notes |\n" +
            @"| --- | --- | --- |\n" +
            @"| **Lists** | Done | Bulleted, numbered and nested |\n" +
-           @"| **Images** | Done | Fit the width of the text |\n" +
+           @"| **Images** | Done | Shown at their natural size |\n" +
            @"| **Tables** | *Testing* | Each cell can be edited |\n" +
            @"\n" +
            @"Click in a cell to edit its text.\n";

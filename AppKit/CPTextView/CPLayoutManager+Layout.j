@@ -413,10 +413,10 @@
     }
 }
 
-/* @ignore
-    Keeps the old lines of the text below the line that was stored last, if that text looks as it did before. They are
-    moved to their new place. The typesetter sends this message after each line.
-    @return YES if the old lines were kept. The layout then ends here.
+/*
+    Reuses the old lines below the line stored last, moved into place, provided
+    their text is unchanged and they stay in their text container. Returns YES
+    if the old lines complete the layout.
 */
 - (BOOL)_keepOldLineFragmentsBelowLastLine
 {
@@ -427,7 +427,14 @@
 
     var glyphOffset = CPMaxRange([match.newLine range]) - CPMaxRange([match.oldLine range]),
         verticalOffset = CGRectGetMaxY([match.newLine fragmentRect]) - CGRectGetMaxY([match.oldLine fragmentRect]),
-        firstLineBelow = _oldLineFragments[match.indexBelow];
+        firstLineBelow = _oldLineFragments[match.indexBelow],
+        textContainer = [match.newLine textContainer];
+
+    if (textContainer !== [match.oldLine textContainer])
+        return NO;
+
+    if (verticalOffset && ![self _canMoveOldLineFragmentsDownBy:verticalOffset inTextContainer:textContainer])
+        return NO;
 
     // If the text has become longer or shorter by another number of characters, it has also changed further down.
     if (ABS(glyphOffset) !== ABS([self _changeInLength]))
@@ -444,13 +451,7 @@
         _lineFragments.push(_oldLineFragments[i]);
     }
 
-    /*
-        2026-12-24: Problem: after a change in the first or second line of a text that ends with an empty
-        line, the insertion point on the empty line stood in the upper left corner. After a change further
-        down that added or removed a line, it stood at its old height. The text view was too short or too
-        high. Cause: the rectangle of the empty line is stored at the end of a complete layout. This layout
-        ends here, and the rectangle was removed before it began, or was not moved with the lines.
-    */
+    // A pass that ends here never stores the empty line after the text, so move the old one.
     if (_extraLineFragment)
     {
         _extraLineFragment.fragmentRect.origin.y += verticalOffset;
@@ -458,6 +459,27 @@
     }
 
     return YES;
+}
+
+/*
+    Reports whether the remaining old lines, and the empty line after the text,
+    stay in aTextContainer when moved down by anOffset. A line starting below a
+    container's bottom edge belongs in the next container, so only the last line
+    is checked; the last container takes all remaining lines.
+*/
+- (BOOL)_canMoveOldLineFragmentsDownBy:(float)anOffset inTextContainer:(CPTextContainer)aTextContainer
+{
+    if (aTextContainer === [_textContainers lastObject])
+        return YES;
+
+    var lastLine = [_oldLineFragments lastObject],
+        rect = [lastLine fragmentRect],
+        // Terminated text admits an empty line after it.
+        lastTop = [_textStorage _isLineEndAtIndex:[_textStorage length] - 1] ? CGRectGetMaxY(rect) : CGRectGetMinY(rect);
+
+    return [lastLine textContainer] === aTextContainer &&
+           (!_extraLineFragment || _extraLineFragment.textContainer === aTextContainer) &&
+           lastTop + anOffset <= [aTextContainer _layoutSize].height;
 }
 
 /* @ignore
@@ -479,15 +501,14 @@
     return !_textContainers.some(function(aContainer) { return [aContainer maximumNumberOfLines]; });
 }
 
-/* @ignore
-    Compares the line that was stored last with the old line at the same place in the list, to find out which old lines
-    show the text below it.
+/*
+    Matches the line stored last against the old line at the same index to
+    locate the old lines that can follow it. Returns nil without a match,
+    otherwise a plain object:
 
-    2026-12-28: Problem: a wrapped line that became the first line of a paragraph could keep the indent of a wrapped
-    line. Cause: if the added line break had a line of its own, the old line below it was kept. The first line of a
-    paragraph has an indent of its own, and includes the space before the paragraph.
-    @return an object, or \c nil if there are no such lines. \c newLine and \c oldLine are a new and an old line that
-    end at the same place in the text, and \c indexBelow is the index of the first old line below them.
+    newLine     The line stored last.
+    oldLine     Old line followed by the same text as newLine.
+    indexBelow  Index of the first old line with that text.
 */
 - (JSObject)_matchOfLastLineFragment
 {
@@ -502,17 +523,20 @@
         oldRange = [oldLine range],
         changeInLength = [self _changeInLength];
 
-    // The line break has to begin a paragraph. The text after it then begins one too, both before and after the change.
-    if (newRange.location !== oldRange.location || ![_textStorage _isLineEndAtIndex:newRange.location - 1])
+    // Only the first line of a paragraph can match another first line; later lines differ in indent and spacing.
+    if (newRange.location !== oldRange.location || ![_textStorage _isParagraphEndAtIndex:newRange.location - 1])
         return nil;
 
-    // A line break was added at the start of the old line. It has a line of its own, and the old line is below it.
-    if (changeInLength > 0 && newRange.length === 1 && oldRange.length > 1)
+    // An added paragraph separator occupies its own line above the old one.
+    if (changeInLength > 0 && newRange.length === 1 && oldRange.length > 1 && [_textStorage _isParagraphEndAtIndex:newRange.location])
         return {newLine: newLine, oldLine: _oldLineFragments[index - 1], indexBelow: index};
 
-    // A line break that had a line of its own was removed. The new line takes the place of the old one below it.
-    if (changeInLength < 0 && newRange.length > 1 && oldRange.length === 1)
-        return {newLine: _lineFragments[index - 1], oldLine: oldLine, indexBelow: index + 2};
+    // A removed line terminator occupied its own line, so the new line matches the old one below it.
+    var oldLineBelow = _oldLineFragments[index + 1];
+
+    if (changeInLength < 0 && newRange.length > 1 && oldRange.length === 1 &&
+        oldLineBelow && CPMaxRange(newRange) === CPMaxRange([oldLineBelow range]) + changeInLength)
+        return {newLine: newLine, oldLine: oldLineBelow, indexBelow: index + 2};
 
     return nil;
 }

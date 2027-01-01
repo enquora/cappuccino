@@ -23,163 +23,449 @@
 @import <Foundation/CPObject.j>
 @import <Foundation/CPRange.j>
 
-/* @ignore
-    The line that the typesetter is making. It grows glyph by glyph.
+@import "CGGeometry.j"
+@import "CPControl.j"
+@import "CPFont.j"
+@import "CPParagraphStyle.j"
+@import "CPPlatformString.j"
+@import "CPText.j"
+@import "CPTextStorage.j"
+@import "_CPControlCharacters.j"
+@import "_CPTextRun.j"
+@import "_CPTypesetterLayout.j"
+@import "_CPTypesetterLineMeasurement.j"
+@import "_CPTypesetterParagraph.j"
 
-    If a character does not fit, the line goes back to the last place where it can break, or to the beginning of
-    that character. It then has the size that it had there. Larger text that moves to the next line does not make
-    this one higher.
+@class CPLayoutManager
+@class CPTextContainer
+@class CPTypesetter
+
+var Ellipsis = @"\u2026";
+
+/*
+    Places a given character range as one immutable line. Alignment,
+    justification, and truncation apply to its visible text; trailing white
+    space and the line terminator may hang past the trailing margin.
 */
 @implementation _CPTypesetterLine : CPObject
 {
-    CPRange     _range              @accessors(readonly, property=range);
-    float       _width              @accessors(readonly, property=width);
-    float       _baseline           @accessors(readonly, property=baseline);        // from the upper edge
-    float       _depth;             // from the baseline to the lower edge
-    CPArray     _advancements       @accessors(readonly, property=advancements);    // one for each glyph
-    BOOL        _isTooLong          @accessors(getter=isTooLong, setter=setTooLong:);           // if a line that does not wrap reaches past the margin
-    BOOL        _isWordWrapped      @accessors(getter=isWordWrapped, setter=setWordWrapped:);   // if the paragraph goes on in the next line
+    CPRange                 _range              @accessors(readonly, property=range);
+    CPTextContainer         _textContainer;
+    CPTextStorage           _textStorage;
+    _CPTypesetterParagraph  _paragraph;
+    CPParagraphStyle        _paragraphStyle;
+    CPLineBreakMode         _lineBreakMode;
 
-    unsigned    _characterStart;
-    unsigned    _characterEnd       @accessors(readonly, property=characterEnd);
+    // Horizontal extent, in points
+    float                   _leadingIndent;
+    float                   _room;              // from the leading indent to the trailing margin
+    float                   _textWidth;
+    float                   _visibleTextWidth;
+    CPRange                 _visibleRange;
+    BOOL                    _isClipped;
 
-    // The line as it was at an earlier glyph, see -_state.
-    JSObject    _stateBeforeCharacter;
-    JSObject    _stateAtLastBreak;  // nil if the line cannot break
+    // Vertical extent, in points above and below the baseline
+    float                   _ascent;
+    float                   _depth;
+
+    CPArray                 _advancements;      // objects with the width, height, and descent of each glyph
+    CPArray                 _attachments;       // objects with a view and its size
+
+    float                   _wordSpacing;       // width that justification adds to each space
+    unsigned                _justifiedLocation;
+
+    CPRange                 _truncatedRange;    // nil if the line is not truncated
+    JSObject                _ellipsis;          // object with a run and its width
+    float                   _ellipsisWidth;     // width within the room
+
+    CGRect                  _lineFragmentRect;
+    CGRect                  _usedRect;
+    CGPoint                 _location;
 }
 
-- (id)initWithGlyphIndex:(unsigned)anIndex
+/*
+    Returns vertical metrics for the given attributes, relative to the line's
+    baseline:
+
+    ascent      Distance up to the top of the text.
+    descent     Offset of the bottom of the text, negative below the baseline.
+    depth       Distance down to the next line, including font leading.
+*/
++ (JSObject)metricsForAttributes:(CPDictionary)someAttributes textStorage:(CPTextStorage)aTextStorage
+{
+    var placement = [_CPTextRun fontAndBaselineOffsetForAttributes:someAttributes textStorage:aTextStorage],
+        font = placement.font,
+        ascent = ([font ascender] || 0.0) + placement.baselineOffset;
+
+    return {
+        ascent: ascent,
+        descent: ([font descender] || 0.0) + placement.baselineOffset,
+        depth: ([font defaultLineHeightForFont] || 0.0) - ascent
+    };
+}
+
+/*
+    Prepares the next line of aLayout from aRange, which must start at the
+    layout's next glyph and contain no line terminator except at its end.
+*/
+- (id)initWithRange:(CPRange)aRange layout:(_CPTypesetterLayout)aLayout typesetter:(CPTypesetter)aTypesetter
 {
     if (self = [super init])
     {
-        _range = CPMakeRange(anIndex, 0);
-        _width = 0.0;
-        _baseline = 0.0;
-        _depth = 0.0;
-        _advancements = [];
-        _isTooLong = NO;
-        _isWordWrapped = NO;
+        _range = CPMakeRangeCopy(aRange);
+        _textContainer = [aLayout textContainer];
+        _textStorage = [aLayout textStorage];
+        _paragraph = [aLayout paragraph];
+        _paragraphStyle = [aLayout paragraphStyle];
+        _lineBreakMode = [aLayout lineBreakMode];
+        _leadingIndent = [aLayout leadingIndent];
+        _room = MAX(0.0, [aLayout trailingMargin] - _leadingIndent);
+        _visibleRange = [self _rangeOfVisibleText];
+        _isClipped = NO;
+        _wordSpacing = 0.0;
+        _truncatedRange = nil;
 
-        _characterStart = anIndex;
-        _characterEnd = anIndex;
-        _stateBeforeCharacter = [self _state];
-        _stateAtLastBreak = nil;
+        [self _measureTextWithTrailingMargin:[aLayout trailingMargin] typesetter:aTypesetter];
+        [self _fitTextToRoom];
+        [self _placeInLayout:aLayout typesetter:aTypesetter];
     }
 
     return self;
 }
 
-// MARK: -
-// MARK: Adding glyphs
-
-/* @ignore
-    Begins a character with the next glyph. Most emoji, and a letter with a separate accent, take up several
-    glyphs.
-    @param anIndex the index after the last glyph of the character
-*/
-- (void)beginCharacterEndingAtIndex:(unsigned)anIndex
+- (void)storeInLayoutManager:(CPLayoutManager)aLayoutManager
 {
-    _characterStart = CPMaxRange(_range);
-    _characterEnd = anIndex;
-    _stateBeforeCharacter = [self _state];
-}
+    var fragment = [aLayoutManager _appendNewLineFragmentInTextContainer:_textContainer forGlyphRange:_range];
 
-/* @ignore
-    Makes the line high enough for glyphs that need this much room above and below its baseline.
+    [fragment setClipped:_isClipped];
+    [fragment setWritingDirection:[_paragraph writingDirection]];
 
-    2026-12-28: Problem: the text of a line with several fonts, or with raised or lowered text, could reach into the
-    next line. Cause: the line was only as high as the highest of its fonts. The glyph that needs the most room above
-    the baseline and the glyph that needs the most room below it can have different fonts.
-    @param aHeight the room above the baseline
-    @param aDepth the room below the baseline
-*/
-- (void)makeRoomAboveBaseline:(float)aHeight belowBaseline:(float)aDepth
-{
-    if (aHeight > _baseline)
-        _baseline = aHeight;
+    if (_wordSpacing)
+        [fragment setWordSpacing:_wordSpacing fromIndex:_justifiedLocation];
 
-    if (aDepth > _depth)
-        _depth = aDepth;
-}
+    [aLayoutManager setLineFragmentRect:_lineFragmentRect forGlyphRange:_range usedRect:_usedRect];
+    [aLayoutManager setLocation:_location forStartOfGlyphRange:_range];
+    [aLayoutManager _setAdvancements:_advancements forGlyphRange:_range];
 
-/* @ignore
-    Returns the height that the glyphs need. The paragraph style can give the line another height, see
-    -[CPSimpleTypesetter _lineHeight].
-*/
-- (float)height
-{
-    return _baseline + _depth;
-}
+    if (_truncatedRange)
+    {
+        [fragment replaceGlyphsInRange:_truncatedRange withEllipsis:_ellipsis.run width:_ellipsisWidth];
+        [fragment placeGlyphs];
+    }
 
-/* @ignore
-    Adds the next glyph.
-
-    2026-12-25: Problem: a press on an emoji could put the insertion point inside it. Cause: each index had the
-    width that the text gained when the browser measured it with this index. Now the first index of a character has
-    its whole width, and the others have none, like the null glyphs of AppKit.
-    @param aWidth the width of the line with this glyph
-*/
-- (void)addGlyphUpToWidth:(float)aWidth ascent:(float)anAscent descent:(float)aDescent
-{
-    _advancements.push({width: 0.0, height: anAscent, descent: aDescent});
-    _advancements[_characterStart - _range.location].width += aWidth - _width;
-
-    _range.length++;
-    _width = aWidth;
+    _attachments.forEach(function(anAttachment) { [anAttachment.view setFrameSize:anAttachment.size]; });
 }
 
 // MARK: -
-// MARK: Breaking the line
+// MARK: Measuring
 
-/* @ignore
-    Notes that the line can break after its last glyph.
+- (CPRange)_rangeOfVisibleText
+{
+    var end = CPMaxRange(_range);
+
+    while (end > _range.location && ([_paragraph isWhiteSpaceAtIndex:end - 1] || [_paragraph endsLineAtIndex:end - 1]))
+        end = [_paragraph rangeOfCharacterAtIndex:end - 1].location;
+
+    return CPMakeRange(_range.location, end - _range.location);
+}
+
+- (void)_measureTextWithTrailingMargin:(float)aTrailingMargin typesetter:(CPTypesetter)aTypesetter
+{
+    var measurement = [[_CPTypesetterLineMeasurement alloc] initWithParagraph:_paragraph
+                                                                    lineStart:_range.location
+                                                                leadingIndent:_leadingIndent
+                                                               trailingMargin:aTrailingMargin
+                                                                   typesetter:aTypesetter];
+
+    while (CPMaxRange([measurement range]) < CPMaxRange(_range))
+        [measurement addCharacter];
+
+    _textWidth = [measurement endPosition] - _leadingIndent;
+    _visibleTextWidth = [measurement visibleEndPosition] - _leadingIndent;
+
+    [self _readGlyphsFromMeasurement:measurement];
+}
+
+/*
+    Pairs each glyph's width with its vertical metrics and extends the line to
+    fit every character, so an attachment or line terminator also reserves room
+    for its font.
 */
-- (void)rememberBreak
+- (void)_readGlyphsFromMeasurement:(_CPTypesetterLineMeasurement)aMeasurement
 {
-    _stateAtLastBreak = [self _state];
+    var widths = [aMeasurement advancements],
+        attributesRange = CPMakeRange(0, 0),
+        attributes,
+        metrics;
+
+    _ascent = 0.0;
+    _depth = 0.0;
+    _advancements = [];
+    _attachments = [];
+
+    for (var index = _range.location; index < CPMaxRange(_range); index++)
+    {
+        if (!CPLocationInRange(index, attributesRange))
+        {
+            attributes = [_textStorage attributesAtIndex:index effectiveRange:attributesRange];
+            metrics = [[self class] metricsForAttributes:attributes textStorage:_textStorage];
+
+            _ascent = MAX(_ascent, metrics.ascent);
+            _depth = MAX(_depth, metrics.depth);
+        }
+
+        var advancement = {width: widths[index - _range.location], height: metrics.ascent, descent: metrics.descent};
+
+        if ([_paragraph isAttachmentAtIndex:index])
+        {
+            // Attachment bounds originate on the baseline, with the y axis pointing up.
+            var bounds = [aMeasurement boundsForGlyphAtIndex:index];
+
+            advancement.height = CGRectGetMaxY(bounds);
+            advancement.descent = MIN(metrics.descent, CGRectGetMinY(bounds));
+
+            _ascent = MAX(_ascent, CGRectGetMaxY(bounds));
+            _depth = MAX(_depth, -CGRectGetMinY(bounds));
+            _attachments.push({view: [attributes objectForKey:_CPAttachmentView], size: bounds.size});
+        }
+
+        _advancements.push(advancement);
+    }
 }
 
-- (void)forgetBreak
+// MARK: -
+// MARK: Fitting the text to the room
+
+- (void)_fitTextToRoom
 {
-    _stateAtLastBreak = nil;
+    var maximumWidth = _room + _CPTypesetterRoundingTolerance;
+
+    switch (_lineBreakMode)
+    {
+        case CPLineBreakByClipping:
+            if (_textWidth > maximumWidth)
+                [self _clipText];
+
+            break;
+
+        case CPLineBreakByTruncatingHead:
+        case CPLineBreakByTruncatingTail:
+        case CPLineBreakByTruncatingMiddle:
+            if (_visibleTextWidth > maximumWidth)
+                [self _truncateVisibleText];
+
+            break;
+
+        default:
+            // The last line of a justified paragraph falls back to natural alignment.
+            if ([_paragraphStyle alignment] === CPJustifiedTextAlignment &&
+                CPMaxRange(_range) < CPMaxRange([_paragraph range]) &&
+                _visibleTextWidth < _room)
+                [self _justifyVisibleText];
+    }
 }
 
-- (BOOL)canBreak
-{
-    return !!_stateAtLastBreak;
-}
-
-- (void)returnToLastBreak
-{
-    [self _returnToState:_stateAtLastBreak];
-}
-
-/* @ignore
-    Removes the current character. The first character of a line stays there, so that each line takes at least one.
+/*
+    Clamps glyph widths to the room: the glyph crossing the trailing margin
+    keeps only the part before it, and all later glyphs collapse to zero width.
 */
-- (void)returnToBeginningOfCharacter
+- (void)_clipText
 {
-    if (_characterStart > _range.location)
-        [self _returnToState:_stateBeforeCharacter];
+    var remainingWidth = _room;
+
+    _advancements.forEach(function(anAdvancement)
+    {
+        anAdvancement.width = MIN(anAdvancement.width, remainingWidth);
+        remainingWidth -= anAdvancement.width;
+    });
+
+    _textWidth = _room;
+    _visibleTextWidth = MIN(_visibleTextWidth, _room);
+    _isClipped = YES;
 }
 
-- (JSObject)_state
-{
-    return {length: _range.length, width: _width, baseline: _baseline, depth: _depth};
-}
-
-/* @ignore
-    2026-12-24: Problem: the range of the characters in a rectangle could go on into the next line, and the
-    rectangle around characters on two lines could be too wide. Cause: the characters that move to the next line
-    had been measured, and their widths stayed with this line.
+/*
+    Distributes the unused room evenly across the visible spaces after the last
+    tab, so a widened space cannot shift a later column off its tab stop.
 */
-- (void)_returnToState:(JSObject)aState
+- (void)_justifyVisibleText
 {
-    _range.length = aState.length;
-    _width = aState.width;
-    _baseline = aState.baseline;
-    _depth = aState.depth;
-    _advancements.length = aState.length;
+    var string = [_textStorage string],
+        location = CPMaxRange(_visibleRange),
+        unusedWidth = _room - _visibleTextWidth,
+        spaces = [];
+
+    while (location > _range.location && [_paragraph actionAtIndex:location - 1] !== CPControlCharacterActionHorizontalTab)
+    {
+        location--;
+
+        // Includes the no-break space U+00A0, to which browsers also apply word spacing.
+        if (string.charCodeAt(location) === 0x20 || string.charCodeAt(location) === 0xA0)
+            spaces.push(_advancements[location - _range.location]);
+    }
+
+    if (!spaces.length)
+        return;
+
+    _justifiedLocation = location;
+    _wordSpacing = unusedWidth / spaces.length;
+    _textWidth += unusedWidth;
+    _visibleTextWidth = _room;
+
+    spaces.forEach(function(anAdvancement) { anAdvancement.width += _wordSpacing; });
+}
+
+/*
+    Elides the fewest characters that make room for an ellipsis. Middle
+    truncation splits the kept text evenly, favoring the start by at most one
+    character; an ellipsis wider than the room is clipped.
+*/
+- (void)_truncateVisibleText
+{
+    var hangingWidth = _textWidth - _visibleTextWidth,
+        missingRange = CPMakeRangeCopy(_visibleRange),
+        ellipsis = [self _ellipsisForGlyphAtIndex:missingRange.location],
+        keptWidth = 0.0,
+        countAtStart = 0,
+        countAtEnd = 0;
+
+    while (YES)
+    {
+        var isAtStart = _lineBreakMode === CPLineBreakByTruncatingTail ||
+                        (_lineBreakMode === CPLineBreakByTruncatingMiddle && countAtStart <= countAtEnd),
+            characterRange = [_paragraph rangeOfCharacterAtIndex:isAtStart ? missingRange.location : CPMaxRange(missingRange) - 1],
+            remainingLength = missingRange.length - characterRange.length;
+
+        // The ellipsis replaces at least one character.
+        if (!remainingLength)
+            break;
+
+        var remainingRange = CPMakeRange(isAtStart ? CPMaxRange(characterRange) : missingRange.location, remainingLength),
+            nextEllipsis = isAtStart ? [self _ellipsisForGlyphAtIndex:remainingRange.location] : ellipsis,
+            nextWidth = keptWidth + _advancements[characterRange.location - _range.location].width;
+
+        if (nextWidth + nextEllipsis.width > _room + _CPTypesetterRoundingTolerance)
+            break;
+
+        if (isAtStart)
+            countAtStart++;
+        else
+            countAtEnd++;
+
+        missingRange = remainingRange;
+        ellipsis = nextEllipsis;
+        keptWidth = nextWidth;
+    }
+
+    _truncatedRange = missingRange;
+    _ellipsis = ellipsis;
+    _ellipsisWidth = MIN(ellipsis.width, _room);
+    _isClipped = _ellipsisWidth < ellipsis.width;
+    _visibleTextWidth = keptWidth + _ellipsisWidth;
+    _textWidth = _visibleTextWidth + hangingWidth;
+}
+
+/*
+    Returns an ellipsis with the attributes of the character at anIndex, the
+    first one it replaces.
+*/
+- (JSObject)_ellipsisForGlyphAtIndex:(unsigned)anIndex
+{
+    var run = [[_CPTextRun alloc] initWithString:Ellipsis
+                                           range:CPMakeRange(anIndex, 1)
+                                      attributes:[_textStorage attributesAtIndex:anIndex effectiveRange:nil]
+                                     textStorage:_textStorage];
+
+    return {run: run, width: [Ellipsis _widthWithFont:[run font] spacing:[run spacing]]};
+}
+
+// MARK: -
+// MARK: Placing
+
+/*
+    Computes the line's rectangles and text location. The used rectangle spans
+    the text, line fragment padding, and line spacing; the line fragment
+    rectangle spans the text container's full width and adds paragraph spacing.
+*/
+- (void)_placeInLayout:(_CPTypesetterLayout)aLayout typesetter:(CPTypesetter)aTypesetter
+{
+    var padding = [_textContainer lineFragmentPadding],
+        containerWidth = [_textContainer _layoutSize].width,
+        top = [aLayout top],
+        lineHeight = [self _lineHeight],
+        proposedRect = CGRectMake(0.0, top, containerWidth, lineHeight),
+        lastIndex = CPMaxRange(_range) - 1,
+        usedHeight = lineHeight + [aTypesetter lineSpacingAfterGlyphAtIndex:lastIndex withProposedLineFragmentRect:proposedRect],
+        spaceBefore = 0.0,
+        spaceAfter = 0.0;
+
+    if ([aLayout isFirstLineOfParagraph] && ![aLayout isFirstLineInContainer])
+        spaceBefore = [aTypesetter paragraphSpacingBeforeGlyphAtIndex:_range.location withProposedLineFragmentRect:proposedRect];
+
+    if ([_paragraph actionAtIndex:lastIndex] === CPControlCharacterActionParagraphBreak)
+        spaceAfter = [aTypesetter paragraphSpacingAfterGlyphAtIndex:lastIndex withProposedLineFragmentRect:proposedRect];
+
+    // Clamps the used rectangle, as overwide text would extend it past the line fragment rectangle.
+    var textStart = [self _startOfTextInWidth:containerWidth - 2.0 * padding],
+        usedStart = MIN(MAX(0.0, textStart), containerWidth),
+        usedEnd = MIN(MAX(usedStart, textStart + _textWidth + 2.0 * padding), containerWidth);
+
+    _lineFragmentRect = CGRectMake(0.0, top, containerWidth, spaceBefore + usedHeight + spaceAfter);
+    _usedRect = CGRectMake(usedStart, top + spaceBefore, usedEnd - usedStart, usedHeight);
+
+    // Height adjustments of the paragraph style apply above the baseline only.
+    var addedHeight = lineHeight - (_ascent + _depth);
+
+    _location = CGPointMake(padding + textStart, spaceBefore + _ascent + addedHeight);
+}
+
+/*
+    Returns the line height excluding spacing, applying the line height multiple
+    before the minimum and maximum limits.
+*/
+- (float)_lineHeight
+{
+    var height = _ascent + _depth,
+        multiple = [_paragraphStyle lineHeightMultiple],
+        minimumLineHeight = [_paragraphStyle minimumLineHeight],
+        maximumLineHeight = [_paragraphStyle maximumLineHeight];
+
+    if (multiple > 0.0)
+        height *= multiple;
+
+    if (minimumLineHeight > height)
+        height = minimumLineHeight;
+
+    if (maximumLineHeight > 0.0 && maximumLineHeight < height)
+        height = maximumLineHeight;
+
+    return height;
+}
+
+/*
+    Returns the text's offset from the left edge of aWidth, the container width
+    inside the line fragment padding. Right-to-left text takes its leading
+    indent from the right edge and resolves natural alignment to the right.
+*/
+- (float)_startOfTextInWidth:(float)aWidth
+{
+    var isRightToLeft = [_paragraph writingDirection] === CPWritingDirectionRightToLeft,
+        leftEdge = isRightToLeft ? aWidth - _leadingIndent - _room : _leadingIndent,
+        unusedWidth = _room - _visibleTextWidth;
+
+    switch ([_paragraphStyle alignment])
+    {
+        case CPLeftTextAlignment:
+            return leftEdge;
+
+        case CPCenterTextAlignment:
+            return leftEdge + unusedWidth / 2.0;
+
+        case CPRightTextAlignment:
+            return leftEdge + unusedWidth;
+    }
+
+    return isRightToLeft ? leftEdge + unusedWidth : leftEdge;
 }
 
 @end

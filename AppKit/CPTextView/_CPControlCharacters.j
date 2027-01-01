@@ -71,6 +71,35 @@ function _CPDefaultActionForControlCharacter(aCharCode)
 }
 
 /*
+    Reports whether a character's default action terminates its line.
+*/
+function _CPIsLineEndCharacter(aCharCode)
+{
+    var action = _CPDefaultActionForControlCharacter(aCharCode);
+
+    return action === CPControlCharacterActionLineBreak ||
+           action === CPControlCharacterActionParagraphBreak ||
+           action === CPControlCharacterActionContainerBreak;
+}
+
+/*
+    Reports whether a character's default action terminates its paragraph.
+*/
+function _CPIsParagraphEndCharacter(aCharCode)
+{
+    return _CPDefaultActionForControlCharacter(aCharCode) === CPControlCharacterActionParagraphBreak;
+}
+
+/*
+    Returns the text a browser renders for aString, stripping control
+    characters so CSS control-glyph rendering does not leak into the output.
+*/
+function _CPStringWithoutControlCharacters(aString)
+{
+    return aString.replace(/[\u0000-\u001F\u007F-\u009F\u2028\u2029]/g, "");
+}
+
+/*
     Returns whether anIndex lies between a carriage return and a line feed, which
     together are one line end.
 */

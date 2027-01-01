@@ -716,34 +716,39 @@ var _CPTextViewCompareTabStops = function(aTab, anotherTab, aContext)
     return { minimum: minimum, maximum: maximum };
 }
 
-/* @ignore
-    Returns the first location at which a tab stop is behind the text in front of the tabs that use it. The first tab
-    of a paragraph uses the first tab stop, and so on. Without such a tab, the location is 0.
-    @param anIndex the index of the tab stop, or CPNotFound for a new one, which stays behind the text before every tab
+/*
+    Returns the lowest location at which the tab stop at anIndex clears the text
+    before every tab that uses it in the selected paragraphs, or 0 if no tab
+    does. Assumes the tabs after each line terminator use the tab stops in
+    order; CPNotFound denotes a new tab stop, which must clear the text before
+    all tabs.
 */
 - (float)_minimumLocationOfTabAtIndex:(CPInteger)anIndex behindTextInStyle:(CPParagraphStyle)aParagraphStyle
 {
     var targetRange = [self _rulerTargetRange],
         end = CPMaxRange(targetRange),
         string = [_textStorage string],
-        paragraphStart = targetRange.location,
+        lineStart = targetRange.location,
+        lineIndent = [aParagraphStyle firstLineHeadIndent],
         tabCount = 0,
         minimum = 0.0;
 
     for (var i = targetRange.location; i < end; i++)
     {
-        if (_CPIsLineEndCharacter(string.charCodeAt(i)))
+        var charCode = string.charCodeAt(i);
+
+        if (_CPIsLineEndCharacter(charCode))
         {
-            paragraphStart = i + 1;
+            lineStart = i + 1;
+            lineIndent = _CPIsParagraphEndCharacter(charCode) ? [aParagraphStyle firstLineHeadIndent] : [aParagraphStyle headIndent];
             tabCount = 0;
         }
         else if (string.charAt(i) === CPTabCharacter)
         {
             if (anIndex === CPNotFound || anIndex === tabCount)
             {
-                // A tab without text before it is on the first line of its paragraph.
-                var textEnd = i === paragraphStart ? [aParagraphStyle firstLineHeadIndent]
-                                                   : CGRectGetMaxX([_layoutManager boundingRectForGlyphRange:CPMakeRange(i - 1, 1) inTextContainer:_textContainer]);
+                var textEnd = i === lineStart ? lineIndent
+                                              : CGRectGetMaxX([_layoutManager boundingRectForGlyphRange:CPMakeRange(i - 1, 1) inTextContainer:_textContainer]);
 
                 minimum = MAX(minimum, textEnd + CPTextViewRulerTabStopDistance);
             }

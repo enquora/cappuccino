@@ -32,9 +32,7 @@ CPRightTabStopType = 1;
 CPCenterTabStopType = 2;
 CPDecimalTabStopType = 3;
 
-// Standard Tab Interval (28pts is roughly 4 spaces in standard fonts)
-var kDefaultTabInterval = 28.0,
-    CPTextTabDecimalSeparator = nil;
+var CPTextTabDecimalSeparator = nil;
 
 // MARK: - CPTextTab Implementation
 
@@ -144,6 +142,23 @@ var _CPParagraphStyleTextListsAreIdentical = function(someLists, otherLists)
     return YES;
 };
 
+/*
+    Returns a copy of someTabStops sorted by location; nil yields the default
+    of 12 left tab stops, 28 points apart.
+*/
+var _CPParagraphStyleSortedTabStops = function(someTabStops)
+{
+    if (someTabStops)
+        return someTabStops.slice().sort(function(aTabStop, otherTabStop) { return [aTabStop location] - [otherTabStop location]; });
+
+    var tabStops = [];
+
+    for (var i = 1; i <= 12; i++)
+        tabStops.push([[CPTextTab alloc] initWithType:CPLeftTabStopType location:i * 28.0]);
+
+    return tabStops;
+};
+
 var _sharedDefaultParagraphStyle = nil;
 
 @implementation CPParagraphStyle : CPObject
@@ -167,8 +182,8 @@ var _sharedDefaultParagraphStyle = nil;
 
 /*!
     Returns the style of a paragraph for which no other style is set. Its alignment and its writing direction are
-    natural, its lines wrap at words, and it has 12 left tab stops, 28 points apart. The default tab interval is 28
-    points as well. There are no text lists, and all other settings are 0.
+    natural, its lines wrap at words, and it has 12 left tab stops, 28 points apart. There are no text lists, and all
+    other settings are 0.
 
     2026-12-28: Problem: a paragraph in Hebrew or Arabic was aligned to the left, unless an application had given it
     another alignment. Cause: the default alignment was left. In AppKit it is natural, see defaultParagraphStyle in
@@ -207,16 +222,8 @@ var _sharedDefaultParagraphStyle = nil;
         _baseWritingDirection = CPWritingDirectionNatural;
         _lineHeightMultiple = 0.0;
         _paragraphSpacingBefore = 0.0;
-        _defaultTabInterval = kDefaultTabInterval;
-        
-        // Generate default tab stops
-        _tabStops = [];
-        for (var i = 1; i <= 12; i++)
-        {
-            [_tabStops addObject:[[CPTextTab alloc] initWithType:CPLeftTextAlignment 
-                                                        location:i * kDefaultTabInterval]];
-        }
-
+        _defaultTabInterval = 0.0;
+        _tabStops = _CPParagraphStyleSortedTabStops(nil);
         _textLists = [];
     }
     return self;
@@ -279,7 +286,7 @@ var _sharedDefaultParagraphStyle = nil;
         _lineHeightMultiple     = [aCoder decodeFloatForKey:@"CPParagraphStyleLineHeightMultiple"];
         _paragraphSpacingBefore = [aCoder decodeFloatForKey:@"CPParagraphStyleParagraphSpacingBefore"];
         _defaultTabInterval     = [aCoder decodeFloatForKey:@"CPParagraphStyleDefaultTabInterval"];
-        _tabStops               = [aCoder decodeObjectForKey:@"CPParagraphStyleTabStops"];
+        _tabStops               = _CPParagraphStyleSortedTabStops([aCoder decodeObjectForKey:@"CPParagraphStyleTabStops"]);
         _textLists              = [aCoder decodeObjectForKey:@"CPParagraphStyleTextLists"] || [];
     }
     return self;
@@ -446,7 +453,7 @@ var _sharedDefaultParagraphStyle = nil;
 
 - (void)addTabStop:(CPTextTab)aTabStop
 {
-    [_tabStops addObject:aTabStop];
+    _tabStops = _CPParagraphStyleSortedTabStops(_tabStops.concat(aTabStop));
 }
 
 - (void)removeTabStop:(CPTextTab)aTabStop
@@ -454,10 +461,12 @@ var _sharedDefaultParagraphStyle = nil;
     [_tabStops removeObject:aTabStop];
 }
 
+/*!
+    Sets the tab stops, which the paragraph style keeps sorted by location. \c nil restores the default tab stops.
+*/
 - (void)setTabStops:(CPArray)newTabStops
 {
-    if (_tabStops === newTabStops) return;
-    _tabStops = [newTabStops mutableCopy];
+    _tabStops = _CPParagraphStyleSortedTabStops(newTabStops);
 }
 
 /*!

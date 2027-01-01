@@ -123,6 +123,46 @@
     [self assert:CPWritingDirectionNatural equals:[[CPParagraphStyle defaultParagraphStyle] baseWritingDirection]];
 }
 
+// MARK: Tab stops
+
+- (CPArray)tabStopsAtLocations:(CPArray)someLocations
+{
+    return someLocations.map(function(aLocation) { return [[CPTextTab alloc] initWithType:CPLeftTabStopType location:aLocation]; });
+}
+
+- (CPArray)locationsOfTabStopsInStyle:(CPParagraphStyle)aStyle
+{
+    return [aStyle tabStops].map(function(aTabStop) { return [aTabStop location]; });
+}
+
+- (void)testTabStopsAreSortedByLocation
+{
+    var style = [self styleWithSettings:[]],
+        tabStops = [self tabStopsAtLocations:[30.0, 10.0]];
+
+    [style setTabStops:tabStops];
+    [self assert:[10.0, 30.0] equals:[self locationsOfTabStopsInStyle:style]];
+    [self assert:30.0 equals:[tabStops[0] location]];
+
+    [style addTabStop:[self tabStopsAtLocations:[20.0]][0]];
+    [self assert:[10.0, 20.0, 30.0] equals:[self locationsOfTabStopsInStyle:style]];
+}
+
+- (void)testTheDefaultTabStops
+{
+    var style = [self styleWithSettings:[]],
+        defaultLocations = [28.0, 56.0, 84.0, 112.0, 140.0, 168.0, 196.0, 224.0, 252.0, 280.0, 308.0, 336.0];
+
+    [self assert:defaultLocations equals:[self locationsOfTabStopsInStyle:style]];
+    [self assert:0.0 equals:[style defaultTabInterval]];
+
+    [style setTabStops:[]];
+    [self assert:[] equals:[self locationsOfTabStopsInStyle:style]];
+
+    [style setTabStops:nil];
+    [self assert:defaultLocations equals:[self locationsOfTabStopsInStyle:style]];
+}
+
 // MARK: Neighboring paragraphs
 
 /*

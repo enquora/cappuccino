@@ -1143,6 +1143,19 @@ var CPLayoutManagerTestSteps = [];
     [self assertGlyph:7 fraction:0.0 atPoint:CGPointMake(200.0, 17.0) inTextContainer:firstContainer];
 }
 
+- (void)testAPointBesideALineIsBeforeItsLineTerminator
+{
+    var terminators = [@"\r\n", @"\u000B", @"\u000C", @"\u0085", @"\u2028", @"\u2029"];
+
+    for (var i = 0; i < terminators.length; i++)
+    {
+        [self layOutAttributedString:[self attributedStringWithString:@"abc" + terminators[i] + @"def" lineSpacing:0.0]];
+
+        [self assertGlyph:3 fraction:0.0 atPoint:CGPointMake(200.0, 5.0) inTextContainer:firstContainer];
+        [self assertGlyph:3 + terminators[i].length fraction:0.0 atPoint:CGPointMake(0.0, 17.0) inTextContainer:firstContainer];
+    }
+}
+
 - (void)testAPointBesideALineWithATabOrAnAttachment
 {
     [self layOutAttributedString:[self attributedStringWithString:@"one\ttwo" lineSpacing:0.0]];
@@ -2983,7 +2996,7 @@ var CPLayoutManagerTestSteps = [];
     var graphicsPort = [self graphicsPortAfterDrawingGlyphRange:CPMakeRange(0, 6) atPoint:CGPointMake(2.0, 3.0)],
         style = graphicsPort.textStyles[0];
 
-    [self assert:[@"abc\n {7, 11}", @"de {7, 23}"] equals:graphicsPort.texts];
+    [self assert:[@"abc {7, 11}", @"de {7, 23}"] equals:graphicsPort.texts];
     [self assert:[[font cssString], @"alphabetic", [[CPColor blackColor] cssString]] equals:[style.font, style.baseline, style.color]];
     [self assertNull:style.shadow];
 
@@ -3018,7 +3031,7 @@ var CPLayoutManagerTestSteps = [];
 {
     [self layOutAttributedString:[self attributedStringWithString:@"abc\nde" lineSpacing:0.0]];
 
-    [self assert:[@"bc\n {15, 8}", @"d {5, 20}"]
+    [self assert:[@"bc {15, 8}", @"d {5, 20}"]
           equals:[self graphicsPortAfterDrawingGlyphRange:CPMakeRange(1, 4) atPoint:CGPointMakeZero()].texts];
 }
 
@@ -3305,7 +3318,7 @@ var CPLayoutManagerTestSteps = [];
 
     var graphicsPort = [self graphicsPortAfterDrawingGlyphRange:CPMakeRange(0, 4) atPoint:CGPointMakeZero()];
 
-    [self assert:[@"a\n {5, 8}", @"b {5, 25}"] equals:graphicsPort.texts];
+    [self assert:[@"a {5, 8}", @"b {5, 25}"] equals:graphicsPort.texts];
     [self assert:[CPStringFromRect(CGRectMake(5.0, 26.0, 10.0, 1.0))] equals:graphicsPort.fills.map(function(aFill) { return aFill.rect; })];
     [self assert:[CPStringFromRect(CGRectMake(15.0, 19.0, 20.0, 6.0))] equals:graphicsPort.images.map(function(anImage) { return anImage.rect; })];
 }

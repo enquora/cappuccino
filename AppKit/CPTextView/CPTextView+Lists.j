@@ -698,15 +698,17 @@ var _CPTextViewLocationAfterReplacement = function(aLocation, aRange, aLength)
         return [_typingAttributes mutableCopy];
 
     var textStart = [self _startOfTextInParagraphRange:aParagraphRange],
-        hasText = textStart < CPMaxRange(aParagraphRange) && ![_textStorage _isLineEndAtIndex:textStart];
+        hasText = textStart < CPMaxRange(aParagraphRange) && ![_textStorage _isParagraphEndAtIndex:textStart];
 
     return [[_textStorage attributesAtIndex:hasText ? textStart : aParagraphRange.location effectiveRange:nil] mutableCopy];
 }
 
-/* @ignore
-    Returns a copy of aParagraphStyle for the text lists someLists. The indents and tab stops of a list item place its
-    marker CPTextViewTextListMarkerIndent points into its level, and its text, including later lines, at the start of
-    the next level. A paragraph without lists gets no indents and the default tab stops.
+/*
+    Returns a copy of aParagraphStyle set up for the text lists someLists. A
+    marker starts CPTextViewTextListMarkerIndent points into its level and the
+    text at the next level; the default tab interval moves the text past a wider
+    marker to a further level. Without lists, head indents and tab stops revert
+    to their defaults.
 */
 - (CPParagraphStyle)_paragraphStyle:(CPParagraphStyle)aParagraphStyle withTextLists:(CPArray)someLists
 {
@@ -724,12 +726,14 @@ var _CPTextViewLocationAfterReplacement = function(aLocation, aRange, aLength)
         [paragraphStyle setHeadIndent:textStart];
         [paragraphStyle setTabStops:[[[CPTextTab alloc] initWithType:CPLeftTabStopType location:levelStart + CPTextViewTextListMarkerIndent],
                                      [[CPTextTab alloc] initWithType:CPLeftTabStopType location:textStart]]];
+        [paragraphStyle setDefaultTabInterval:CPTextViewTextListLevelIndent];
     }
     else
     {
         [paragraphStyle setFirstLineHeadIndent:0.0];
         [paragraphStyle setHeadIndent:0.0];
-        [paragraphStyle setTabStops:[[CPParagraphStyle defaultParagraphStyle] tabStops]];
+        [paragraphStyle setTabStops:nil];
+        [paragraphStyle setDefaultTabInterval:0.0];
     }
 
     return paragraphStyle;

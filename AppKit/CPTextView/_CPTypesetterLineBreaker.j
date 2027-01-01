@@ -29,9 +29,6 @@
 
 @class CPTypesetter
 
-// In points. Text that fits exactly stays on one line despite rounding errors in its width.
-var CPLineBreakerRoundingTolerance = 0.001;
-
 /*
     Divides a paragraph into lines. Each line takes as much text as fits.
 */
@@ -92,7 +89,7 @@ var CPLineBreakerRoundingTolerance = 0.001;
         if (end === aLineStart)
             maximumPosition = MAX(maximumPosition, position);
 
-        if (position > maximumPosition + CPLineBreakerRoundingTolerance)
+        if (position > maximumPosition + _CPTypesetterRoundingTolerance)
         {
             if (lastOpportunity !== CPNotFound)
                 end = lastOpportunity;

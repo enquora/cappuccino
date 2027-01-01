@@ -445,23 +445,18 @@
     return fragment ? [fragment range].location : aLocation;
 }
 
-/* @ignore
-    Returns the end of the line at aLocation, before its line break if it has one. In text that is not laid
-    out, that is aLocation.
-
-    2026-12-24: Problem: in text after the maximum number of lines, the command that deletes to the end of the
-    line deleted the text before the insertion point. Cause: the end of the last line was returned, which is
-    before aLocation.
+/*
+    Returns the end of the line at aLocation, excluding its line terminator;
+    text past the maximum number of lines has no line and yields aLocation.
 */
 - (int)_endOfLineAtLocation:(int)aLocation
 {
     if (aLocation >= [self _endOfLaidOutText])
         return MIN(aLocation, [_layoutManager numberOfCharacters]);
 
-    var fragment = [_layoutManager _lineFragmentForLocation:aLocation],
-        end = fragment ? CPMaxRange([fragment range]) : aLocation;
+    var fragment = [_layoutManager _lineFragmentForLocation:aLocation];
 
-    return end > aLocation && [_textStorage _isLineEndAtIndex:end - 1] ? end - 1 : end;
+    return fragment ? MAX(aLocation, [_textStorage _endOfTextInRange:[fragment range]]) : aLocation;
 }
 
 /* @ignore

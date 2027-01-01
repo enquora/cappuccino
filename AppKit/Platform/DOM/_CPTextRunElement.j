@@ -37,6 +37,7 @@
 @import "CPShadow.j"
 @import "CPText.j"
 @import "CPTheme.j"
+@import "_CPControlCharacters.j"
 @import "_CPTextDecoration.j"
 @import "_CPTextRun.j"
 
@@ -122,12 +123,13 @@ var _CPTextRunElementIgnoreEvent = function() { return false; };
     [self _writeColors];
 }
 
-/* @ignore
-    Returns a page element with the text, or \c nil if there is no text or no page.
+/*
+    Returns a page element showing the run's text, or nil without renderable
+    text or a page.
 */
 - (DOMElement)_newElementForText
 {
-    var string = [_run string];
+    var string = _CPStringWithoutControlCharacters([_run string] || @"");
 
     if (!string || !CPDOMAvailable)
         return nil;
@@ -347,7 +349,7 @@ var _CPTextRunElementIgnoreEvent = function() { return false; };
 
     if (!someParts.length)
     {
-        anElement.append(aString.substr(aRange.location, aRange.length));
+        anElement.append(_CPStringWithoutControlCharacters(aString.substr(aRange.location, aRange.length)));
         return;
     }
 

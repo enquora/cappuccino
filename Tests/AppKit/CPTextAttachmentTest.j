@@ -85,19 +85,29 @@
     [self assert:@"image/png" equals:[decoded _MIMEType]];
 }
 
-- (void)testDisplaySizeFitsTheMaximumWidth
+- (CPString)boundsInLineOfAttachment:(CPTextAttachment)anAttachment
 {
-    var attachment = [self attachmentWithSize:CGSizeMake(400.0, 200.0)],
-        view = [attachment _attachmentView];
+    return CPStringFromRect([anAttachment attachmentBoundsForTextContainer:nil
+                                                      proposedLineFragment:CGRectMake(0.0, 0.0, 100.0, 20.0)
+                                                             glyphPosition:CGPointMake(5.0, 15.0)
+                                                            characterIndex:0]);
+}
 
-    [self assert:400.0 equals:[view frameSize].width];
+- (void)testAnAttachmentWithoutBoundsHasTheSizeOfItsImage
+{
+    var attachment = [[CPTextAttachment alloc] initWithData:nil ofType:@"image/png"],
+        image = [[CPImage alloc] initWithContentsOfFile:@"image.png" size:CGSizeMake(400.0, 200.0)];
 
-    [self assertTrue:[attachment _setMaximumWidth:100.0]];
-    [self assert:100.0 equals:[view frameSize].width];
-    [self assert:50.0 equals:[view frameSize].height message:@"the image keeps its proportions"];
+    [self assert:CPStringFromRect(CGRectMakeZero()) equals:[self boundsInLineOfAttachment:attachment]];
 
-    [self assertTrue:[attachment _setMaximumWidth:1000.0]];
-    [self assert:400.0 equals:[view frameSize].width message:@"an image is not enlarged beyond its size"];
+    [attachment setImage:image];
+    [self assert:CPStringFromRect(CGRectMakeZero()) equals:[self boundsInLineOfAttachment:attachment] message:@"before the image has loaded"];
+
+    image._loadStatus = CPImageLoadStatusCompleted;
+    [self assert:CPStringFromRect(CGRectMake(0.0, 0.0, 400.0, 200.0)) equals:[self boundsInLineOfAttachment:attachment]];
+
+    [attachment setBounds:CGRectMake(0.0, -5.0, 40.0, 30.0)];
+    [self assert:CPStringFromRect(CGRectMake(0.0, -5.0, 40.0, 30.0)) equals:[self boundsInLineOfAttachment:attachment]];
 }
 
 - (void)testAttributedStringWithAttachment
@@ -416,7 +426,7 @@
     [firstView removeFromSuperview];
 }
 
-- (void)testInsertedAttachmentFitsTheText
+- (void)testAnInsertedAttachmentKeepsItsSize
 {
     var attachment = [self attachmentWithSize:CGSizeMake(1000.0, 500.0)];
 
@@ -424,11 +434,8 @@
     [textView setSelectedRange:CPMakeRange(1, 0)];
     [textView insertText:[CPTextStorage attributedStringWithAttachment:attachment]];
 
-    var container = [textView textContainer],
-        maximumWidth = [container containerSize].width - 2.0 * [container lineFragmentPadding];
-
     [self assert:@"a" + _CPAttachmentCharacterAsString + @"b" equals:[textView string]];
-    [self assert:maximumWidth equals:[[attachment _attachmentView] frameSize].width];
+    [self assert:CPStringFromSize(CGSizeMake(1000.0, 500.0)) equals:CPStringFromSize([[attachment _attachmentView] frameSize])];
     [self assert:1 equals:[[textView textStorage] _indexOfTextAttachment:attachment]];
 }
 

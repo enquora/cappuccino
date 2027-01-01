@@ -31,6 +31,9 @@
 
 @class CPTypesetter
 
+// In points; keeps text that fits exactly on one line despite rounding errors in its width.
+_CPTypesetterRoundingTolerance = 0.001;
+
 /*
     Accumulates the widths of the characters in a line. -addCharacter adds the
     next character of the paragraph, and updates the position at which the text
@@ -51,6 +54,7 @@
 
     CPRange                 _range;
     CPArray                 _advancements;                      // for each code unit of the range
+    JSObject                _glyphBounds;                       // rectangles that the typesetter returned, by index
     float                   _endPosition                        @accessors(readonly, property=endPosition);
 
     // The last column, which has no tab if the line contains none
@@ -80,6 +84,7 @@
 
         _range = CPMakeRange(aLineStart, 0);
         _advancements = [];
+        _glyphBounds = {};
         _endPosition = aLeadingIndent;
         _visibleEndPositionBeforeColumn = aLeadingIndent;
 
@@ -118,6 +123,16 @@
 - (CPArray)advancements
 {
     return _advancements.slice();
+}
+
+/*
+    Returns the rectangle the typesetter supplied for an attachment, or for a
+    control character with the action CPControlCharacterActionWhitespace; any
+    other character yields nil.
+*/
+- (CGRect)boundsForGlyphAtIndex:(unsigned)anIndex
+{
+    return _glyphBounds[anIndex] || nil;
 }
 
 // MARK: -
@@ -220,7 +235,11 @@
 - (float)_advancementAtIndex:(unsigned)anIndex
 {
     if ([_paragraph isAttachmentAtIndex:anIndex] || [_paragraph actionAtIndex:anIndex] === CPControlCharacterActionWhitespace)
-        return CGRectGetWidth([_typesetter _boundsForGlyphAtIndex:anIndex atPosition:_endPosition]);
+    {
+        _glyphBounds[anIndex] = [_typesetter _boundsForGlyphAtIndex:anIndex atPosition:_endPosition];
+
+        return CGRectGetWidth(_glyphBounds[anIndex]);
+    }
 
     return [_paragraph advancementAtIndex:anIndex inLineStartingAtIndex:_range.location];
 }

@@ -72,6 +72,17 @@
     [self assert:18.0 equals:[roundTrippedStyle firstLineHeadIndent]];
 }
 
+// MARK: Tab stops
+
+- (void)testAParagraphHasTheDefaultTabWidthOfTheFormat
+{
+    var parsed = [[_CPRTFParser new] parseRTF:@"{\\rtf1\\ansi\\pard\\tx400 one\\tab two}"],
+        paragraphStyle = [parsed attribute:CPParagraphStyleAttributeName atIndex:0 effectiveRange:nil];
+
+    [self assert:[20.0] equals:[paragraphStyle tabStops].map(function(aTabStop) { return [aTabStop location]; })];
+    [self assert:36.0 equals:[paragraphStyle defaultTabInterval]];
+}
+
 // MARK: Alignment
 
 - (void)testTheAlignmentOfAParagraphIsWrittenAndRead

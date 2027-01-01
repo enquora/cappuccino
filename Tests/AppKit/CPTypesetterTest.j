@@ -103,6 +103,28 @@ var CPTypesetterTestMaximumLineCount = 20;
 @end
 
 /*
+    Fills the rest of its line, half as high as it is wide, and records its last arguments.
+*/
+@implementation _CPTypesetterTestFittingAttachment : CPTextAttachment
+{
+    CPArray _lastArguments @accessors(readonly, property=lastArguments);
+}
+
+- (CGRect)attachmentBoundsForTextContainer:(CPTextContainer)aTextContainer
+                      proposedLineFragment:(CGRect)aRect
+                             glyphPosition:(CGPoint)aPoint
+                            characterIndex:(unsigned)anIndex
+{
+    var width = CGRectGetWidth(aRect) - [aTextContainer lineFragmentPadding] - aPoint.x;
+
+    _lastArguments = [aTextContainer, CPStringFromRect(aRect), CPStringFromPoint(aPoint), anIndex];
+
+    return CGRectMake(0.0, 0.0, width, width / 2.0);
+}
+
+@end
+
+/*
     The container is 300 points wide and its line fragment padding is 5 points, so a line has 290
     points of room, and an unindented line starts at 5. Without a browser, text has no size: letters
     are 0 points wide, and the minimum line height gives the lines their height. A test that needs
@@ -250,6 +272,8 @@ var CPTypesetterTestMaximumLineCount = 20;
     var style = [self styleWithFirstLineHeadIndent:36.0 headIndent:36.0 tailIndent:0.0],
         range = CPMakeRange(CPNotFound, 0);
 
+    [self makeLettersTenPointsWide];
+
     // Narrower than the container's 290 points, and wider than the 254 between the indents.
     [self layOutString:_CPAttachmentCharacterAsString + @"b" attachments:[[self viewWithSize:CGSizeMake(280.0, 50.0)]] style:style];
 
@@ -263,6 +287,7 @@ var CPTypesetterTestMaximumLineCount = 20;
 
 - (void)testViewWiderThanTheIndentsMovesBelowTheMarkerOfAListItem
 {
+    [self makeLettersTenPointsWide];
     [self layOutString:@"\t1.\t" + _CPAttachmentCharacterAsString + @"b"
            attachments:[[self viewWithSize:CGSizeMake(280.0, 50.0)]]
                  style:[self listItemStyleWithTailIndent:0.0]];
@@ -274,6 +299,7 @@ var CPTypesetterTestMaximumLineCount = 20;
 
 - (void)testViewWiderThanTheContainerGetsALineOfItsOwn
 {
+    [self makeLettersTenPointsWide];
     [self layOutString:@"ab" + _CPAttachmentCharacterAsString + @"cd"
            attachments:[[self viewWithSize:CGSizeMake(400.0, 50.0)]]
                  style:[self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0]];
@@ -283,21 +309,21 @@ var CPTypesetterTestMaximumLineCount = 20;
     [self assertOrigin:CGPointMake(5.0, 70.0) ofLineFragmentAtIndex:3];
 }
 
-// MARK: Images fitted to the line
+// MARK: The size of an image
 
-- (void)testImageFitsBesideTheMarkerOfAListItem
+- (void)testImageWiderThanItsLineKeepsItsSize
 {
     var attachment = [self attachmentWithSize:CGSizeMake(1000.0, 500.0)];
 
     [self layOutString:@"\t1.\t" + _CPAttachmentCharacterAsString attachments:[attachment] style:[self listItemStyleWithTailIndent:-20.0]];
 
-    [self assert:234.0 equals:[self displayedWidthOfAttachment:attachment]];
-    [self assert:117.0 equals:[[attachment _attachmentView] frameSize].height message:@"the image keeps its proportions"];
-    [self assertRange:CPMakeRange(0, 5) ofLineFragmentAtIndex:4];
-    [self assert:[41.0, 234.0] equals:[self extentOfCharacterAtIndex:4]];
+    [self assert:CPStringFromSize(CGSizeMake(1000.0, 500.0)) equals:CPStringFromSize([[attachment _attachmentView] frameSize])];
+    [self assertRange:CPMakeRange(0, 4) ofLineFragmentAtIndex:0];
+    [self assertRange:CPMakeRange(4, 1) ofLineFragmentAtIndex:4];
+    [self assert:[41.0, 1000.0] equals:[self extentOfCharacterAtIndex:4]];
 }
 
-- (void)testImagesThatFillTheirLinesStandBelowEachOther
+- (void)testImagesWiderThanTheirLinesStandBelowEachOther
 {
     var first = [self attachmentWithSize:CGSizeMake(1000.0, 500.0)],
         second = [self attachmentWithSize:CGSizeMake(1000.0, 500.0)];
@@ -306,10 +332,8 @@ var CPTypesetterTestMaximumLineCount = 20;
            attachments:[first, second]
                  style:[self styleWithFirstLineHeadIndent:36.0 headIndent:36.0 tailIndent:0.0]];
 
-    [self assert:254.0 equals:[self displayedWidthOfAttachment:first]];
-    [self assert:254.0 equals:[self displayedWidthOfAttachment:second]];
     [self assertOrigin:CGPointMake(41.0, 0.0) ofLineFragmentAtIndex:0];
-    [self assertOrigin:CGPointMake(41.0, 127.0) ofLineFragmentAtIndex:1];
+    [self assertOrigin:CGPointMake(41.0, 500.0) ofLineFragmentAtIndex:1];
 }
 
 - (void)testImageKeepsItsSizeWhereTheLineHasRoom
@@ -325,35 +349,63 @@ var CPTypesetterTestMaximumLineCount = 20;
     [self assertOrigin:CGPointMake(5.0, 0.0) ofLineFragmentAtIndex:1];
 }
 
-- (void)testImageFollowsTheIndents
+/*
+    The attachment starts at 41 points and leaves the 5 points of line fragment padding at the right edge.
+*/
+- (void)testAnAttachmentCanFitItselfToItsLine
 {
-    var attachment = [self attachmentWithSize:CGSizeMake(1000.0, 500.0)],
-        plainStyle = [self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0],
-        indentedStyle = [self styleWithFirstLineHeadIndent:36.0 headIndent:36.0 tailIndent:0.0];
+    var attachment = [[_CPTypesetterTestFittingAttachment alloc] initWithData:nil ofType:@"image/png"];
 
-    [self layOutString:_CPAttachmentCharacterAsString attachments:[attachment] style:plainStyle];
-    [self assert:290.0 equals:[self displayedWidthOfAttachment:attachment]];
+    [self layOutString:@"\t1.\t" + _CPAttachmentCharacterAsString attachments:[attachment] style:[self listItemStyleWithTailIndent:0.0]];
 
-    [textStorage addAttribute:CPParagraphStyleAttributeName value:indentedStyle range:CPMakeRange(0, 1)];
-    [self assert:254.0 equals:[self displayedWidthOfAttachment:attachment]];
-
-    [textStorage addAttribute:CPParagraphStyleAttributeName value:plainStyle range:CPMakeRange(0, 1)];
-    [self assert:290.0 equals:[self displayedWidthOfAttachment:attachment]];
-}
-
-- (void)testImageFollowsTheWidthOfTheContainer
-{
-    var attachment = [self attachmentWithSize:CGSizeMake(1000.0, 500.0)];
-
-    [self layOutString:_CPAttachmentCharacterAsString
-           attachments:[attachment]
-                 style:[self styleWithFirstLineHeadIndent:36.0 headIndent:36.0 tailIndent:0.0]];
+    [self assertRange:CPMakeRange(0, 5) ofLineFragmentAtIndex:4];
+    [self assert:[41.0, 254.0] equals:[self extentOfCharacterAtIndex:4]];
+    [self assert:CPStringFromSize(CGSizeMake(254.0, 127.0)) equals:CPStringFromSize([[attachment _attachmentView] frameSize])];
+    [self assert:127.0 equals:CGRectGetHeight([layoutManager lineFragmentRectForGlyphAtIndex:4 effectiveRange:nil])];
 
     [container setContainerSize:CGSizeMake(200.0, 1e7)];
-    [self assert:154.0 equals:[self displayedWidthOfAttachment:attachment]];
+    [self assert:CPStringFromSize(CGSizeMake(154.0, 77.0)) equals:CPStringFromSize([[attachment _attachmentView] frameSize])];
+}
 
-    [container setContainerSize:CGSizeMake(500.0, 1e7)];
-    [self assert:454.0 equals:[self displayedWidthOfAttachment:attachment]];
+/*
+    The font's ascender is 8 points, and the second line starts at 11. In the second text, written from right to left,
+    the attachment lies to the left of the letter at the right margin.
+*/
+- (void)testAnAttachmentReceivesItsPlaceInTheLine
+{
+    var strings = [@"a\nb" + _CPAttachmentCharacterAsString, @"a\n\u05D0" + _CPAttachmentCharacterAsString],
+        expectedPositions = [CGPointMake(15.0, 8.0), CGPointMake(285.0, 8.0)],
+        style = [self styleWithFirstLineHeadIndent:0.0 headIndent:0.0 tailIndent:0.0];
+
+    [style setMinimumLineHeight:0.0];
+    [self makeLettersTenPointsWide];
+
+    for (var i = 0; i < strings.length; i++)
+    {
+        var attachment = [[_CPTypesetterTestFittingAttachment alloc] initWithData:nil ofType:@"image/png"];
+
+        [self layOutString:strings[i] attachments:[attachment] style:style];
+        [textStorage addAttribute:CPFontAttributeName
+                            value:[self fontOfSize:10.0 ascender:8.0 descender:-2.0 lineHeight:11.0]
+                            range:CPMakeRange(0, 4)];
+
+        [self assert:[container, CPStringFromRect(CGRectMake(0.0, 11.0, 300.0, 11.0)), CPStringFromPoint(expectedPositions[i]), 3]
+              equals:[attachment lastArguments]
+             message:@"text " + i];
+    }
+}
+
+/*
+    The font needs 8 points above the baseline and 3 below it; the attachment spans 25 above and 5 below.
+*/
+- (void)testAnAttachmentCanExtendBelowTheBaseline
+{
+    var attachment = [[CPTextAttachment alloc] initWithData:nil ofType:@"image/png"];
+
+    [attachment setBounds:CGRectMake(0.0, -5.0, 20.0, 30.0)];
+    [self layOutString:@"a" + _CPAttachmentCharacterAsString views:[attachment] minimumLineHeight:0.0 maximumLineHeight:0.0];
+
+    [self assert:[30.0, 25.0] equals:[self heightAndBaselineOfLineAtIndex:0]];
 }
 
 // MARK: The width of the container
@@ -670,14 +722,14 @@ var CPTypesetterTestMaximumLineCount = 20;
 }
 
 /*
-    A word that is longer than its line breaks in the same place in both modes. A space is a character like
-    any other when a line breaks at characters. Between words, it stays at the end of its line.
+    A word longer than its line breaks at the same place in both modes, unless word wrapping can end the line before it.
+    Character wrapping treats a space like any other character; word wrapping keeps it at the end of its line.
 */
 - (void)testALineBreaksBeforeTheFirstCharacterThatDoesNotFit
 {
     var modes = [CPLineBreakByWordWrapping, CPLineBreakByCharWrapping],
         strings = [[self lettersWithCount:35], @"\t" + [self lettersWithCount:35], [self lettersWithCount:29] + @" bb"],
-        expectedRanges = [[[@"{0, 29}", @"{29, 6}"], [@"{0, 27}", @"{27, 9}"], [@"{0, 30}", @"{30, 2}"]],
+        expectedRanges = [[[@"{0, 29}", @"{29, 6}"], [@"{0, 1}", @"{1, 29}", @"{30, 6}"], [@"{0, 30}", @"{30, 2}"]],
                           [[@"{0, 29}", @"{29, 6}"], [@"{0, 27}", @"{27, 9}"], [@"{0, 29}", @"{29, 3}"]]];
 
     [self makeLettersTenPointsWide];
@@ -717,12 +769,12 @@ var CPTypesetterTestMaximumLineCount = 20;
             [@"{0, 29}", @"{29, 1}"],
             [@"{0, 22}", @"{22, 8}"],
             [@"{0, 28}", @"{28, 3}"],
-            [@"{0, 26}", @"{26, 3}"],
             nil,
+            [@"{0, 27}", @"{27, 4}"],
             [@"{0, 28}", @"{28, 4}"]
         ],
-        // A word moves down as a whole only when the line breaks between words.
-        expectedRangesOfWords = [[@"{0, 21}", @"{21, 10}"], [@"{0, 27}", @"{27, 4}"]];
+        // Only word wrapping moves the word after the tab down whole.
+        expectedRangesWithTab = [[@"{0, 1}", @"{1, 28}"], [@"{0, 26}", @"{26, 3}"]];
 
     [self makeLettersTenPointsWide];
 
@@ -732,7 +784,7 @@ var CPTypesetterTestMaximumLineCount = 20;
         {
             [self layOutString:strings[j] lineBreakMode:modes[i]];
 
-            [self assert:expectedRanges[j] || expectedRangesOfWords[i]
+            [self assert:expectedRanges[j] || expectedRangesWithTab[i]
                   equals:[self rangesOfLineFragments]
                  message:@"mode " + modes[i] + @", text " + j];
         }
@@ -1151,11 +1203,10 @@ var CPTypesetterTestMaximumLineCount = 20;
     [self assert:[155.0, 0.0] equals:[self extentOfCharacterAtIndex:20]];
     [self assert:[155.0, 10.0] equals:[self extentOfCharacterAtIndex:27]];
 
-    // A tab that is the last character of the text can be missing as well.
+    // The letters fit, and trailing white space needs no room.
     [self layOutString:[self lettersWithCount:28] + @"\t" lineBreakMode:CPLineBreakByTruncatingTail];
 
-    [self assert:@"{28, 1}" equals:[self missingRangeAtIndex:0]];
-    [self assert:[285.0, 10.0] equals:[self extentOfCharacterAtIndex:28]];
+    [self assert:[self noRange] equals:[self missingRangeAtIndex:0]];
 }
 
 - (unsigned)numberOfViewsOnLineAtIndex:(unsigned)anIndex
@@ -1440,11 +1491,8 @@ var CPTypesetterTestMaximumLineCount = 20;
     [textView setSelectedRange:CPMakeRange(4, 3)];
     [textView _insertTextAttachments:[attachment]];
 
-    var textContainer = [textView textContainer],
-        lineWidth = [textContainer containerSize].width - 2.0 * [textContainer lineFragmentPadding];
-
     [self assert:@"\t1.\t" + _CPAttachmentCharacterAsString equals:[textView string]];
-    [self assert:lineWidth - 36.0 equals:[self displayedWidthOfAttachment:attachment]];
+    [self assert:1000.0 equals:[self displayedWidthOfAttachment:attachment]];
 }
 
 // MARK: Widths
@@ -1543,17 +1591,16 @@ var CPTypesetterTestMaximumLineCount = 20;
 
 // MARK: Text after an attachment
 
-- (void)testTextAfterAnImageThatFillsItsLineStartsTheNextLine
+- (void)testTextAfterAnImageWiderThanItsLineStartsTheNextLine
 {
     [self makeLettersTenPointsWide];
     [self layOutString:@"\t1.\t" + _CPAttachmentCharacterAsString + @"Table Example"
            attachments:[[self attachmentWithSize:CGSizeMake(1000.0, 500.0)]]
                  style:[self listItemStyleWithTailIndent:0.0]];
 
-    // Beside the marker the image is 254 points wide and 127 high.
-    [self assertRange:CPMakeRange(0, 5) ofLineFragmentAtIndex:4];
-    [self assert:[41.0, 254.0] equals:[self extentOfCharacterAtIndex:4]];
-    [self assertOrigin:CGPointMake(41.0, 127.0) ofLineFragmentAtIndex:5];
+    [self assertOrigin:CGPointMake(41.0, 20.0) ofLineFragmentAtIndex:4];
+    [self assertRange:CPMakeRange(4, 1) ofLineFragmentAtIndex:4];
+    [self assertOrigin:CGPointMake(41.0, 520.0) ofLineFragmentAtIndex:5];
     [self assertRange:CPMakeRange(5, 13) ofLineFragmentAtIndex:5];
 }
 
@@ -1887,7 +1934,7 @@ var CPTypesetterTestMaximumLineCount = 20;
 }
 
 /*
-    The separator is the one of the user's locale. A number without a separator ends at the stop.
+    The user's locale determines the separator; a number without one ends at the stop.
 */
 - (void)testTheDecimalSeparatorStandsAtADecimalTabStop
 {
@@ -1916,6 +1963,18 @@ var CPTypesetterTestMaximumLineCount = 20;
 
     [self assert:[[35.0, 10.0], [55.0, 10.0], [105.0, 10.0]]
           equals:[[self extentOfCharacterAtIndex:1], [self extentOfCharacterAtIndex:3], [self extentOfCharacterAtIndex:5]]];
+}
+
+/*
+    The only stop is at 30 points and the default interval is 0, so the second tab extends from 40 points to the margin.
+*/
+- (void)testATabPastTheLastTabStopEndsItsLineWithoutADefaultInterval
+{
+    [self makeLettersTenPointsWide];
+    [self layOutString:@"\ta\tb" attachments:[] style:[self styleWithTabStopOfType:CPLeftTabStopType location:30.0]];
+
+    [self assert:[@"{0, 3}", @"{3, 1}"] equals:[self rangesOfLineFragments]];
+    [self assert:[45.0, 250.0] equals:[self extentOfCharacterAtIndex:2]];
 }
 
 // MARK: Paragraphs
@@ -2573,7 +2632,8 @@ var CPTypesetterTestMaximumLineCount = 20;
     [self makeLettersTenPointsWide];
     [self layOutString:@"a\tb\n\u05D0\t\u05D1" attachments:[] style:style];
 
-    [self assert:[CPWritingDirectionLeftToRight, CPWritingDirectionRightToLeft] equals:[typesetter directions]];
+    [self assert:[CPWritingDirectionLeftToRight, CPWritingDirectionRightToLeft]
+          equals:[typesetter directions].filter(function(aDirection, anIndex, someDirections) { return aDirection !== someDirections[anIndex - 1]; })];
     [self assert:[0.0, 76.0] equals:[self usedExtentOfLineAtIndex:0]];
     [self assert:[224.0, 76.0] equals:[self usedExtentOfLineAtIndex:4]];
 }

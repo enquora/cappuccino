@@ -29,6 +29,7 @@
 @import "CPParagraphStyle.j"
 @import "CPTextAttachment.j"
 @import "CPTextList.j"
+@import "_CPControlCharacters.j"
 
 @class CPLayoutManager;
 
@@ -64,17 +65,6 @@ _CPAttachmentCharacterAsString = String.fromCharCode(CPAttachmentCharacter);
 
 _CPAttachmentView      = "_CPAttachmentView";
 _CPAttachmentInvisible = "_CPAttachmentInvisible";
-
-/*
-    Returns whether a character ends its line and its paragraph when text is laid out. The whole text system asks this
-    function. It counts a line feed and a carriage return, each for itself. -[CPString paragraphRangeForRange:] knows
-    U+2029 as well, and takes a carriage return with a line feed after it for one line end.
-    @param aCharCode the code of the character, or NaN outside the text
-*/
-function _CPIsLineEndCharacter(aCharCode)
-{
-    return aCharCode === 10 || aCharCode === 13;
-}
 
 var CPTextStorageDelegate_textStorageWillProcessEditing_                            = 1 << 1,
     CPTextStorageDelegate_textStorageDidProcessEditing_                             = 1 << 2,
@@ -842,14 +832,23 @@ var _CPNaturalWritingDirection = function(aString)
     return direction === CPWritingDirectionNatural ? _CPNaturalWritingDirection([[self string] substringWithRange:range]) : direction;
 }
 
-/* @ignore
-    Returns the end of the paragraph at aLocation, before its line end if it has one.
+/*
+    Returns the end of the paragraph at aLocation, excluding its separator.
 */
 - (int)_endOfParagraphAtLocation:(int)aLocation
 {
-    var end = CPMaxRange([self _paragraphRangeForIndex:aLocation]);
+    return MAX(aLocation, [self _endOfTextInRange:[self _paragraphRangeForIndex:aLocation]]);
+}
 
-    return end > aLocation && [self _isLineEndAtIndex:end - 1] ? end - 1 : end;
+/*
+    Returns the end of a line or paragraph range, excluding its line terminator.
+*/
+- (int)_endOfTextInRange:(CPRange)aRange
+{
+    var end = CPMaxRange(aRange),
+        lineEndRange = aRange.length ? [self _rangeOfLineEndAtIndex:end - 1] : nil;
+
+    return lineEndRange ? lineEndRange.location : end;
 }
 
 /* @ignore
@@ -869,12 +868,31 @@ var _CPNaturalWritingDirection = function(aString)
     return aLocation > 0 ? [self _paragraphRangeForIndex:aLocation - 1].location : 0;
 }
 
-/* @ignore
-    Returns YES if the character at an index ends its line.
-*/
 - (BOOL)_isLineEndAtIndex:(int)anIndex
 {
     return _CPIsLineEndCharacter([self string].charCodeAt(anIndex));
+}
+
+- (BOOL)_isParagraphEndAtIndex:(int)anIndex
+{
+    return _CPIsParagraphEndCharacter([self string].charCodeAt(anIndex));
+}
+
+/*
+    Returns the range of the line terminator at anIndex, treating CR LF as one
+    terminator; any other character yields nil.
+*/
+- (CPRange)_rangeOfLineEndAtIndex:(int)anIndex
+{
+    var string = [self string];
+
+    if (!_CPIsLineEndCharacter(string.charCodeAt(anIndex)))
+        return nil;
+
+    if (_CPIsIndexInsideLineEnd(string, anIndex))
+        return CPMakeRange(anIndex - 1, 2);
+
+    return CPMakeRange(anIndex, _CPIsIndexInsideLineEnd(string, anIndex + 1) ? 2 : 1);
 }
 
 /* @ignore
@@ -940,7 +958,7 @@ var _CPWordCharacterExpression = new RegExp("[^-\\.,+#'\"!§$%&/\\(<\\[\\]>\\)=?
         end = MIN(lastIndex + 1, length);
 
     if (!aRange.length && [self _isLineEndAtIndex:start])
-        return CPMakeRange(start, 1);
+        return [self _rangeOfLineEndAtIndex:start];
 
     while (start > 0 && [self _isCharacterAtIndex:start - 1 selectedFromIndex:aRange.location])
         start--;

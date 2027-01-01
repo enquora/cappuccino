@@ -245,7 +245,7 @@
     [clipView setDocumentView:textView];
 
     [self drawInPage];
-    [self assert:@"one\ntwo\n" equals:[self textInPage]];
+    [self assert:@"onetwo" equals:[self textInPage]];
 
     var firstElement = [self elementsInPage][0];
 
@@ -254,9 +254,20 @@
     for (var i = 0; i < 2; i++)
     {
         [self drawInPage];
-        [self assert:@"one\ntwo\nthree\nfour" equals:[self textInPage] message:@"drawing " + i];
+        [self assert:@"onetwothreefour" equals:[self textInPage] message:@"drawing " + i];
         [self assertTrue:[self elementsInPage][0] === firstElement message:@"drawing " + i];
     }
+}
+
+/*
+    The second line holds only its line terminator.
+*/
+- (void)testControlCharactersAreNotShown
+{
+    [self showText:[self textWithString:@"a\u0001b\n\nc\u2028" lineBreakMode:CPLineBreakByWordWrapping] height:100.0];
+    [self drawInPage];
+
+    [self assert:[@"ab", @"c"] equals:[self elementsInPage].map(function(anElement) { return anElement.textContent; })];
 }
 
 // MARK: - Clipped lines
